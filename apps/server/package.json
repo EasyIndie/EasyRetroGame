@@ -1,0 +1,13 @@
+{
+  "name": "@erg/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@erg/protocol": "workspace:*"
+  }
+}

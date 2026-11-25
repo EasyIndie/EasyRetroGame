@@ -1,0 +1,59 @@
+/**
+ * `pnpm verify` 的唯一真源。
+ *
+ * status:
+ *   'ready'   -> 必须通过，否则 verify 失败
+ *   'pending' -> 尚未实现的步骤，必须在 summary 中显示，且 --strict 时失败
+ *
+ * 把 pending 改成 ready 必须与对应实现放在同一个 PR 里，禁止先改这里后补实现。
+ */
+export const steps = [
+  {
+    id: 'format',
+    status: 'ready',
+    description: 'Prettier 格式检查',
+    command: ['prettier', '--check', '.'],
+  },
+  {
+    id: 'lint',
+    status: 'ready',
+    description: 'ESLint (flat config)',
+    command: ['eslint', '.'],
+  },
+  {
+    id: 'typecheck',
+    status: 'ready',
+    description: 'TypeScript 严格类型检查（全部 workspace）',
+    command: ['pnpm', '-r', '--if-present', 'typecheck'],
+  },
+  {
+    id: 'unit',
+    status: 'ready',
+    description: 'Vitest 单元测试（纯 Node、无外网）',
+    command: ['vitest', 'run'],
+  },
+  {
+    id: 'determinism',
+    status: 'pending',
+    step: 4,
+    description: '确定性黄金哈希（同一输入脚本三次运行必须逐位一致）',
+  },
+  {
+    id: 'e2e-smoke',
+    status: 'ready',
+    description: 'Playwright smoke（chromium + webkit）',
+    command: ['playwright', 'test', '--grep', '@smoke'],
+  },
+  {
+    id: 'perf-budget',
+    status: 'pending',
+    step: 23,
+    description: '性能预算门禁（FPS / 帧耗时 p95 / 音频 underrun / 内存）',
+  },
+  {
+    id: 'rom-egress',
+    status: 'pending',
+    step: 22,
+    description: '法务安全：断言出站流量不含 ROM 字节',
+  },
+]

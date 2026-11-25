@@ -1,0 +1,67 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: repo guard (no ROM / golden audit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 禁止提交游戏 ROM
+        run: |
+          set -e
+          matches=$(git ls-files | grep -Ei '\.(nes|fds|unf|unif)$' || true)
+          if [ -n "$matches" ]; then
+            echo "::error::仓库中出现了 ROM 文件："
+            echo "$matches"
+            exit 1
+          fi
+          echo "OK: 无 ROM 文件入库"
+      - name: golden 变更提示
+        if: github.event_name == 'pull_request'
+        run: |
+          set -e
+          base="${{ github.event.pull_request.base.sha }}"
+          changed=$(git diff --name-only "$base" HEAD -- golden/ || true)
+          if [ -n "$changed" ]; then
+            echo "::warning::golden/ 发生变化，需要 reviewer 显式确认（AI 红线 1）："
+            echo "$changed"
+          fi
+
+  verify:
+    name: pnpm verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 启用 pnpm (corepack)
+        run: |
+          corepack enable pnpm
+          corepack prepare pnpm@12.23.0 --activate
+          pnpm --version
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+      - name: 安装 Playwright 浏览器
+        run: pnpm exec playwright install --with-deps chromium webkit
+      - name: 校验
+        run: pnpm verify
+      - name: 上传失败产物
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

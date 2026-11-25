@@ -1,0 +1,31 @@
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# --- 游戏本体：永不入库 ---
+*.nes
+*.fds
+*.unf
+*.unif
+*.nes.zip
+fixtures/private/
+roms/
+
+# --- 确定性黄金值：只能通过 review 显式变更 ---
+# golden/ 目录本身入库，但变更会在 CI 中提示
+
+# --- 本地工具/编辑器 ---
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
+
+# --- 测试产物 ---
+test-results/
+playwright-report/
+blob-report/
+.playwright/
