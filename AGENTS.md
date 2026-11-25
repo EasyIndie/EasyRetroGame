@@ -28,9 +28,12 @@ scripts/verify.mjs  校验编排；scripts/verify.steps.mjs 是步骤真源
 
 ```bash
 pnpm install     # 首次
-pnpm verify      # lint + format + typecheck + unit + e2e-smoke
+pnpm verify      # format + lint + typecheck + unit + e2e-smoke(chromium)
 pnpm verify --strict   # M3 之后使用：pending 也算失败
+ERG_E2E_WEBKIT=1 pnpm e2e   # 本地额外跑 webkit（需先装 mac13 构建）
 ```
+
+Playwright 固定 **1.55.0**（1.56 起不支持 macOS 13，见 ADR 0005）。chromium 跑完整浏览器二进制（`channel: 'chromium'`），不需要额外的 headless-shell 下载。
 
 提交前必须 `pnpm verify` 全绿。**不要**自己拼 `eslint` / `tsc` / `vitest` 的组合绕过它。
 
