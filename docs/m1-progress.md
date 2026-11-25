@@ -20,7 +20,7 @@ lint         PASS
 typecheck    PASS   (14 workspaces)
 unit         PASS   (29 tests, 12 files)
 determinism  PENDING(step 4)
-e2e-smoke    PASS   (chromium, 落地页渲染)
+e2e-smoke    PASS   (chromium + webkit, 落地页渲染)
 perf-budget  PENDING(step 23)
 rom-egress   PENDING(step 22)
 ```
@@ -33,7 +33,7 @@ rom-egress   PENDING(step 22)
 ## 环境事实（影响后续步骤）
 
 - macOS 13.7.8 / Intel x86_64 / Node 24.18.0 / pnpm 12.23.0（corepack）/ python 3.9.6 / make 3.81 / gh 已认证 `wangzhizhou`。
-- **Playwright 被钉在 1.55.0**：1.56 起不支持 macOS 13。
+- **Playwright 被钉在 1.55.0**：1.56 起不支持 macOS 13；webkit 使用 Playwright 的 构建，本地已实测通过。
 - **Docker 与 QEMU 均不可用**（ADR 0005），`emsdk` 本地路径存在 Python 3.9 兼容风险。
 - 因此第 3 步默认走 **A 路径：GitHub Actions 构建 wasm**，本机只下载产物并用 `coreBuildId` + sha256 校验。
 
@@ -42,7 +42,8 @@ rom-egress   PENDING(step 22)
 1. `pnpm 12` 把"忽略构建脚本"从警告升级为错误 `ERR_PNPM_IGNORED_BUILDS`，且配置项从 `onlyBuiltDependencies`（数组）改为 `allowBuilds`（mapping）：写在 `pnpm-workspace.yaml`，形如 `allowBuilds: { esbuild: true }`。
 2. `allowImportingTsExtensions` 必须开启，否则 workspace 内 `.ts` 直接引用会 TS5097。
 3. Playwright 用 `channel: 'chromium'` 复用完整浏览器，规避额外的 headless-shell 下载（本机网络较慢）。
-4. 本机网络下载 Playwright 浏览器很慢（约 1 MB/6s），webkit 需后台下载；CI 不受影响。
+4. 本机网络下载 Playwright 浏览器很慢（约 1 MB/6s）；已装好 chromium 318MB + webkit 77MB，后续无需重下。
+5. chromium 需用 复用完整浏览器，否则默认去下 85MB 的 headless-shell。
 
 ## 下一步（第 3 步 · Spike-1）
 

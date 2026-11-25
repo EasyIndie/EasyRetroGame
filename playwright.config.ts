@@ -1,10 +1,10 @@
 import { defineConfig, devices } from '@playwright/test'
 
 // macOS 13 (Ventura) 满足 Playwright 1.55 的最低系统要求（1.56 起不再支持 mac13）。
-// 本地默认只跑 chromium；webkit 用 Playwright 的 mac13 frozen 构建，需显式开启：
-//   ERG_E2E_WEBKIT=1 pnpm e2e
-// CI 上 chromium + webkit 全跑。完整矩阵（3 OS × 3 浏览器）在第 19 步发版前手动执行。
-const withWebkit = process.env.CI || process.env.ERG_E2E_WEBKIT === '1'
+// webkit 使用 Playwright 的 mac13 frozen 构建（webkit_mac13_special），已在本机安装并验证通过。
+// 若某台机器上尚未下载 webkit，用 ERG_E2E_NO_WEBKIT=1 临时降级为只跑 chromium。
+// 完整矩阵（3 OS × 3 浏览器）在第 19 步发版前手动执行。
+const withWebkit = process.env.ERG_E2E_NO_WEBKIT !== '1'
 
 export default defineConfig({
   testDir: './e2e',
