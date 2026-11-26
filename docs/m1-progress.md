@@ -117,3 +117,29 @@ rom-egress   PENDING(step 22)
 - 音频哈希取 core 输出的原始 int16 立体声字节，**在任何重采样之前**，这样跨机器可比。
 
 **测试成本**：`pnpm determinism` 全流程（3×300 帧 + 两次存档往返）耗时 **0.7s**，可直接进 CI 门禁。
+
+### 第 8 步 · 内核接口契约 ✅
+
+**产出**
+
+- `packages/emulator-core/src/contract.ts` —— 上层唯一依赖的 `Emulator` 契约（loadRom / reset / setInput / runFrame / copyFrame / serialize / deserialize / stateSize / destroy），外加 `FrameRef`、`AudioListener`、`EmulatorLoadError`/`EmulatorStateError`、`frameRows()`。
+- `src/mock.ts` —— 纯 JS 确定性 mock（无需 wasm），用于契约对照组与 UI 调试。
+- `src/wasm.ts` —— 真实 libretro core 实现（封装全部 ABI 细节与 double 对齐等坑）。
+- `src/node.ts` —— Node 专用入口（从磁盘读 manifest + 内核 + ROM），**不从 index 导出**，避免 node:fs 进浏览器 bundle。
+- `test/contract.test.ts` —— **同一组 9 项用例**对 mock 与 wasm 双跑（18 个测试）。
+
+**关键证据**
+
+- 单元测试从 29 个增至 **47 个**（13 个文件），全部通过。
+- 重构后 `pnpm determinism` 的三种哈希与 golden **完全一致**（`cd2e556c…` / `43c367e4…` / `f65c486a…`），
+  证明"契约化重构"没有引入行为漂移——这是重构而非重写。
+- `packages/testkit/tools/core-runner.mjs` 已删除，testkit 的 determinism/bench 全部改用契约实现，消除双实现漂移风险。
+
+**接口设计取舍**
+
+| 取舍                          | 选择                                                 | 原因                                                                               |
+| ----------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `runFrame()` 返回拷贝还是视图 | 返回 `FrameRef`（wasm 内存视图）+ 单独 `copyFrame()` | 每帧拷贝 240×224×2 ≈ 105KB 是不可接受的分配压力；用视图 + 显式拷贝把成本交给调用方 |
+| 音频如何暴露                  | 构造时注入 `onAudio(chunk: Int16Array)`              | 音频必须在产生时立刻消费（环形缓冲），不能"攒一帧再取"                             |
+| 能力探测                      | `stateSize === 0` 表示不支持存档                     | 避免版本协商，符合"小而美"                                                         |
+| mock 是否模拟真实内核         | 模拟到"帧内容随输入/帧号变化"为止                    | 契约测试要能发现"实现偷懒"，但不需要模拟 NES 精度                                  |

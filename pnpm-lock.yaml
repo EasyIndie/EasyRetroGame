@@ -278,6 +278,12 @@ importers:
       '@erg/av':
         specifier: workspace:*
         version: link:../av
+      '@erg/emulator-core':
+        specifier: workspace:*
+        version: link:../emulator-core
+      '@erg/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
 
   packages/transport-loopback:
     dependencies:

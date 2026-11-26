@@ -12,6 +12,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@erg/av": "workspace:*"
+    "@erg/av": "workspace:*",
+    "@erg/emulator-core": "workspace:*",
+    "@erg/telemetry": "workspace:*"
   }
 }
