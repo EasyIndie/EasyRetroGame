@@ -200,6 +200,12 @@ export function saveKeyboardPort(
 }
 
 export const KEY_LABELS: Readonly<Record<string, string>> = {
+  Semicolon: ';',
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  Backslash: '\\',
+  Quote: "'",
   ArrowUp: '↑',
   ArrowDown: '↓',
   ArrowLeft: '←',
@@ -219,16 +225,16 @@ export function keyLabel(code: string): string {
 }
 
 export const BUTTON_LABELS: Readonly<Record<JoypadButton, string>> = {
-  a: 'A（跳跃）',
-  b: 'B（射击）',
+  a: 'A · 跳跃',
+  b: 'B · 射击',
+  x: '连发射击（B 连发）',
+  y: '连发跳跃（A 连发）',
   select: 'Select',
-  start: 'Start（开始/暂停）',
+  start: 'Start · 开始/暂停',
   up: '上',
   down: '下',
   left: '左',
   right: '右',
-  x: 'X（连发）',
-  y: 'Y（连发）',
   l: 'L',
   r: 'R',
 }

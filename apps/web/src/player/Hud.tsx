@@ -13,7 +13,7 @@ export function Hud({ hud, status }: HudProps) {
     <dl className="hud" data-testid="hud">
       <div>
         <dt>FPS</dt>
-        <dd data-testid="hud-fps">{hud.fps.toFixed(1)}</dd>
+        <dd data-testid="hud-fps">{status === 'playing' || status === 'ready' ? hud.fps.toFixed(1) : '—'}</dd>
       </div>
       <div>
         <dt>帧耗时 p95</dt>

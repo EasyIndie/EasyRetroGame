@@ -81,8 +81,10 @@ export const KEYBOARD_PRESETS: Readonly<Record<Exclude<KeyboardPresetId, 'custom
     KeyS: 'down',
     KeyA: 'left',
     KeyD: 'right',
-    KeyJ: 'b',
-    KeyK: 'a',
+    KeyJ: 'b', // 射击
+    KeyK: 'a', // 跳跃
+    KeyL: 'x', // 连发射击（libretro X 位 = QuickNES turbo B）
+    Semicolon: 'y', // 连发跳跃（libretro Y 位 = QuickNES turbo A）
     KeyI: 'start',
     KeyU: 'select',
   },
@@ -91,8 +93,10 @@ export const KEYBOARD_PRESETS: Readonly<Record<Exclude<KeyboardPresetId, 'custom
     ArrowDown: 'down',
     ArrowLeft: 'left',
     ArrowRight: 'right',
-    KeyZ: 'b',
-    KeyX: 'a',
+    KeyZ: 'b', // 射击
+    KeyX: 'a', // 跳跃
+    KeyC: 'x', // 连发射击
+    KeyV: 'y', // 连发跳跃
     Enter: 'start',
     ShiftRight: 'select',
   },

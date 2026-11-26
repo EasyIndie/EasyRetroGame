@@ -174,3 +174,28 @@ describe('input config · 持久化与迁移', () => {
     expect(isValidProfile({ version: 2, preset: 'arrows', keyboard: { KeyZ: 'nope' } })).toBe(false)
   })
 })
+
+describe('input config · 连发键位', () => {
+  it('默认（左手）布局包含连发射击与连发跳跃（libretro X/Y 位）', () => {
+    const bits = bitsForProfile(DEFAULT_PROFILE, ['KeyL'])
+    expect(bits).toBe(encodeButtons(['x']))
+    expect(bitsForProfile(DEFAULT_PROFILE, ['Semicolon'])).toBe(encodeButtons(['y']))
+  })
+
+  it('右手布局用 C/V 作为连发键', () => {
+    const arrows = applyPreset('arrows')
+    expect(bitsForProfile(arrows, ['KeyC'])).toBe(encodeButtons(['x']))
+    expect(bitsForProfile(arrows, ['KeyV'])).toBe(encodeButtons(['y']))
+  })
+
+  it('普通键与连发键是不同位，可同时按下', () => {
+    const bits = bitsForProfile(DEFAULT_PROFILE, ['KeyJ', 'KeyL'])
+    expect(bits).toBe(encodeButtons(['b', 'x']))
+  })
+
+  it('列表里能看到连发按钮的绑定，供 UI 展示', () => {
+    const bindings = listBindings(DEFAULT_PROFILE)
+    expect(bindings.find((item) => item.button === 'x')?.codes).toEqual(['KeyL'])
+    expect(bindings.find((item) => item.button === 'y')?.codes).toEqual(['Semicolon'])
+  })
+})

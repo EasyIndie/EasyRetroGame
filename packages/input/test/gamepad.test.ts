@@ -11,9 +11,11 @@ function makePad(index: number, pressedIndexes: number[], axes: number[] = [0, 0
 }
 
 describe('input · 手柄', () => {
-  it('标准映射：A(0)=A, B(1)=B, Start(9)=Start, 十字键 12-15', () => {
+  it('标准映射：A(0)=跳跃, B(1)=射击, X(2)/Y(3)=连发, Start(9), 十字键 12-15', () => {
     expect(gamepadBits(makePad(0, [0]))).toBe(encodeButtons(['a']))
     expect(gamepadBits(makePad(0, [1]))).toBe(encodeButtons(['b']))
+    expect(gamepadBits(makePad(0, [2]))).toBe(encodeButtons(['x']))
+    expect(gamepadBits(makePad(0, [3]))).toBe(encodeButtons(['y']))
     expect(gamepadBits(makePad(0, [9]))).toBe(encodeButtons(['start']))
     expect(gamepadBits(makePad(0, [12]))).toBe(encodeButtons(['up']))
     expect(gamepadBits(makePad(0, [14, 1]))).toBe(encodeButtons(['left', 'b']))

@@ -170,3 +170,18 @@ describe('AudioRingBuffer.drain', () => {
     expect(ring.level).toBe(6)
   })
 })
+
+describe('int16ToFloat32（复用缓冲）', () => {
+  it('传入目标缓冲时复用并返回其子视图，不产生新分配', () => {
+    const into = new Float32Array(8)
+    const out = int16ToFloat32(new Int16Array([1, 2, 3, 4]), into)
+    expect(out.buffer).toBe(into.buffer)
+    expect(out.length).toBe(4)
+    expect(out[0]).toBeCloseTo(1 / 32768, 12)
+  })
+
+  it('目标缓冲太小时退回新分配', () => {
+    const out = int16ToFloat32(new Int16Array([1, 2, 3, 4]), new Float32Array(2))
+    expect(out.length).toBe(4)
+  })
+})

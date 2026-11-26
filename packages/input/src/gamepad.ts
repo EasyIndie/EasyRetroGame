@@ -18,14 +18,14 @@ export interface GamepadLike {
 
 /**
  * 标准手柄（Standard Gamepad mapping）按钮索引 → NES 按钮。
- * 采用"右侧按键自然对应"：A(0)/B(1) 为 NES A/B，X(2)/Y(3) 作为别名，
- * 以便 Xbox/PS/Switch Pro 手柄都能直接上手。
+ * 采用"右侧按键自然对应"：A(0)=跳跃、B(1)=射击，X(2)/Y(3)=连发射击/连发跳跃
+ * （libretro 的 X/Y 位在 QuickNES 里就是 turbo B / turbo A）。
  */
 export const STANDARD_GAMEPAD_MAP: Readonly<Record<number, JoypadButton>> = {
-  0: 'a',
-  1: 'b',
-  2: 'b',
-  3: 'a',
+  0: 'a', // 跳跃
+  1: 'b', // 射击
+  2: 'x', // 连发射击
+  3: 'y', // 连发跳跃
   4: 'l',
   5: 'r',
   8: 'select',

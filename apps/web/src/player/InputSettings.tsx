@@ -30,7 +30,7 @@ export interface InputSettingsProps {
 }
 
 /** 面板里展示的按钮（按操作频率排序） */
-const LISTED_BUTTONS: JoypadButton[] = ['up', 'down', 'left', 'right', 'b', 'a', 'start', 'select']
+const LISTED_BUTTONS: JoypadButton[] = ['up', 'down', 'left', 'right', 'b', 'a', 'x', 'y', 'start', 'select']
 
 type Listening = { button: JoypadButton; mode: 'replace' | 'add' }
 
@@ -261,8 +261,13 @@ export function InputSettings(props: InputSettingsProps) {
               <span className="binding-keys">
                 <kbd>A</kbd>
                 <kbd>B</kbd>
-                <kbd>Y</kbd>
+              </span>
+            </li>
+            <li>
+              <span className="binding-name">连发（X = 射击连发 / Y = 跳跃连发）</span>
+              <span className="binding-keys">
                 <kbd>X</kbd>
+                <kbd>Y</kbd>
               </span>
             </li>
             <li>
@@ -275,6 +280,10 @@ export function InputSettings(props: InputSettingsProps) {
           </ul>
           <p className="note">
             手柄按插入顺序分配：第一支 = 玩家 1，第二支 = 玩家 2。双人时请用两支手柄，而不是两个人挤一块键盘。
+          </p>
+          <p className="note">
+            连发说明：NES 手柄没有连发键，这里用的是 libretro 的 X/Y 位（QuickNES 会把它当作 B/A 的自动连发，
+            适合《魂斗罗》按住不放持续射击）。
           </p>
         </section>
       </div>

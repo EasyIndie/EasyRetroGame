@@ -299,9 +299,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     state.running = false
     if (state.raf) cancelAnimationFrame(state.raf)
     state.raf = undefined
-    // 必须清空队列再挂起，否则缓冲里剩余的 33ms 音频会继续播完（"暂停了还在响"）
-    state.audio?.clear()
-    void state.audio?.suspend()
+    // 必须通知音频立刻停声，否则缓冲里剩余的 33ms 音频会继续播完（"暂停了还在响"）
+    state.audio?.pause()
     setStatus('paused')
   }
 
@@ -322,7 +321,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
   const setMuted = (next: boolean) => {
     runtime.current.muted = next
     setMutedState(next)
-    if (next) void runtime.current.audio?.suspend()
+    if (next) runtime.current.audio?.pause()
     else void runtime.current.audio?.resume()
   }
 

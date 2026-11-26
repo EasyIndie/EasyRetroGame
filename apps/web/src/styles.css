@@ -201,8 +201,7 @@ code {
   gap: 12px;
   padding: 24px;
   text-align: center;
-  background: rgb(0 0 0 / 72%);
-  backdrop-filter: blur(2px);
+  background: rgb(0 0 0 / 78%);
 }
 
 .player-overlay p {

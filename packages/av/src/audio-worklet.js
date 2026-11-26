@@ -15,16 +15,24 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
     this.received = 0
     this.callbacks = 0
     this.played = 0
+    this.paused = false
     this.port.onmessage = (event) => {
       const data = event.data
       if (data?.type === 'push' && data.samples instanceof Float32Array) {
+        // 暂停时也入队：恢复时先把预填水位放进队列再解除暂停，可避免恢复瞬间的 underrun 爆音
         this.chunks.push(data.samples)
         this.received += data.samples.length / 2
       } else if (data?.type === 'reset') {
         this.chunks = []
         this.offset = 0
-        this.underruns = 0
         this.received = 0
+      } else if (data?.type === 'pause') {
+        // 暂停：清空队列并停止计数，避免"暂停期间 underrun 一路飙升"
+        this.paused = true
+        this.chunks = []
+        this.offset = 0
+      } else if (data?.type === 'resume') {
+        this.paused = false
       }
     }
   }
@@ -43,6 +51,12 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
     const left = output[0]
     const right = output[1] ?? output[0]
     const frames = left.length
+
+    if (this.paused) {
+      left.fill(0)
+      right.fill(0)
+      return true
+    }
 
     let written = 0
     while (written < frames && this.chunks.length > 0) {

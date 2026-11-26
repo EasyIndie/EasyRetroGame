@@ -314,3 +314,41 @@ v2 模型：
 - 落地页「怎么玩」、播放器开始遮罩、设置面板的「恢复默认」文案全部同步。
 - v1→v2 迁移不受影响：仍按旧 `port0` 的实际内容匹配 `wasd` / `arrows` / 自定义。
 - 测试同步更新：默认布局断言、`listBindings` 的 Start 键为 `KeyI`、e2e 改为"默认 wasd → 切到 arrows 并持久化"。
+
+## 连发键位 + 暂停/恢复卡顿修复
+
+### 1. 连发（turbo）
+
+NES 手柄本身没有连发键；**libretro 的 X/Y 位在 QuickNES 里就是 turbo B / turbo A**：
+
+```c
+// QuickNES libretro.cpp
+turbo_btn[0] = input_state_cb(p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X); // 连发 B
+turbo_btn[1] = input_state_cb(p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y); // 连发 A
+```
+
+之前把手柄 X/Y 映射成了 A/B 的**别名**，等于把连发能力遮住了。现在的映射：
+
+| 布局             | 射击 | 跳跃 | 连发射击 (X) | 连发跳跃 (Y) | Start   | Select     |
+| ---------------- | ---- | ---- | ------------ | ------------ | ------- | ---------- |
+| **wasd（默认）** | `J`  | `K`  | `L`          | `;`          | `I`     | `U`        |
+| arrows           | `Z`  | `X`  | `C`          | `V`          | `Enter` | 右 `Shift` |
+
+手柄：A(0)=跳跃、B(1)=射击、**X(2)=连发射击、Y(3)=连发跳跃**、Start/Back = 9/8。
+设置面板可看到并改这 4 个按钮的绑定。
+
+### 2. 暂停/恢复卡顿
+
+| 原因                                                                                 | 修复                                                                                                |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| 暂停调用 `AudioContext.suspend()`，恢复时 `resume()` 在部分浏览器会造成明显爆音/卡顿 | 不再挂起 AudioContext，改为向 worklet 发 `pause`/`resume` 标志：暂停时输出静音且**不累计 underrun** |
+| 恢复时队列为空，立刻 underrun                                                        | 恢复顺序改为「先预填 1.5× 稳态水位（3 帧）→ 再解除暂停」，消息按序处理                              |
+| 大画布上的 `backdrop-filter: blur(2px)` 覆盖层吃 GPU，暂停瞬间掉帧                   | 去掉 blur，改为纯色半透明                                                                           |
+| 暂停时 HUD 仍显示上一帧的 FPS，看起来像"卡住"                                        | 非 playing 状态显示 `—`                                                                             |
+
+实测（WebKit，mock 内核）：暂停 2s 期间 underrun 计数**不增长**（12 → 12）；恢复后仅 +4 次（约 12ms 毛刺，之前是 +10 次约 30ms）。
+
+### 3. 音频转换不再每帧分配
+
+`int16ToFloat32(samples, into?)` 支持传入复用缓冲；`postMessage` 自行拷贝（不 transfer），
+既避免每帧 3KB 分配，也避免此前 transfer 内部 scratch 导致的 detach 静音 bug。

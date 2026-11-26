@@ -41,9 +41,9 @@ export interface AudioPlayer {
   push(chunk: Int16Array): void
   /** 每个视频帧调用一次：根据水位把数据重采样后推给 worklet */
   pump(): void
-  /** 立刻清空队列并静音（暂停时必须调用，否则会把缓冲里剩余的声音播完） */
-  clear(): void
-  suspend(): Promise<void>
+  /** 立刻静音：暂停时调用，避免缓冲里剩余的声音继续播完 */
+  pause(): void
+  /** 从暂停恢复：清空状态并重新预填水位 */
   resume(): Promise<void>
   dispose(): Promise<void>
 }
@@ -125,6 +125,8 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
   // 每次 pump 都把缓冲**全部**取走：固定取 blockFrames 会在追帧（frames>1）时
   // 每帧漏掉多出来的音频，几秒后队列见底 → 持续 underrun（实测 WebKit）。
   let scratch = new Int16Array(blockFrames * 2)
+  // 复用 Float32 缓冲：postMessage 会拷贝（不 transfer），因此无需每帧分配
+  let floatScratch = new Float32Array(blockFrames * 2 * 2)
 
   return {
     stats,
@@ -155,36 +157,33 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
 
       // 注意：不要用 transfer list 传内部 scratch 的 buffer —— 会把 scratch detach 掉，
       // 之后每帧都推入空数组，表现为"游戏正常但完全没有声音"。
-      node.port.postMessage({ type: 'push', samples: int16ToFloat32(output) })
+      // 这里复用 floatScratch 并让 postMessage 自行拷贝，避免每帧分配 3KB。
+      if (floatScratch.length < output.length) floatScratch = new Float32Array(output.length)
+      const floats = int16ToFloat32(output, floatScratch)
+      node.port.postMessage({ type: 'push', samples: floats })
       stats.chunksSent += 1
       stats.underruns = workletUnderruns
       stats.contextState = context.state
     },
 
-    clear() {
-      node.port.postMessage({ type: 'reset' })
+    pause() {
+      // 不 suspend AudioContext：suspend/resume 在部分浏览器上会造成明显爆音与卡顿，
+      // 而且恢复后队列是空的，会连续 underrun。只让 worklet 停声即可。
+      node.port.postMessage({ type: 'pause' })
       ring.clear()
       workletQueueFrames = 0
       stats.level = 0
-    },
-
-    async suspend() {
-      // 先清队列再挂起：只 suspend 的话，worklet 缓冲里最多 33ms 的音频仍会播完，
-      // 用户听到的就是"暂停了还在响"。
-      node.port.postMessage({ type: 'reset' })
-      ring.clear()
-      workletQueueFrames = 0
-      stats.level = 0
-      if (context.state === 'running') await context.suspend()
     },
 
     async resume() {
-      if (context.state !== 'running') {
-        await context.resume()
-        // 恢复时重新预填，避免一恢复就 underrun
-        node.port.postMessage({ type: 'push', samples: new Float32Array(targetLevelFrames * 2) })
-        workletQueueFrames = targetLevelFrames
-      }
+      if (context.state !== 'running') await context.resume().catch(() => {})
+      // 恢复：**先**预填水位再解除暂停（消息按序处理），避免恢复瞬间 underrun。
+      // 预填 3 帧（稳态是 2 帧）：多留一帧给 rAF 重启的抖动。
+      const resumeFill = new Float32Array(Math.round(targetLevelFrames * 1.5) * 2)
+      node.port.postMessage({ type: 'push', samples: resumeFill })
+      node.port.postMessage({ type: 'resume' })
+      workletQueueFrames = targetLevelFrames
+      ring.clear()
     },
 
     async dispose() {

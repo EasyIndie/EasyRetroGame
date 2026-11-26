@@ -162,8 +162,11 @@ export class StreamResampler {
  * 必须有独立缓冲区：直接把 `Float32Array` 的 buffer 放进 postMessage 的 transfer list
  * 会导致内部 scratch 被 detach，之后写入静默失败 → **表现为"没有声音"且没有任何报错**。
  */
-export function int16ToFloat32(samples: Int16Array): Float32Array {
-  const out = new Float32Array(samples.length)
+export function int16ToFloat32(samples: Int16Array, into?: Float32Array): Float32Array {
+  const out =
+    into && into.length >= samples.length
+      ? into.subarray(0, samples.length)
+      : new Float32Array(samples.length)
   for (let index = 0; index < samples.length; index += 1) {
     out[index] = (samples[index] ?? 0) / 32768
   }
