@@ -89,3 +89,31 @@ rom-egress   PENDING(step 22)
 2. `retro_system_av_info` 里 `fps`/`sample_rate` 是 **double**，`geometry` 后要按 8 字节对齐（fps 在偏移 24，sample_rate 在 32），结构体总长 40 字节。按 4 字节读会得到 0 并踩坏堆。
 3. 测试 ROM 若在渲染开启时写 `$2006/$2007`，调色板写入会被 PPU 忽略 → 画面 300 帧不变（看起来像"模拟器卡死"）。正确做法是 forced blank（`$2001=0`）写完再恢复渲染。
 4. QuickNES 的 `retro_get_system_av_info` 必须在 `retro_load_game` 之后调用，否则 timing 为空。
+
+### 第 4 步 · Spike-2 确定性验证 ✅
+
+**产出**
+
+- `packages/testkit/tools/core-runner.mjs` —— Node 侧最小 libretro 运行器（帧步进 / 输入注入 / 帧缓冲 / 音频 / 存档），第 8 步 harness 的雏形。
+- `packages/testkit/tools/determinism-check.mjs` —— `pnpm determinism`，一次跑 3 遍并做 6 项断言。
+- `scripts/make-test-rom.mjs` 重构为可复用模块（`buildTestRom()` 纯函数 + 可选 CLI），CI 无需提交 ROM。
+- `golden/quicknes-3feb67b83e4b8863-minimal-nrom.json` —— 基准值入库，`pnpm verify` 的 `determinism` 已从 PENDING 转为 **PASS**。
+
+**断言结果（300 帧 / 固定输入脚本 b-right-hold-15）**
+
+| 断言                   | 结果                                               |
+| ---------------------- | -------------------------------------------------- |
+| 帧缓冲哈希 3 次一致    | ✓ `cd2e556c903f1fee…`                              |
+| 音频哈希 3 次一致      | ✓ `43c367e4c61c8c28…`（977,804 字节）              |
+| 存档哈希 3 次一致      | ✓ `f65c486ab396c389…`（12,792 字节）               |
+| 存档恢复：帧序列一致   | ✓（存 → 跑 3 帧 → 恢复 → 再跑 3 帧，逐帧哈希相同） |
+| 存档恢复：后续状态一致 | ✓（快照完整，无宿主状态泄漏）                      |
+| 画面确实在变化         | ✓ 300 帧出现 54 种不同帧哈希                       |
+
+**新增认知（已写入 `packages/av/src/index.ts` 注释）**
+
+- QuickNES 上报的 `fps` 是 **60.0**，不是硬件理论值 60.0988。帧调度**必须以 core 上报值驱动**，否则会与 core 时序缓慢错位（表现为周期性卡顿/音频漂移）。`packages/av` 里的常量只作兜底缺省。
+- 帧缓冲哈希**逐行只取 `width × 2` 字节**（排除 pitch 尾部填充），避免不同构建的 pitch 差异污染哈希。
+- 音频哈希取 core 输出的原始 int16 立体声字节，**在任何重采样之前**，这样跨机器可比。
+
+**测试成本**：`pnpm determinism` 全流程（3×300 帧 + 两次存档往返）耗时 **0.7s**，可直接进 CI 门禁。

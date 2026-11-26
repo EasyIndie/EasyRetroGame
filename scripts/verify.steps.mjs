@@ -40,9 +40,9 @@ export const steps = [
   },
   {
     id: 'determinism',
-    status: 'pending',
-    step: 4,
-    description: '确定性黄金哈希（同一输入脚本三次运行必须逐位一致）',
+    status: 'ready',
+    description: '确定性黄金哈希（3 次运行逐位一致 + 存档恢复 + 与 golden 比对）',
+    command: ['pnpm', 'determinism'],
   },
   {
     id: 'e2e-smoke',

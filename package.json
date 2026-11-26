@@ -20,7 +20,8 @@
     "build": "pnpm -r --if-present build",
     "cores:build": "node packages/emulator-core/tools/build-core.mjs",
     "cores:verify": "node packages/emulator-core/tools/verify-cores.mjs",
-    "fixtures:build": "node scripts/make-test-rom.mjs"
+    "fixtures:build": "node scripts/make-test-rom.mjs",
+    "determinism": "node packages/testkit/tools/determinism-check.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
