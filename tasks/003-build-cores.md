@@ -24,3 +24,10 @@
 ## 风险 / 回滚
 
 - 若 CI 构建耗时过长，可缓存 emsdk 与 ccache；若为可选性差异导致不可复现，退回固定 docker 之外的方案是被禁止的（见 ADR 0005），应改为固定 build 目录挂载顺序与时间戳剥离（`ZERO_AR_DATE`）。
+
+## 结论（已完成）
+
+- 路径 B 落地：本地 emsdk 3.1.64 构建 QuickNES，`coreBuildId=3feb67b83e4b8863`，wasm 379KB。
+- 可复现性验证通过：两次构建产物 sha256 完全一致。
+- 内核可用性验证：加载最小 NROM 测试 ROM 成功，300 帧推进正常，300 帧跑 3 次帧缓冲/存档哈希完全一致。
+- 验收命令已就位：`pnpm cores:verify`（已加入 `pnpm verify`）。

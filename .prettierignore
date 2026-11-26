@@ -7,3 +7,5 @@ test-results
 *.tsbuildinfo
 golden/**
 fixtures/**
+packages/emulator-core/cores
+fixtures/open

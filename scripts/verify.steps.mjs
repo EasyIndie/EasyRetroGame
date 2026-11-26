@@ -33,6 +33,12 @@ export const steps = [
     command: ['vitest', 'run'],
   },
   {
+    id: 'cores',
+    status: 'ready',
+    description: '内核制品校验（sha256 + coreBuildId 可重算）',
+    command: ['pnpm', 'cores:verify'],
+  },
+  {
     id: 'determinism',
     status: 'pending',
     step: 4,

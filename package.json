@@ -17,7 +17,10 @@
     "test:watch": "vitest",
     "e2e": "playwright test",
     "dev": "pnpm -r --parallel --if-present dev",
-    "build": "pnpm -r --if-present build"
+    "build": "pnpm -r --if-present build",
+    "cores:build": "node packages/emulator-core/tools/build-core.mjs",
+    "cores:verify": "node packages/emulator-core/tools/verify-cores.mjs",
+    "fixtures:build": "node scripts/make-test-rom.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

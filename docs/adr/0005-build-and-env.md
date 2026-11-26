@@ -35,3 +35,11 @@
 - 修改内核参数必须走 PR + CI，不能在本地"改了试试"（这是好事）。
 - 本地 E2E 浏览器版本受 macOS 13 限制：Playwright 固定为 **1.55.0**（1.56 起不再支持 mac13），WebKit 使用 Playwright 的 `webkit_mac13_special` 构建；CI 上跑完整 chromium + webkit。
 - 任何"需要 Linux"的新需求，先问：能否用 Node 原生实现？不能则进 CI，不进本机。
+
+## 实施记录（2026-11）
+
+- 因"先留本地、功能验收后再推送"，当前**实际启用路径 B**：`~/.erg/emsdk`（3.1.64）+ `~/.erg/cores`（上游 commit 由 `core-defs.mjs` 锁定）。
+- 已实测：两次独立构建字节完全一致；`pnpm cores:verify` 可校验 sha256 并能重算 `coreBuildId`。
+- 仓库**提交 wasm 制品**（379KB），使离线环境也能跑测试；制品身份由 manifest 的 sha256 + buildId 保证。
+- 推送仓库后切换/补充路径 A（CI 构建 + Release 资产），两者必须产出一致的 sha256，否则视为构建不可复现并阻断合并。
+- 记录：emsdk 新版本要求 Python ≥3.10，本机系统 Python 为 3.9.6，通过 `EMSDK_PYTHON=python3.12` 解决，不影响系统环境。

@@ -1,0 +1,35 @@
+{
+  "cores": {
+    "quicknes": {
+      "label": "QuickNES",
+      "upstream": {
+        "repo": "https://github.com/libretro/QuickNES_Core",
+        "commit": "26bb785c9deddb66a17717b21bb4e328f03ade32"
+      },
+      "buildId": "3feb67b83e4b8863",
+      "artifacts": {
+        "wasm": {
+          "file": "quicknes.wasm",
+          "sha256": "ab428a19c8036791cb6739f8d79d23f4e0d71ed8644e96ade038327d9ebdeb19",
+          "bytes": 387709
+        },
+        "mjs": {
+          "file": "quicknes.mjs",
+          "sha256": "9e834eaf6b6c43a5a5215b4cda1c79f4014d4ffd631982706be89f6b2d328caa"
+        }
+      }
+    }
+  },
+  "emsdkVersion": "3.1.64",
+  "compileFlags": [
+    "-std=c++11",
+    "-O2",
+    "-sMODULARIZE=1",
+    "-sEXPORT_ES6=1",
+    "-sEXPORT_NAME=createCore",
+    "-sALLOW_MEMORY_GROWTH=1",
+    "-sINITIAL_MEMORY=33554432",
+    "-sFILESYSTEM=0",
+    "-sALLOW_TABLE_GROWTH=1"
+  ]
+}

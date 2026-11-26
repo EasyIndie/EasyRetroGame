@@ -52,3 +52,40 @@ rom-egress   PENDING(step 22)
 - 通过闸门条件：同一 core 两次构建字节一致。
 
 **待你确认**：是否授权我创建 GitHub 仓库并推送（`gh repo create`），因为 A 路径依赖远端 CI。若暂不推送，我先用 B 路径（本地 emsdk，版本 pin 到兼容 Python 3.9 的 3.1.x）跑通，待仓库就绪再切回 A。
+
+### 第 3 步 · Spike-1 内核可构建性 ✅
+
+**路径选择**：用户决定"先留本地，功能验收后再推送" → 启用 ADR 0005 的 **B 路径（本地原生 emsdk）**，A 路径（CI 构建）留待推送后切换。
+
+**环境落地**
+
+- emsdk **不装进仓库**，放在 `~/.erg/emsdk`，版本 `3.1.64`（Python 3.9.6 不满足 emsdk 的新要求，用本机已有的 `python3.12` 通过 `EMSDK_PYTHON` 绕过）。
+- 上游 core 源码在 `~/.erg/cores`，commit 由 `core-defs.mjs` 锁定。
+
+**产物**
+
+| 项            | 值                                                                   |
+| ------------- | -------------------------------------------------------------------- |
+| core          | QuickNES @ `26bb785c9ded`                                            |
+| emsdk         | 3.1.64                                                               |
+| `coreBuildId` | `3feb67b83e4b8863`                                                   |
+| wasm          | 379KB, sha256 `ab428a19c8036791…`                                    |
+| 可复现性      | **两次独立构建字节完全一致**（wasm 与 mjs 的 sha256 均相同）         |
+| 加载验证      | `retro_load_game=1`，240×224 RGB565，`retro_serialize_size=12792`    |
+| 逐帧验证      | 300 帧成功推进（帧缓冲哈希出现 54 种不同值，说明确实在渲染变化）     |
+| 确定性        | 同一 ROM + 同一输入脚本跑 3 次：**帧缓冲哈希逐帧相同、存档哈希相同** |
+
+**新增文件**
+
+- `packages/emulator-core/tools/core-defs.mjs` —— 构建唯一真源（commit / emsdk / 编译参数 / 源码清单 / buildId 算法）
+- `packages/emulator-core/tools/build-core.mjs` —— 确定性构建（校验上游 commit、生成 manifest）
+- `packages/emulator-core/tools/verify-cores.mjs` —— `pnpm cores:verify`，同时校验 sha256 与"buildId 能否由定义重算"
+- `packages/emulator-core/cores/quicknes/*` + `cores/manifest.json` —— 制品与清单（**入库**，所以离线可测）
+- `scripts/make-test-rom.mjs` —— 生成**无版权争议**的最小 NROM 测试 ROM（不入库，CI/本地可复现生成）
+
+**新踩的坑（重要，后续 harness 必读）**
+
+1. `Module.addFunction(fn, sig)` 的 `sig` **第一位是返回类型**：`retro_input_state_t` 有 4 个参数且返回 int16，正确签名是 `'iiiii'`（不是 `'iiii'`）。写错会在 `retro_run` 里抛 `null function or function signature mismatch`，且错误信息完全不指向具体回调 —— 我曾按"逐个回调计数"才定位到它。
+2. `retro_system_av_info` 里 `fps`/`sample_rate` 是 **double**，`geometry` 后要按 8 字节对齐（fps 在偏移 24，sample_rate 在 32），结构体总长 40 字节。按 4 字节读会得到 0 并踩坏堆。
+3. 测试 ROM 若在渲染开启时写 `$2006/$2007`，调色板写入会被 PPU 忽略 → 画面 300 帧不变（看起来像"模拟器卡死"）。正确做法是 forced blank（`$2001=0`）写完再恢复渲染。
+4. QuickNES 的 `retro_get_system_av_info` 必须在 `retro_load_game` 之后调用，否则 timing 为空。

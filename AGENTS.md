@@ -37,7 +37,19 @@ Playwright 固定 **1.55.0**（1.56 起不支持 macOS 13，见 ADR 0005）。ch
 
 提交前必须 `pnpm verify` 全绿。**不要**自己拼 `eslint` / `tsc` / `vitest` 的组合绕过它。
 
-## 3. 代码边界（硬约束）
+## 3. 内核构建（本地路径 B，见 ADR 0005）
+
+```bash
+# 首次：emsdk 在 ~/.erg/emsdk（3.1.64），上游 core 在 ~/.erg/cores
+git clone https://github.com/libretro/QuickNES_Core ~/.erg/cores/QuickNES_Core
+EMSDK=~/.erg/emsdk CORE_SRC=~/.erg/cores pnpm cores:build quicknes
+pnpm cores:verify        # sha256 + coreBuildId 可重算
+pnpm fixtures:build      # 生成无版权争议的测试 ROM（不入库）
+```
+
+改内核=改 `packages/emulator-core/tools/core-defs.mjs`，会同时改变 `coreBuildId`，必须重编并提交 manifest + 制品。
+
+## 4. 代码边界（硬约束）
 
 1. **模拟逻辑不得依赖 `requestAnimationFrame` 的 delta**：帧推进只能由 `packages/av` 的固定步长累加器驱动。
 2. **模拟运行在 Web Worker 内**：该文件中禁止访问 `document`、`window`、`localStorage`。
@@ -45,7 +57,7 @@ Playwright 固定 **1.55.0**（1.56 起不支持 macOS 13，见 ADR 0005）。ch
 4. **协议版本与手柄位序一旦发布即冻结**：变更需同时升 `PROTOCOL_VERSION` 并说明兼容策略。
 5. `packages/*` 之间只允许通过 `package.json` 的 `exports` 互相引用，禁止 `../../other-package/src` 这类相对穿透。
 
-## 4. AI 三条红线（人类审批才能动）
+## 5. AI 三条红线（人类审批才能动）
 
 1. `golden/**` 下的哈希值。
 2. `packages/protocol` 的 `PROTOCOL_VERSION` 与消息 schema。
@@ -53,13 +65,13 @@ Playwright 固定 **1.55.0**（1.56 起不支持 macOS 13，见 ADR 0005）。ch
 
 违反以上任一条，PR 会被直接打回，无论 CI 是否绿。
 
-## 5. 私有 ROM 约定
+## 6. 私有 ROM 约定
 
 - 仓库内只允许放**开源/自由许可**的测试 ROM，位于 `fixtures/`。
 - 私有 ROM（如魂斗罗）只通过环境变量注入：`ROM_CONTRA=/abs/path/to/contra.nes pnpm test`。
 - 任何情况下都不得把 `.nes` 文件、其 base64、或其内容片段提交进仓库（`.gitignore` 已覆盖，测试用例也会断言）。
 
-## 6. 工作方式
+## 7. 工作方式
 
 - **一个 task 一个 commit**：`tasks/NNN-slug.md` 存在才动手；提交信息引用编号，如 `feat(netplay): lockstep engine (task 009)`。
 - 一次只做一件事；跨任务的重构必须先写 ADR。
@@ -67,7 +79,7 @@ Playwright 固定 **1.55.0**（1.56 起不支持 macOS 13，见 ADR 0005）。ch
 - 不要引入新依赖来"顺便美化代码"：新增依赖需在 PR 描述里给出体积与必要性说明。
 - 不要修改 `.npmrc` 的 `save-exact`，不要放宽 `tsconfig` 的严格选项。
 
-## 7. 当前阶段
+## 8. 当前阶段
 
 MVP（允许一把梭哈）：主干开发，3 个里程碑 `M1 单人可玩` → `M2 联机可玩` → `M3 可验收`。
 进度见 `docs/m1-progress.md`。v0.1.0 之后转入规范流程（issue → task → failing test → PR → 门禁 → 5 分钟人工验收）。
