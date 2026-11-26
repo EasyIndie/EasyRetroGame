@@ -1,3 +1,4 @@
+import type { InputProfile, PlayerCount } from '@erg/input'
 import { usePlayer } from './usePlayer.ts'
 import { Hud } from './Hud.tsx'
 
@@ -5,11 +6,21 @@ export interface PlayerViewProps {
   coreId: string
   rom: Uint8Array
   romName: string
+  profile: InputProfile
+  localPlayers: PlayerCount
   onExit(): void
+  onOpenSettings(): void
 }
 
-export function PlayerView({ coreId, rom, romName, onExit }: PlayerViewProps) {
-  const player = usePlayer({ coreId, rom, romName })
+export function PlayerView(props: PlayerViewProps) {
+  const { coreId, rom, romName, onExit, onOpenSettings } = props
+  const player = usePlayer({
+    coreId,
+    rom,
+    romName,
+    profile: props.profile,
+    localPlayers: props.localPlayers,
+  })
 
   return (
     <div className="player" data-testid="player">
@@ -34,7 +45,9 @@ export function PlayerView({ coreId, rom, romName, onExit }: PlayerViewProps) {
             ) : (
               <>
                 <strong>{romName}</strong>
-                <p>方向键移动 · Z 射击 · X 跳跃 · Enter 开始</p>
+                <p>
+                  方向键移动 · <kbd>Z</kbd> 射击 · <kbd>X</kbd> 跳跃 · <kbd>Enter</kbd> 开始
+                </p>
                 <button type="button" onClick={player.start} data-testid="start">
                   开始游戏
                 </button>
@@ -54,6 +67,9 @@ export function PlayerView({ coreId, rom, romName, onExit }: PlayerViewProps) {
               暂停
             </button>
           ) : null}
+          <button type="button" onClick={onOpenSettings} data-testid="open-settings">
+            按键说明
+          </button>
           <button type="button" onClick={player.reset} data-testid="reset">
             重置
           </button>

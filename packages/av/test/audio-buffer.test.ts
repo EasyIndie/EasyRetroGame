@@ -4,6 +4,7 @@ import {
   MAX_RATE_CORRECTION,
   StreamResampler,
   computeRateCorrection,
+  int16ToFloat32,
 } from '../src/audio-buffer.ts'
 
 function ramp(frames: number): Int16Array {
@@ -126,5 +127,46 @@ describe('StreamResampler', () => {
 
   it('非法 ratio 直接拒绝', () => {
     expect(() => new StreamResampler().process(ramp(4), 0)).toThrow(RangeError)
+  })
+})
+
+describe('int16ToFloat32', () => {
+  it('按 1/32768 归一化并保持立体声交错顺序', () => {
+    const out = int16ToFloat32(new Int16Array([32767, -32768, 0, 16384]))
+    expect(out[0]).toBeCloseTo(32767 / 32768, 9)
+    expect(out[1]).toBe(-1)
+    expect(out[2]).toBe(0)
+    expect(out[3]).toBe(0.5)
+  })
+
+  it('返回独立缓冲区（transfer 后不会伤害调用方的 scratch）', () => {
+    const input = new Int16Array([1, 2, 3, 4])
+    const out = int16ToFloat32(input)
+    expect(out.buffer).not.toBe(input.buffer)
+    // 模拟 transfer：detach 输出后输入仍然可读
+    structuredClone(out.buffer, { transfer: [out.buffer] })
+    expect(input[0]).toBe(1)
+  })
+
+  it('空输入返回空数组', () => {
+    expect(int16ToFloat32(new Int16Array(0)).length).toBe(0)
+  })
+})
+
+describe('AudioRingBuffer.drain', () => {
+  it('一次性取出积压数据，并清空环形缓冲', () => {
+    const ring = new AudioRingBuffer(16)
+    ring.write(ramp(6))
+    const drained = ring.drain(16)
+    expect(drained.length).toBe(12)
+    expect(drained[0]).toBe(0)
+    expect(ring.level).toBe(0)
+  })
+
+  it('maxFrames 受限时只取一部分', () => {
+    const ring = new AudioRingBuffer(16)
+    ring.write(ramp(10))
+    expect(ring.drain(4).length).toBe(8)
+    expect(ring.level).toBe(6)
   })
 })

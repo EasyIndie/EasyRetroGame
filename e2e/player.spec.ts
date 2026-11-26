@@ -78,3 +78,50 @@ test('@smoke 播放后可暂停与退出，暂停期间帧不再推进', async (
   await expect(page.getByTestId('rom-dropzone')).toBeVisible()
   await expect(page.getByTestId('library')).toContainText('minimal-nrom.nes')
 })
+
+test('@smoke 按键说明面板可打开，含主流键位与手柄说明', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('open-settings-landing').click()
+  const panel = page.getByTestId('input-settings')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('按键说明与设置')
+  await expect(panel).toContainText('主流（方向键 + Z/X）')
+  // 玩家 1 的默认键位：Z 射击、X 跳跃、Enter 开始
+  await expect(page.getByTestId('port-0')).toContainText('Z')
+  await expect(page.getByTestId('port-0')).toContainText('X')
+  await expect(page.getByTestId('port-0')).toContainText('Enter')
+  await page.getByTestId('input-settings-close').click()
+  await expect(panel).toHaveCount(0)
+})
+
+test('@smoke 单人模式不显示玩家 2，并提示 WASD 不会误触', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('open-settings-landing').click()
+  await expect(page.getByTestId('single-player-note')).toContainText('单人模式')
+  await expect(page.getByTestId('port-1')).toHaveCount(0)
+  await page.getByTestId('players-2').click()
+  await expect(page.getByTestId('port-1')).toBeVisible()
+  await expect(page.getByTestId('port-1')).toContainText('J')
+})
+
+test('@smoke 切换预设后键位改变并持久化', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('open-settings-landing').click()
+  await page.getByTestId('preset-leftHand').click()
+  await expect(page.getByTestId('port-0')).toContainText('W')
+  await page.reload()
+  await page.getByTestId('open-settings-landing').click()
+  await expect(page.getByTestId('preset-leftHand')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('port-0')).toContainText('J')
+})
+
+test('@smoke 自定义改键：按下新键后生效并持久化', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('open-settings-landing').click()
+  await page.getByTestId('rebind-p0-b').click()
+  await page.keyboard.press('KeyM')
+  await expect(page.getByTestId('port-0')).toContainText('M')
+  await page.reload()
+  await page.getByTestId('open-settings-landing').click()
+  await expect(page.getByTestId('port-0')).toContainText('M')
+})

@@ -9,6 +9,7 @@ import {
   MAX_RATE_CORRECTION,
   StreamResampler,
   computeRateCorrection,
+  int16ToFloat32,
 } from './audio-buffer.ts'
 
 export interface AudioPlayerStats {
@@ -18,6 +19,8 @@ export interface AudioPlayerStats {
   overflows: number
   rate: number
   chunksSent: number
+  /** AudioContext 状态，便于 UI 显示"音频未启用"的真实原因 */
+  contextState: string
 }
 
 export interface AudioPlayerOptions {
@@ -53,8 +56,14 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
   const videoFps = options.videoFps ?? 60
   const targetLevelFrames = options.targetLevelFrames ?? Math.round((options.sampleRate / videoFps) * 3)
 
-  const workletUrl = options.workletUrl ?? new URL('./audio-worklet.js', import.meta.url)
+  // 默认走站点根路径下的静态资源（由 scripts/sync-worklet.mjs 从本包同步过去）。
+  // 反面教材：`new URL('./audio-worklet.js', import.meta.url)` 在 dev 下会被 SPA fallback
+  // 返回 index.html，导致 addModule 静默失败 —— 表现就是"游戏正常但完全没有声音"。
+  const workletUrl = options.workletUrl ?? '/audio-worklet.js'
   await context.audioWorklet.addModule(workletUrl instanceof URL ? workletUrl.href : workletUrl)
+  // 恢复上下文必须在用户手势内触发，但**不能 await**：某些浏览器（实测 WebKit）
+  // 在没有激活手势时会挂起 resume()，await 会让整个音频初始化卡死 → 永远没声音。
+  if (context.state !== 'running') void context.resume().catch(() => {})
 
   const node = new AudioWorkletNode(context, 'erg-audio', {
     numberOfInputs: 0,
@@ -72,21 +81,34 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
     overflows: 0,
     rate: 1,
     chunksSent: 0,
+    contextState: context.state,
   }
 
   let workletUnderruns = 0
+  let workletQueueFrames = 0
   node.port.onmessage = (event: MessageEvent) => {
-    const data = event.data as { type?: string; underruns?: number }
-    if (data?.type === 'stats' && typeof data.underruns === 'number') {
-      workletUnderruns = data.underruns
+    const data = event.data as { type?: string; underruns?: number; queuedFrames?: number }
+    if (data?.type === 'stats') {
+      if (typeof data.underruns === 'number') workletUnderruns = data.underruns
+      if (typeof data.queuedFrames === 'number') workletQueueFrames = data.queuedFrames
     }
   }
 
-  // 每个视频帧需要的输出音频帧数
+  // 预填目标水位（静音）。
+  // 不预填的话：推入速率与消费速率在平均上完全相等，队列会一直贴地运行，
+  // 任何几毫秒的 rAF 抖动都会立刻触发 underrun（实测 WebKit 5 秒内 164 次爆音）。
+  node.port.postMessage({
+    type: 'push',
+    samples: new Float32Array(targetLevelFrames * 2),
+  })
+  workletQueueFrames = targetLevelFrames
+
+  // 每个视频帧需要的输出音频帧数（仅用于诊断/兜底）
   const framesPerVideoFrame = options.sampleRate / videoFps
   const blockFrames = Math.max(128, Math.round(framesPerVideoFrame))
-  const scratch = new Int16Array(blockFrames * 2)
-  const floatScratch = new Float32Array(blockFrames * 2 * 2)
+  // 每次 pump 都把缓冲**全部**取走：固定取 blockFrames 会在追帧（frames>1）时
+  // 每帧漏掉多出来的音频，几秒后队列见底 → 持续 underrun（实测 WebKit）。
+  let scratch = new Int16Array(blockFrames * 2)
 
   return {
     stats,
@@ -96,15 +118,18 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
     },
 
     pump() {
-      stats.level = ring.level
-      const rate = computeRateCorrection(ring.level, targetLevelFrames)
+      // 水位以 **worklet 队列** 为准：那才是真正被音频线程消费的缓冲
+      stats.level = workletQueueFrames
+      const rate = computeRateCorrection(workletQueueFrames, targetLevelFrames)
       stats.rate = rate
 
-      const frames = blockFrames
-      const got = ring.read(scratch, frames)
+      const pending = ring.level
+      if (pending === 0) return
+      if (scratch.length < pending * 2) scratch = new Int16Array(pending * 2)
+      const got = ring.read(scratch, pending)
       if (got === 0) return
 
-      const input = got === frames ? scratch : scratch.subarray(0, got * 2)
+      const input = got === pending ? scratch : scratch.subarray(0, got * 2)
       // 重采样系数 = 水位修正（不需要额外采样率换算：内核与 AudioContext 同为 48k）
       const output = resampler.process(
         input,
@@ -112,16 +137,12 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       )
       if (output.length === 0) return
 
-      const floats =
-        output.length > floatScratch.length
-          ? new Float32Array(output.length)
-          : floatScratch.subarray(0, output.length)
-      for (let index = 0; index < output.length; index += 1) {
-        floats[index] = (output[index] ?? 0) / 32768
-      }
-      node.port.postMessage({ type: 'push', samples: new Float32Array(floats) }, [floats.buffer])
+      // 注意：不要用 transfer list 传内部 scratch 的 buffer —— 会把 scratch detach 掉，
+      // 之后每帧都推入空数组，表现为"游戏正常但完全没有声音"。
+      node.port.postMessage({ type: 'push', samples: int16ToFloat32(output) })
       stats.chunksSent += 1
       stats.underruns = workletUnderruns
+      stats.contextState = context.state
     },
 
     async suspend() {

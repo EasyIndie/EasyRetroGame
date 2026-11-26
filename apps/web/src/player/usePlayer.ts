@@ -11,7 +11,14 @@ import { FrameClock, createAudioPlayer, createRenderer } from '@erg/av'
 import type { AudioPlayer } from '@erg/av'
 import { AudioRingBuffer } from '@erg/av'
 import type { Emulator } from '@erg/emulator-core'
-import { DEFAULT_PROFILE, KeyboardState, attachKeyboard, pollGamepads } from '@erg/input'
+import {
+  type InputProfile,
+  type PlayerCount,
+  KeyboardState,
+  attachKeyboard,
+  pollGamepads,
+  resolveInput,
+} from '@erg/input'
 import { loadEmulator } from './loadCore.ts'
 import type { HudSnapshot, PlayerStatus } from './types.ts'
 
@@ -19,6 +26,8 @@ export interface UsePlayerOptions {
   coreId: string
   rom: Uint8Array
   romName: string
+  profile: InputProfile
+  localPlayers: PlayerCount
 }
 
 export interface UsePlayerResult {
@@ -48,6 +57,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioLevel: 0,
     audioTarget: 0,
     underruns: 0,
+    audioChunks: 0,
+    audioContext: '',
     inputDelayFrames: 0,
     scale: 1,
     backend: '-',
@@ -86,7 +97,12 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         const audioRing = new AudioRingBuffer(48_000)
         const emulator = await loadEmulator({
           coreId: options.coreId,
-          onAudio: (chunk) => audioRing.write(chunk),
+          onAudio: (chunk) => {
+            const player = runtime.current.audio
+            // 音频还没就绪时先缓冲；就绪后直接写入播放器（播放器内部才有读端）
+            if (player) player.push(chunk)
+            else audioRing.write(chunk)
+          },
         })
         if (disposed) {
           emulator.destroy()
@@ -102,7 +118,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         state.renderer = renderer
         state.audioRing = audioRing
         state.clock = new FrameClock({ fps: av.fps || 60 })
-        state.keyboard = new KeyboardState(DEFAULT_PROFILE)
+        state.keyboard = new KeyboardState(options.profile)
         state.detach = attachKeyboard(state.keyboard, globalThis as unknown as never)
         state.fpsCounter = { frames: 0, since: performance.now() }
         setStatus('ready')
@@ -131,7 +147,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         audioError: undefined,
       }
     }
-  }, [options.coreId, options.rom])
+  }, [options.coreId, options.rom, options.profile])
 
   const tick = () => {
     const state = runtime.current
@@ -142,11 +158,14 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     const frameStarted = performance.now()
 
     if (frames > 0) {
-      const keyboard = state.keyboard
-      const [gamepad0, gamepad1] = pollGamepads(() => navigator.getGamepads?.() ?? [])
-      const keyboardBits = keyboard?.snapshot() ?? [0, 0]
-      state.emulator.setInput(0, keyboardBits[0]! | gamepad0)
-      state.emulator.setInput(1, keyboardBits[1]! | gamepad1)
+      const keyboardBits = state.keyboard?.snapshot() ?? [0, 0]
+      const [port0, port1] = resolveInput({
+        keyboard: [keyboardBits[0]!, keyboardBits[1]!],
+        gamepads: pollGamepads(() => navigator.getGamepads?.() ?? []),
+        localPlayers: options.localPlayers,
+      })
+      state.emulator.setInput(0, port0)
+      state.emulator.setInput(1, port1)
 
       let frame = state.emulator.runFrame()
       for (let index = 1; index < frames; index += 1) frame = state.emulator.runFrame()
@@ -173,6 +192,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         audioLevel: state.audioRing?.level ?? 0,
         audioTarget: audio?.targetLevel ?? 0,
         underruns: audio?.underruns ?? 0,
+        audioChunks: audio?.chunksSent ?? 0,
+        audioContext: audio?.contextState ?? '',
         ...(state.audioError ? { audioError: state.audioError } : {}),
         inputDelayFrames: 0,
         scale: state.renderer.stats.scale,
@@ -198,7 +219,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     // 因此必须加超时并显式降级，否则会被误判为"音频正常但没声音"。
     if (!state.audio && !state.muted && state.audioRing) {
       const emulatorAv = state.emulator.avInfo
-      const AUDIO_INIT_TIMEOUT_MS = 3000
+      const AUDIO_INIT_TIMEOUT_MS = 1500
       const initAudio = createAudioPlayer({
         sampleRate: emulatorAv.sampleRate || 48_000,
         videoFps: emulatorAv.fps || 60,
@@ -216,6 +237,10 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
             return
           }
           runtime.current.audio = audio
+          // 把音频初始化期间积压的数据转交给播放器（否则永远只有"启动后的新数据"）
+          const backlog =
+            runtime.current.audioRing?.drain(runtime.current.audioRing.level) ?? new Int16Array(0)
+          if (backlog.length > 0) audio.push(backlog)
         })
         .catch((audioError: unknown) => {
           // 音频失败不影响画面，但必须让用户/HUD 看到原因，而不是装作没事

@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { computeRomSha1, createRomStore, shortFingerprint, validateRom } from '@erg/rom'
 import type { StoredRomMeta } from '@erg/rom'
+import {
+  type InputProfile,
+  type PlayerCount,
+  loadPlayerCount,
+  loadProfile,
+  savePlayerCount,
+} from '@erg/input'
 import { PlayerView } from './player/PlayerView.tsx'
+import { InputSettings } from './player/InputSettings.tsx'
 import { requestedCore } from './player/loadCore.ts'
 import { LoadingTestRom } from './dev/LoadingTestRom.tsx'
 
@@ -16,6 +24,14 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [library, setLibrary] = useState<StoredRomMeta[]>([])
   const [busy, setBusy] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [profile, setProfile] = useState<InputProfile>(() => loadProfile())
+  const [localPlayers, setLocalPlayers] = useState<PlayerCount>(() => loadPlayerCount())
+
+  const changePlayers = useCallback((count: PlayerCount) => {
+    setLocalPlayers(count)
+    savePlayerCount(count)
+  }, [])
   const coreId = useMemo(() => requestedCore(), [])
   const store = useMemo(() => {
     try {
@@ -76,9 +92,31 @@ export function App() {
     [store],
   )
 
+  const settings = (
+    <InputSettings
+      open={settingsOpen}
+      onClose={() => setSettingsOpen(false)}
+      profile={profile}
+      onProfileChange={setProfile}
+      localPlayers={localPlayers}
+      onLocalPlayersChange={changePlayers}
+    />
+  )
+
   if (loaded) {
     return (
-      <PlayerView coreId={coreId} rom={loaded.bytes} romName={loaded.name} onExit={() => setLoaded(null)} />
+      <>
+        <PlayerView
+          coreId={coreId}
+          rom={loaded.bytes}
+          romName={loaded.name}
+          profile={profile}
+          localPlayers={localPlayers}
+          onExit={() => setLoaded(null)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+        {settings}
+      </>
     )
   }
 
@@ -125,6 +163,24 @@ export function App() {
         </p>
       )}
 
+      <section className="quickhelp" data-testid="quickhelp">
+        <h2>怎么玩</h2>
+        <ul>
+          <li>
+            移动 <kbd>↑</kbd>
+            <kbd>↓</kbd>
+            <kbd>←</kbd>
+            <kbd>→</kbd> · 射击 <kbd>Z</kbd> · 跳跃 <kbd>X</kbd> · 开始 <kbd>Enter</kbd> · Select{' '}
+            <kbd>右 Shift</kbd>
+          </li>
+          <li>同机双人时玩家 2 用 WASD + J/K（可在设置里改成任意键）</li>
+          <li>手柄：十字键/左摇杆 + A/B（跳跃/射击）+ Start/Back</li>
+        </ul>
+        <button type="button" onClick={() => setSettingsOpen(true)} data-testid="open-settings-landing">
+          按键说明与设置
+        </button>
+      </section>
+
       {library.length > 0 && (
         <section className="library" data-testid="library">
           <h2>本机 ROM（仅存在这台设备）</h2>
@@ -163,6 +219,8 @@ export function App() {
           </button>
         </section>
       )}
+
+      {settings}
 
       <div className="meta" data-testid="build-meta">
         <div>

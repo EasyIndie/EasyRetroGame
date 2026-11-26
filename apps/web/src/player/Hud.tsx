@@ -33,14 +33,22 @@ export function Hud({ hud, status }: HudProps) {
         <dt>音频欠载</dt>
         <dd>{hud.underruns}</dd>
       </div>
-      {hud.audioError ? (
-        <div>
-          <dt>音频</dt>
-          <dd className="error" title={hud.audioError} data-testid="hud-audio-error">
-            未启用
-          </dd>
-        </div>
-      ) : null}
+      <div>
+        <dt>音频</dt>
+        <dd data-testid="hud-audio-state">
+          {hud.audioError ? (
+            <span className="error" title={hud.audioError}>
+              未启用
+            </span>
+          ) : hud.audioChunks > 0 ? (
+            <>
+              播放中 <small>{hud.audioContext || 'running'}</small>
+            </>
+          ) : (
+            <span title={'点击「开始游戏」后才会创建音频'}>待启动</span>
+          )}
+        </dd>
+      </div>
       <div>
         <dt>缩放</dt>
         <dd>

@@ -13,6 +13,7 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
     this.offset = 0
     this.underruns = 0
     this.received = 0
+    this.callbacks = 0
     this.port.onmessage = (event) => {
       const data = event.data
       if (data?.type === 'push' && data.samples instanceof Float32Array) {
@@ -67,7 +68,12 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
       }
     }
 
-    this.port.postMessage({ type: 'stats', underruns: this.underruns, queuedFrames: this.available() })
+    // 统计节流：每次 process 都 post 会产生 ~375 msg/s 的消息洪水，
+    // 主线程来不及处理时会表现出"水位永远 0 / 欠载计数不更新"的假象。
+    this.callbacks += 1
+    if (this.callbacks % 32 === 0) {
+      this.port.postMessage({ type: 'stats', underruns: this.underruns, queuedFrames: this.available() })
+    }
     return true
   }
 }

@@ -68,6 +68,14 @@ export class AudioRingBuffer {
     return wanted
   }
 
+  /** 取出最多 maxFrames 帧（用于把启动前的积压一次性转交给音频播放器）。 */
+  drain(maxFrames: number): Int16Array {
+    const frames = Math.min(maxFrames, this.size)
+    const out = new Int16Array(frames * 2)
+    this.read(out, frames)
+    return out
+  }
+
   clear(): void {
     this.readIndex = 0
     this.writeIndex = 0
@@ -146,4 +154,18 @@ export class StreamResampler {
     this.position -= frames
     return Int16Array.from(out)
   }
+}
+
+/**
+ * int16 立体声 → 浮点（-1..1）。
+ *
+ * 必须有独立缓冲区：直接把 `Float32Array` 的 buffer 放进 postMessage 的 transfer list
+ * 会导致内部 scratch 被 detach，之后写入静默失败 → **表现为"没有声音"且没有任何报错**。
+ */
+export function int16ToFloat32(samples: Int16Array): Float32Array {
+  const out = new Float32Array(samples.length)
+  for (let index = 0; index < samples.length; index += 1) {
+    out[index] = (samples[index] ?? 0) / 32768
+  }
+  return out
 }

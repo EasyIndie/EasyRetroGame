@@ -15,6 +15,12 @@ export const steps = [
     command: ['prettier', '--check', '.'],
   },
   {
+    id: 'worklet-sync',
+    status: 'ready',
+    description: 'AudioWorklet 资源与源文件一致（防止 dev 下静默无声音）',
+    command: ['node', 'scripts/sync-worklet.mjs', '--check'],
+  },
+  {
     id: 'lint',
     status: 'ready',
     description: 'ESLint (flat config)',
