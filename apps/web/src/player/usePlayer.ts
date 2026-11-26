@@ -66,7 +66,15 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     lastFrameMs: number[]
     fpsCounter: { frames: number; since: number }
     muted: boolean
-  }>({ running: false, lastFrameMs: [], fpsCounter: { frames: 0, since: 0 }, muted: false, raf: undefined })
+    audioError: string | undefined
+  }>({
+    running: false,
+    lastFrameMs: [],
+    fpsCounter: { frames: 0, since: 0 },
+    muted: false,
+    raf: undefined,
+    audioError: undefined,
+  })
 
   // 初始化内核与渲染器（异步），失败时把原因展示给用户
   useEffect(() => {
@@ -120,6 +128,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         fpsCounter: { frames: 0, since: 0 },
         muted: false,
         raf: undefined,
+        audioError: undefined,
       }
     }
   }, [options.coreId, options.rom])
@@ -164,6 +173,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         audioLevel: state.audioRing?.level ?? 0,
         audioTarget: audio?.targetLevel ?? 0,
         underruns: audio?.underruns ?? 0,
+        ...(state.audioError ? { audioError: state.audioError } : {}),
         inputDelayFrames: 0,
         scale: state.renderer.stats.scale,
         backend: state.renderer.stats.backend,
@@ -179,15 +189,27 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     if (!state.emulator || state.running) return
     state.running = true
     state.clock?.reset()
+    // 每次开始视为新会话：清空丢帧统计，避免把启动期抖动算进本次游戏
+    if (state.clock) state.clock.droppedFrames = 0
     setStatus('playing')
 
-    // 音频必须在用户手势内创建（自动播放策略）
+    // 音频必须在用户手势内创建（自动播放策略）。
+    // 注：无音频输出设备的环境（如 CI headless）里 addModule 可能**永不 resolve**，
+    // 因此必须加超时并显式降级，否则会被误判为"音频正常但没声音"。
     if (!state.audio && !state.muted && state.audioRing) {
       const emulatorAv = state.emulator.avInfo
-      createAudioPlayer({
+      const AUDIO_INIT_TIMEOUT_MS = 3000
+      const initAudio = createAudioPlayer({
         sampleRate: emulatorAv.sampleRate || 48_000,
         videoFps: emulatorAv.fps || 60,
       })
+      const timeout = new Promise<never>((_, reject) => {
+        setTimeout(
+          () => reject(new Error('音频初始化超时（环境可能没有音频输出设备）')),
+          AUDIO_INIT_TIMEOUT_MS,
+        )
+      })
+      Promise.race([initAudio, timeout])
         .then((audio) => {
           if (!runtime.current.running) {
             void audio.dispose()
@@ -195,8 +217,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
           }
           runtime.current.audio = audio
         })
-        .catch(() => {
-          // 音频失败不影响画面：静默降级并在 HUD 中体现（underruns 不变、level 为 0）
+        .catch((audioError: unknown) => {
+          // 音频失败不影响画面，但必须让用户/HUD 看到原因，而不是装作没事
+          const message = audioError instanceof Error ? audioError.message : String(audioError)
+          runtime.current.audioError = message
+          console.warn('[audio] 初始化失败：', message)
         })
     } else {
       void state.audio?.resume()

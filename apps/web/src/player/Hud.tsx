@@ -33,6 +33,14 @@ export function Hud({ hud, status }: HudProps) {
         <dt>音频欠载</dt>
         <dd>{hud.underruns}</dd>
       </div>
+      {hud.audioError ? (
+        <div>
+          <dt>音频</dt>
+          <dd className="error" title={hud.audioError} data-testid="hud-audio-error">
+            未启用
+          </dd>
+        </div>
+      ) : null}
       <div>
         <dt>缩放</dt>
         <dd>
