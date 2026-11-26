@@ -21,6 +21,10 @@ export interface AudioPlayerStats {
   chunksSent: number
   /** AudioContext 状态，便于 UI 显示"音频未启用"的真实原因 */
   contextState: string
+  /** 目标缓冲延迟（毫秒）—— 这就是音画偏差的主要来源 */
+  latencyMs: number
+  /** 已被音频线程消费的帧总数（用于确认"真的在播"） */
+  playedFrames: number
 }
 
 export interface AudioPlayerOptions {
@@ -37,6 +41,8 @@ export interface AudioPlayer {
   push(chunk: Int16Array): void
   /** 每个视频帧调用一次：根据水位把数据重采样后推给 worklet */
   pump(): void
+  /** 立刻清空队列并静音（暂停时必须调用，否则会把缓冲里剩余的声音播完） */
+  clear(): void
   suspend(): Promise<void>
   resume(): Promise<void>
   dispose(): Promise<void>
@@ -54,7 +60,9 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
 
   const context = new AudioContextCtor({ sampleRate: options.sampleRate, latencyHint: 'interactive' })
   const videoFps = options.videoFps ?? 60
-  const targetLevelFrames = options.targetLevelFrames ?? Math.round((options.sampleRate / videoFps) * 3)
+  // 目标水位直接等于音画偏差：3 帧（50ms）在实测中"能听出不同步"，
+  // 2 帧（33ms）是通常可接受的上限，且仍能吸收 rAF 抖动。
+  const targetLevelFrames = options.targetLevelFrames ?? Math.round((options.sampleRate / videoFps) * 2)
 
   // 默认走站点根路径下的静态资源（由 scripts/sync-worklet.mjs 从本包同步过去）。
   // 反面教材：`new URL('./audio-worklet.js', import.meta.url)` 在 dev 下会被 SPA fallback
@@ -82,15 +90,23 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
     rate: 1,
     chunksSent: 0,
     contextState: context.state,
+    latencyMs: (targetLevelFrames / options.sampleRate) * 1000,
+    playedFrames: 0,
   }
 
   let workletUnderruns = 0
   let workletQueueFrames = 0
   node.port.onmessage = (event: MessageEvent) => {
-    const data = event.data as { type?: string; underruns?: number; queuedFrames?: number }
+    const data = event.data as {
+      type?: string
+      underruns?: number
+      queuedFrames?: number
+      playedFrames?: number
+    }
     if (data?.type === 'stats') {
       if (typeof data.underruns === 'number') workletUnderruns = data.underruns
       if (typeof data.queuedFrames === 'number') workletQueueFrames = data.queuedFrames
+      if (typeof data.playedFrames === 'number') stats.playedFrames = data.playedFrames
     }
   }
 
@@ -145,12 +161,30 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       stats.contextState = context.state
     },
 
+    clear() {
+      node.port.postMessage({ type: 'reset' })
+      ring.clear()
+      workletQueueFrames = 0
+      stats.level = 0
+    },
+
     async suspend() {
+      // 先清队列再挂起：只 suspend 的话，worklet 缓冲里最多 33ms 的音频仍会播完，
+      // 用户听到的就是"暂停了还在响"。
+      node.port.postMessage({ type: 'reset' })
+      ring.clear()
+      workletQueueFrames = 0
+      stats.level = 0
       if (context.state === 'running') await context.suspend()
     },
 
     async resume() {
-      if (context.state !== 'running') await context.resume()
+      if (context.state !== 'running') {
+        await context.resume()
+        // 恢复时重新预填，避免一恢复就 underrun
+        node.port.postMessage({ type: 'push', samples: new Float32Array(targetLevelFrames * 2) })
+        workletQueueFrames = targetLevelFrames
+      }
     },
 
     async dispose() {

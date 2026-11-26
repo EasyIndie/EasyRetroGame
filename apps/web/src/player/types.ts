@@ -13,6 +13,14 @@ export interface HudSnapshot {
   audioChunks: number
   /** AudioContext 状态（running / suspended / 空表示未创建） */
   audioContext: string
+  /** 音频缓冲延迟（ms）——音画偏差的主要来源 */
+  audioLatencyMs: number
+  /** 音频线程已消费帧数（确认真的在播） */
+  audioPlayedFrames: number
+  /** 分段耗时 p95（ms） */
+  stageEmulateMs: number
+  stageRenderMs: number
+  stageAudioMs: number
   inputDelayFrames: number
   scale: number
   backend: string

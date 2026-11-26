@@ -3,9 +3,12 @@ import { computeRomSha1, createRomStore, shortFingerprint, validateRom } from '@
 import type { StoredRomMeta } from '@erg/rom'
 import {
   type InputProfile,
+  type KeyboardPort,
   type PlayerCount,
+  loadKeyboardPort,
   loadPlayerCount,
   loadProfile,
+  saveKeyboardPort,
   savePlayerCount,
 } from '@erg/input'
 import { PlayerView } from './player/PlayerView.tsx'
@@ -26,11 +29,17 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [profile, setProfile] = useState<InputProfile>(() => loadProfile())
-  const [localPlayers, setLocalPlayers] = useState<PlayerCount>(() => loadPlayerCount())
+  const [players, setPlayers] = useState<PlayerCount>(() => loadPlayerCount())
+  const [keyboardPort, setKeyboardPort] = useState<KeyboardPort>(() => loadKeyboardPort())
 
   const changePlayers = useCallback((count: PlayerCount) => {
-    setLocalPlayers(count)
+    setPlayers(count)
     savePlayerCount(count)
+  }, [])
+
+  const changeKeyboardPort = useCallback((port: KeyboardPort) => {
+    setKeyboardPort(port)
+    saveKeyboardPort(port)
   }, [])
   const coreId = useMemo(() => requestedCore(), [])
   const store = useMemo(() => {
@@ -98,8 +107,10 @@ export function App() {
       onClose={() => setSettingsOpen(false)}
       profile={profile}
       onProfileChange={setProfile}
-      localPlayers={localPlayers}
-      onLocalPlayersChange={changePlayers}
+      players={players}
+      onPlayersChange={changePlayers}
+      keyboardPort={keyboardPort}
+      onKeyboardPortChange={changeKeyboardPort}
     />
   )
 
@@ -111,7 +122,8 @@ export function App() {
           rom={loaded.bytes}
           romName={loaded.name}
           profile={profile}
-          localPlayers={localPlayers}
+          players={players}
+          keyboardPort={keyboardPort}
           onExit={() => setLoaded(null)}
           onOpenSettings={() => setSettingsOpen(true)}
         />

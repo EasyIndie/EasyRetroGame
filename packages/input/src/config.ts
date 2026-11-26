@@ -1,110 +1,96 @@
 /**
- * 键位配置：绑定、冲突处理、持久化、玩家数解析。
+ * 键位配置：监听改键、预设、持久化、以及"谁用键盘"的输入合成。
  *
- * 设计原则：
- *   1. **单人模式必须忽略 port1**：否则 WASD/JK 会意外控制玩家 2（真实 bug，已修）。
- *   2. 同一个端口内一个按钮只能被一个键绑定（避免"射击键被两个键抢"）。
- *   3. 跨端口冲突允许但必须能查出来并提示用户（本地双人时两人抢同一个键会很难受）。
- *   4. 配置存 localStorage，损坏时回退默认值而不是崩溃。
+ * 核心概念（v2）：
+ *   players      = 1 | 2          本机有几个玩家
+ *   keyboardPort = 0 | 1          键盘属于哪个玩家（默认玩家 1）
+ *   玩家 2 的正常设备是第二支手柄；同一块键盘双人只是显式可选项。
  */
 import {
   type InputBits,
   type InputProfile,
   type JoypadButton,
+  type KeyboardPort,
+  type KeyboardPresetId,
   JOYPAD_BUTTONS,
   type KeyBinding,
   DEFAULT_PROFILE,
+  KEYBOARD_PRESETS,
+  PROFILE_VERSION,
   bitsFromCodes,
 } from './profile.ts'
 
-export const PROFILE_STORAGE_KEY = 'erg.input.profile.v1'
-export const PLAYERS_STORAGE_KEY = 'erg.input.players.v1'
+export const PROFILE_STORAGE_KEY = 'erg.input.profile.v2'
+export const PLAYERS_STORAGE_KEY = 'erg.input.players.v2'
+export const KEYBOARD_PORT_STORAGE_KEY = 'erg.input.keyboardport.v2'
 
 export type PlayerCount = 1 | 2
 
-export interface KeyConflict {
-  code: string
-  ports: Array<0 | 1>
-  buttons: JoypadButton[]
+/**
+ * 合成最终输入。
+ *
+ * - 单人：port0 = 手柄1 | 键盘；port1 = 0（**绝不**让键盘泄漏到 port1）
+ * - 双人：键盘按 keyboardPort 归到其中一位；另一位用第二支手柄
+ */
+export function resolveInput(options: {
+  keyboard: InputBits
+  gamepads: [InputBits, InputBits]
+  players: PlayerCount
+  keyboardPort: KeyboardPort
+}): [InputBits, InputBits] {
+  const { keyboard, gamepads, players, keyboardPort } = options
+  if (players === 1) return [((gamepads[0] | keyboard) >>> 0) as InputBits, 0]
+  const port0 = (gamepads[0] | (keyboardPort === 0 ? keyboard : 0)) >>> 0
+  const port1 = (gamepads[1] | (keyboardPort === 1 ? keyboard : 0)) >>> 0
+  return [port0 as InputBits, port1 as InputBits]
 }
 
-/** 某端口所有按键 → 按钮的列表（按 JOYPAD_BUTTONS 顺序，便于 UI 稳定展示）。 */
-export function listBindings(
-  profile: InputProfile,
-  port: 0 | 1,
-): Array<{ button: JoypadButton; codes: string[] }> {
-  const binding = port === 0 ? profile.port0 : profile.port1
+/** 某端口当前实际生效的输入来源（UI 用来说明"谁在控制"）。 */
+export function describePortSources(options: {
+  players: PlayerCount
+  keyboardPort: KeyboardPort
+}): Array<{ port: 0 | 1; sources: string[] }> {
+  if (options.players === 1) return [{ port: 0, sources: ['键盘', '手柄 1'] }]
+  return [
+    { port: 0, sources: options.keyboardPort === 0 ? ['键盘', '手柄 1'] : ['手柄 1'] },
+    { port: 1, sources: options.keyboardPort === 1 ? ['键盘', '手柄 2'] : ['手柄 2'] },
+  ]
+}
+
+/** 把某按钮绑定到 `code`（同按钮的旧键会被移除，保证一对一）。 */
+export function bindKey(profile: InputProfile, code: string, button: JoypadButton): InputProfile {
+  const keyboard: Record<string, JoypadButton> = {}
+  for (const [existingCode, existingButton] of Object.entries(profile.keyboard)) {
+    if (existingButton === button) continue
+    keyboard[existingCode] = existingButton
+  }
+  keyboard[code] = button
+  return { ...profile, preset: 'custom', keyboard }
+}
+
+/** 追加一个键到某按钮（允许一个按钮多个键，例如方向键+WASD 都能走）。 */
+export function addKey(profile: InputProfile, code: string, button: JoypadButton): InputProfile {
+  return { ...profile, preset: 'custom', keyboard: { ...profile.keyboard, [code]: button } }
+}
+
+export function unbindKey(profile: InputProfile, code: string): InputProfile {
+  const keyboard = { ...profile.keyboard }
+  delete keyboard[code]
+  return { ...profile, preset: 'custom', keyboard }
+}
+
+/** 某按钮当前绑定的所有键（按 JOYPAD_BUTTONS 顺序展示）。 */
+export function listBindings(profile: InputProfile): Array<{ button: JoypadButton; codes: string[] }> {
   return JOYPAD_BUTTONS.map((button) => ({
     button,
-    codes: Object.entries(binding)
+    codes: Object.entries(profile.keyboard)
       .filter(([, bound]) => bound === button)
       .map(([code]) => code),
   }))
 }
 
-/**
- * 给某个按钮**追加**一个键（与 bindKey 的"替换"语义区分）。
- * 同一个按钮允许有多个键：主流用法是"方向键和 WASD 都能走"，双人时再各自收敛。
- */
-export function addKey(profile: InputProfile, port: 0 | 1, code: string, button: JoypadButton): InputProfile {
-  const key = port === 0 ? 'port0' : 'port1'
-  return { ...profile, [key]: { ...profile[key], [code]: button } }
-}
-
-/**
- * 把 `code` 绑到 `button`，并移除该按钮在同端口内的其它键（替换语义）。
- * 返回新 profile（不可变）。
- */
-export function bindKey(
-  profile: InputProfile,
-  port: 0 | 1,
-  code: string,
-  button: JoypadButton,
-): InputProfile {
-  const key = port === 0 ? 'port0' : 'port1'
-  const next: Record<string, JoypadButton> = {}
-  for (const [existingCode, existingButton] of Object.entries(profile[key])) {
-    if (existingButton === button) continue // 丢掉同一按钮的旧键
-    next[existingCode] = existingButton
-  }
-  next[code] = button
-  return { ...profile, [key]: next }
-}
-
-export function unbindKey(profile: InputProfile, port: 0 | 1, code: string): InputProfile {
-  const key = port === 0 ? 'port0' : 'port1'
-  const next = { ...profile[key] }
-  delete next[code]
-  return { ...profile, [key]: next }
-}
-
-/** 找出被多个端口同时使用的键（单人模式下不构成问题，双人时必须提示）。 */
-export function findConflicts(profile: InputProfile): KeyConflict[] {
-  const conflicts: KeyConflict[] = []
-  const codes = new Set([...Object.keys(profile.port0), ...Object.keys(profile.port1)])
-  for (const code of codes) {
-    const inPort0 = profile.port0[code]
-    const inPort1 = profile.port1[code]
-    if (inPort0 && inPort1) {
-      conflicts.push({ code, ports: [0, 1], buttons: [inPort0, inPort1] })
-    }
-  }
-  return conflicts
-}
-
-/**
- * 合成最终输入。
- * 单人模式只取 port0：这是"M1 里 WASD 也能控制玩家"的根因修复点。
- */
-export function resolveInput(options: {
-  keyboard: [InputBits, InputBits]
-  gamepads: [InputBits, InputBits]
-  localPlayers: PlayerCount
-}): [InputBits, InputBits] {
-  const { keyboard, gamepads, localPlayers } = options
-  const port0 = (keyboard[0] | gamepads[0]) >>> 0
-  if (localPlayers === 1) return [port0, 0]
-  return [port0, (keyboard[1] | gamepads[1]) >>> 0]
+export function applyPreset(preset: Exclude<KeyboardPresetId, 'custom'>): InputProfile {
+  return { version: PROFILE_VERSION, preset, keyboard: KEYBOARD_PRESETS[preset] }
 }
 
 const isKeyBinding = (value: unknown): value is KeyBinding => {
@@ -117,16 +103,48 @@ const isKeyBinding = (value: unknown): value is KeyBinding => {
 export function isValidProfile(value: unknown): value is InputProfile {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Partial<InputProfile>
-  return typeof candidate.name === 'string' && isKeyBinding(candidate.port0) && isKeyBinding(candidate.port1)
+  return (
+    candidate.version === PROFILE_VERSION &&
+    typeof candidate.preset === 'string' &&
+    isKeyBinding(candidate.keyboard)
+  )
 }
 
-/** 读取持久化配置；任何异常/损坏都回退默认值（不允许因为配置坏了就打不开游戏）。 */
+/**
+ * 读取配置，兼容 v1（旧版 port0/port1 结构）。
+ * v1 → v2 迁移：取旧 port0 作为键盘绑定（旧 port1 是"玩家 2 键盘"，属于设计错误，直接丢弃）。
+ */
+export function migrateProfile(value: unknown): InputProfile {
+  if (isValidProfile(value)) return value
+  if (typeof value === 'object' && value !== null) {
+    const legacy = value as { port0?: unknown; port1?: unknown }
+    if (isKeyBinding(legacy.port0)) {
+      const keyboard = legacy.port0
+      const preset: KeyboardPresetId = matchesPreset(keyboard, 'wasd')
+        ? 'wasd'
+        : matchesPreset(keyboard, 'arrows')
+          ? 'arrows'
+          : 'custom'
+      return { version: PROFILE_VERSION, preset, keyboard }
+    }
+  }
+  return DEFAULT_PROFILE
+}
+
+function matchesPreset(binding: KeyBinding, preset: Exclude<KeyboardPresetId, 'custom'>): boolean {
+  const target = KEYBOARD_PRESETS[preset]
+  const keys = Object.keys(target)
+  return keys.length === Object.keys(binding).length && keys.every((code) => binding[code] === target[code])
+}
+
 export function loadProfile(storage: Pick<Storage, 'getItem'> = globalThis.localStorage): InputProfile {
   try {
     const raw = storage.getItem(PROFILE_STORAGE_KEY)
-    if (!raw) return DEFAULT_PROFILE
-    const parsed: unknown = JSON.parse(raw)
-    return isValidProfile(parsed) ? parsed : DEFAULT_PROFILE
+    if (raw) return migrateProfile(JSON.parse(raw))
+    // 兼容旧键名
+    const legacyRaw = storage.getItem('erg.input.profile.v1')
+    if (legacyRaw) return migrateProfile(JSON.parse(legacyRaw))
+    return DEFAULT_PROFILE
   } catch {
     return DEFAULT_PROFILE
   }
@@ -139,52 +157,8 @@ export function saveProfile(
   try {
     storage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile))
   } catch {
-    // 隐私模式/配额不足：不阻塞游戏，仅本次会话生效
+    // 隐私模式/配额不足：不阻塞游戏
   }
-}
-
-/** 预设：默认用主流（RetroArch 风格），另给一个左手/无方向键布局。 */
-export const PRESETS: Readonly<Record<'mainstream' | 'leftHand', InputProfile>> = {
-  mainstream: DEFAULT_PROFILE,
-  leftHand: {
-    name: 'leftHand',
-    port0: {
-      KeyW: 'up',
-      KeyS: 'down',
-      KeyA: 'left',
-      KeyD: 'right',
-      KeyJ: 'b',
-      KeyK: 'a',
-      KeyI: 'start',
-      KeyU: 'select',
-    },
-    port1: {
-      ArrowUp: 'up',
-      ArrowDown: 'down',
-      ArrowLeft: 'left',
-      ArrowRight: 'right',
-      KeyZ: 'b',
-      KeyX: 'a',
-      Enter: 'start',
-      ShiftRight: 'select',
-    },
-  },
-}
-
-/** 判断当前配置是否与某个预设完全一致（UI 用来高亮"自定义"）。 */
-export function detectPreset(profile: InputProfile): 'mainstream' | 'leftHand' | 'custom' {
-  const same = (left: KeyBinding, right: KeyBinding) => {
-    const leftKeys = Object.keys(left)
-    const rightKeys = Object.keys(right)
-    return leftKeys.length === rightKeys.length && leftKeys.every((key) => left[key] === right[key])
-  }
-  if (same(profile.port0, PRESETS.mainstream.port0) && same(profile.port1, PRESETS.mainstream.port1)) {
-    return 'mainstream'
-  }
-  if (same(profile.port0, PRESETS.leftHand.port0) && same(profile.port1, PRESETS.leftHand.port1)) {
-    return 'leftHand'
-  }
-  return 'custom'
 }
 
 export function loadPlayerCount(storage: Pick<Storage, 'getItem'> = globalThis.localStorage): PlayerCount {
@@ -202,15 +176,29 @@ export function savePlayerCount(
   try {
     storage.setItem(PLAYERS_STORAGE_KEY, String(count))
   } catch {
-    // 忽略：仅本次会话生效
+    /* 忽略 */
   }
 }
 
-export function resetProfile(): InputProfile {
-  return DEFAULT_PROFILE
+export function loadKeyboardPort(storage: Pick<Storage, 'getItem'> = globalThis.localStorage): KeyboardPort {
+  try {
+    return storage.getItem(KEYBOARD_PORT_STORAGE_KEY) === '1' ? 1 : 0
+  } catch {
+    return 0
+  }
 }
 
-/** 键码 → 人类可读名称（UI 展示用；只覆盖默认键位与常见键） */
+export function saveKeyboardPort(
+  port: KeyboardPort,
+  storage: Pick<Storage, 'setItem'> = globalThis.localStorage,
+): void {
+  try {
+    storage.setItem(KEYBOARD_PORT_STORAGE_KEY, String(port))
+  } catch {
+    /* 忽略 */
+  }
+}
+
 export const KEY_LABELS: Readonly<Record<string, string>> = {
   ArrowUp: '↑',
   ArrowDown: '↓',
@@ -245,5 +233,5 @@ export const BUTTON_LABELS: Readonly<Record<JoypadButton, string>> = {
   r: 'R',
 }
 
-export const bitsForPort = (profile: InputProfile, port: 0 | 1, codes: Iterable<string>): InputBits =>
-  bitsFromCodes(port === 0 ? profile.port0 : profile.port1, codes)
+export const bitsForProfile = (profile: InputProfile, codes: Iterable<string>): InputBits =>
+  bitsFromCodes(profile.keyboard, codes)

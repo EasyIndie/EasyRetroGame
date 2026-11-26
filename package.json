@@ -24,7 +24,8 @@
     "determinism": "node packages/testkit/tools/determinism-check.mjs",
     "bench": "node packages/testkit/tools/bench-core.ts",
     "dev:lan": "pnpm --filter @erg/web dev:lan",
-    "sync:worklet": "node scripts/sync-worklet.mjs"
+    "sync:worklet": "node scripts/sync-worklet.mjs",
+    "bench:browser": "node packages/testkit/tools/bench-browser.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

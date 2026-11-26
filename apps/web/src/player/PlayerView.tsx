@@ -1,4 +1,4 @@
-import type { InputProfile, PlayerCount } from '@erg/input'
+import type { InputProfile, KeyboardPort, PlayerCount } from '@erg/input'
 import { usePlayer } from './usePlayer.ts'
 import { Hud } from './Hud.tsx'
 
@@ -7,7 +7,8 @@ export interface PlayerViewProps {
   rom: Uint8Array
   romName: string
   profile: InputProfile
-  localPlayers: PlayerCount
+  players: PlayerCount
+  keyboardPort: KeyboardPort
   onExit(): void
   onOpenSettings(): void
 }
@@ -19,7 +20,8 @@ export function PlayerView(props: PlayerViewProps) {
     rom,
     romName,
     profile: props.profile,
-    localPlayers: props.localPlayers,
+    players: props.players,
+    keyboardPort: props.keyboardPort,
   })
 
   return (

@@ -27,6 +27,9 @@ roms/
 # --- 构建期同步产物（源文件在 packages/av/src/audio-worklet.js）---
 apps/web/public/audio-worklet.js
 
+# --- 基准产物 ---
+benchmarks/
+
 # --- 测试产物 ---
 test-results/
 playwright-report/

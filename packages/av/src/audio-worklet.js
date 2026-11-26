@@ -14,6 +14,7 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
     this.underruns = 0
     this.received = 0
     this.callbacks = 0
+    this.played = 0
     this.port.onmessage = (event) => {
       const data = event.data
       if (data?.type === 'push' && data.samples instanceof Float32Array) {
@@ -60,6 +61,8 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
       }
     }
 
+    this.played += written
+
     if (written < frames) {
       this.underruns += 1
       for (let i = written; i < frames; i += 1) {
@@ -72,7 +75,12 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
     // 主线程来不及处理时会表现出"水位永远 0 / 欠载计数不更新"的假象。
     this.callbacks += 1
     if (this.callbacks % 32 === 0) {
-      this.port.postMessage({ type: 'stats', underruns: this.underruns, queuedFrames: this.available() })
+      this.port.postMessage({
+        type: 'stats',
+        underruns: this.underruns,
+        queuedFrames: this.available(),
+        playedFrames: this.played,
+      })
     }
     return true
   }

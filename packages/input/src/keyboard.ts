@@ -1,8 +1,9 @@
 /**
  * 键盘输入状态机（纯逻辑，不碰 DOM）。
- * DOM 绑定由 `attachKeyboard` 完成，便于在 Node 里直接测试状态机。
+ * v2：键盘只有一份绑定（属于某个玩家），因此只输出一个位掩码。
  */
-import { type InputBits, type InputProfile, bitsFromCodes } from './profile.ts'
+import { bitsForProfile } from './config.ts'
+import type { InputBits, InputProfile } from './profile.ts'
 
 export class KeyboardState {
   private pressed = new Set<string>()
@@ -16,10 +17,15 @@ export class KeyboardState {
     this.profile = profile
   }
 
-  /** 返回 true 表示该键被绑定（调用方应 preventDefault，避免页面滚动/快捷键冲突）。 */
+  get currentProfile(): InputProfile {
+    return this.profile
+  }
+
+  /** 返回 true 表示该键被绑定（调用方应 preventDefault）。 */
   down(code: string): boolean {
+    const bound = this.isBound(code)
     this.pressed.add(code)
-    return this.isBound(code)
+    return bound
   }
 
   up(code: string): void {
@@ -30,19 +36,17 @@ export class KeyboardState {
     this.pressed.clear()
   }
 
-  /** 被绑定的键码集合（用于 preventDefault 判断，避免重复查找）。 */
   isBound(code: string): boolean {
-    return code in this.profile.port0 || code in this.profile.port1
+    return code in this.profile.keyboard
   }
 
-  bits(port: 0 | 1): InputBits {
-    const binding = port === 0 ? this.profile.port0 : this.profile.port1
-    return bitsFromCodes(binding, this.pressed)
+  bits(): InputBits {
+    return bitsForProfile(this.profile, this.pressed)
   }
 
-  /** 两端口一起取，方便帧循环一次调用。 */
-  snapshot(): [InputBits, InputBits] {
-    return [this.bits(0), this.bits(1)]
+  /** 当前被按住的键（调试/HUD 用） */
+  get heldCodes(): string[] {
+    return [...this.pressed]
   }
 }
 

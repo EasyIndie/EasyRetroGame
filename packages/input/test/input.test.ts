@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { JOYPAD_BUTTONS } from '../src/index.ts'
 import {
   DEFAULT_PROFILE,
+  KEYBOARD_PRESETS,
   KeyboardState,
+  attachKeyboard,
+  bitsForProfile,
   decodeBits,
   encodeButtons,
-  rebind,
-  attachKeyboard,
-  bitsFromCodes,
 } from '../src/index.ts'
 
 describe('input · 位编码', () => {
@@ -20,7 +19,7 @@ describe('input · 位编码', () => {
   })
 
   it('编码解码可往返', () => {
-    const pressed: (typeof JOYPAD_BUTTONS)[number][] = ['start', 'a', 'right']
+    const pressed = ['start', 'a', 'right'] as const
     expect(decodeBits(encodeButtons(pressed)).sort()).toEqual([...pressed].sort())
   })
 
@@ -30,44 +29,34 @@ describe('input · 位编码', () => {
   })
 })
 
-describe('input · 键盘', () => {
-  it('方向键与 Z/X 映射到正确的按钮', () => {
-    const codes = ['ArrowRight', 'KeyZ']
-    expect(bitsFromCodes(DEFAULT_PROFILE.port0, codes)).toBe(encodeButtons(['right', 'b']))
+describe('input · 键盘布局', () => {
+  it('默认（arrows）方向键 + Z 射击 / X 跳跃', () => {
+    expect(bitsForProfile(DEFAULT_PROFILE, ['ArrowRight', 'KeyZ'])).toBe(encodeButtons(['right', 'b']))
   })
 
-  it('两个端口互不干扰（同一台机器本地双人）', () => {
-    const state = new KeyboardState(DEFAULT_PROFILE)
-    state.down('ArrowLeft')
-    state.down('KeyD') // port1 的 right
-    expect(state.bits(0)).toBe(encodeButtons(['left']))
-    expect(state.bits(1)).toBe(encodeButtons(['right']))
+  it('wasd 预设用左手移动 + 右手 J/K', () => {
+    const wasd = { version: 2 as const, preset: 'wasd' as const, keyboard: KEYBOARD_PRESETS.wasd }
+    expect(bitsForProfile(wasd, ['KeyD', 'KeyJ'])).toBe(encodeButtons(['right', 'b']))
   })
 
-  it('松开后清除；blur/reset 清空全部（避免切窗口后角色一直走）', () => {
+  it('状态机：按下/松开/清空', () => {
     const state = new KeyboardState(DEFAULT_PROFILE)
     state.down('ArrowUp')
+    expect(state.bits()).toBe(encodeButtons(['up']))
     state.up('ArrowUp')
-    expect(state.bits(0)).toBe(0)
-
-    state.down('ArrowUp')
+    expect(state.bits()).toBe(0)
+    state.down('KeyX')
     state.reset()
-    expect(state.bits(0)).toBe(0)
+    expect(state.bits()).toBe(0)
   })
 
-  it('未绑定的键不会被 preventDefault（不影响页面快捷键）', () => {
+  it('未绑定的键不拦截浏览器默认行为', () => {
     const state = new KeyboardState(DEFAULT_PROFILE)
     expect(state.down('KeyQ')).toBe(false)
     expect(state.down('KeyZ')).toBe(true)
   })
 
-  it('改键后立即生效，且不改动原 profile', () => {
-    const rebound = rebind(DEFAULT_PROFILE, 0, 'KeyQ', 'b')
-    expect(bitsFromCodes(rebound.port0, ['KeyQ'])).toBe(encodeButtons(['b']))
-    expect(DEFAULT_PROFILE.port0.KeyQ).toBeUndefined()
-  })
-
-  it('attachKeyboard 绑定/解绑干净', () => {
+  it('attachKeyboard 绑定/解绑干净，blur 清空按键', () => {
     const listeners = new Map<string, Set<(event: never) => void>>()
     const target = {
       addEventListener(type: string, listener: (event: never) => void) {
@@ -80,16 +69,18 @@ describe('input · 键盘', () => {
     }
     const state = new KeyboardState(DEFAULT_PROFILE)
     const detach = attachKeyboard(state, target)
-
     const fire = (type: string, event: unknown) => {
       for (const listener of listeners.get(type) ?? []) listener(event as never)
     }
 
     fire('keydown', { code: 'KeyZ', repeat: false, preventDefault() {} })
-    expect(state.bits(0)).toBe(encodeButtons(['b']))
-
+    expect(state.bits()).toBe(encodeButtons(['b']))
     fire('keyup', { code: 'KeyZ' })
-    expect(state.bits(0)).toBe(0)
+    expect(state.bits()).toBe(0)
+
+    fire('keydown', { code: 'ArrowLeft', repeat: false, preventDefault() {} })
+    fire('blur', {})
+    expect(state.bits()).toBe(0)
 
     detach()
     expect([...(listeners.get('keydown') ?? [])]).toHaveLength(0)

@@ -13,6 +13,7 @@ import { AudioRingBuffer } from '@erg/av'
 import type { Emulator } from '@erg/emulator-core'
 import {
   type InputProfile,
+  type KeyboardPort,
   type PlayerCount,
   KeyboardState,
   attachKeyboard,
@@ -27,7 +28,8 @@ export interface UsePlayerOptions {
   rom: Uint8Array
   romName: string
   profile: InputProfile
-  localPlayers: PlayerCount
+  players: PlayerCount
+  keyboardPort: KeyboardPort
 }
 
 export interface UsePlayerResult {
@@ -44,6 +46,12 @@ export interface UsePlayerResult {
 }
 
 const HUD_INTERVAL_MS = 250
+const STAGE_SAMPLE_LIMIT = 240
+
+function pushSample(samples: number[], value: number): void {
+  samples.push(value)
+  if (samples.length > STAGE_SAMPLE_LIMIT) samples.shift()
+}
 
 export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -59,6 +67,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     underruns: 0,
     audioChunks: 0,
     audioContext: '',
+    audioLatencyMs: 0,
+    audioPlayedFrames: 0,
+    stageEmulateMs: 0,
+    stageRenderMs: 0,
+    stageAudioMs: 0,
     inputDelayFrames: 0,
     scale: 1,
     backend: '-',
@@ -71,6 +84,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioRing?: AudioRingBuffer
     clock?: FrameClock
     keyboard?: KeyboardState
+    stage: { emulate: number[]; render: number[]; audio: number[] }
     detach?: () => void
     raf: number | undefined
     running: boolean
@@ -79,6 +93,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     muted: boolean
     audioError: string | undefined
   }>({
+    stage: { emulate: [], render: [], audio: [] },
     running: false,
     lastFrameMs: [],
     fpsCounter: { frames: 0, since: 0 },
@@ -139,6 +154,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       state.renderer?.dispose()
       state.emulator?.destroy()
       runtime.current = {
+        stage: { emulate: [], render: [], audio: [] },
         running: false,
         lastFrameMs: [],
         fpsCounter: { frames: 0, since: 0 },
@@ -158,20 +174,32 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     const frameStarted = performance.now()
 
     if (frames > 0) {
-      const keyboardBits = state.keyboard?.snapshot() ?? [0, 0]
       const [port0, port1] = resolveInput({
-        keyboard: [keyboardBits[0]!, keyboardBits[1]!],
+        keyboard: state.keyboard?.bits() ?? 0,
         gamepads: pollGamepads(() => navigator.getGamepads?.() ?? []),
-        localPlayers: options.localPlayers,
+        players: options.players,
+        keyboardPort: options.keyboardPort,
       })
       state.emulator.setInput(0, port0)
       state.emulator.setInput(1, port1)
 
+      const emulateStarted = performance.now()
       let frame = state.emulator.runFrame()
       for (let index = 1; index < frames; index += 1) frame = state.emulator.runFrame()
+      const emulateMs = performance.now() - emulateStarted
+
+      const renderStarted = performance.now()
       state.renderer.draw(frame)
+      const renderMs = performance.now() - renderStarted
+
+      const audioStarted = performance.now()
       if (state.audio) state.audio.pump()
       else state.audioRing?.clear()
+      const audioMs = performance.now() - audioStarted
+
+      pushSample(state.stage.emulate, emulateMs)
+      pushSample(state.stage.render, renderMs)
+      pushSample(state.stage.audio, audioMs)
 
       const frameTime = performance.now() - frameStarted
       state.lastFrameMs.push(frameTime)
@@ -185,6 +213,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       const sorted = [...state.lastFrameMs].sort((a, b) => a - b)
       const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0
       const audio = state.audio?.stats
+      const stageP95 = (samples: number[]) => {
+        if (samples.length === 0) return 0
+        const sorted = [...samples].sort((a, b) => a - b)
+        return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0
+      }
       setHud({
         fps: (state.fpsCounter.frames * 1000) / elapsed,
         frameTimeMs: p95,
@@ -194,6 +227,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         underruns: audio?.underruns ?? 0,
         audioChunks: audio?.chunksSent ?? 0,
         audioContext: audio?.contextState ?? '',
+        audioLatencyMs: audio?.latencyMs ?? 0,
+        audioPlayedFrames: audio?.playedFrames ?? 0,
+        stageEmulateMs: stageP95(state.stage.emulate),
+        stageRenderMs: stageP95(state.stage.render),
+        stageAudioMs: stageP95(state.stage.audio),
         ...(state.audioError ? { audioError: state.audioError } : {}),
         inputDelayFrames: 0,
         scale: state.renderer.stats.scale,
@@ -261,6 +299,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     state.running = false
     if (state.raf) cancelAnimationFrame(state.raf)
     state.raf = undefined
+    // 必须清空队列再挂起，否则缓冲里剩余的 33ms 音频会继续播完（"暂停了还在响"）
+    state.audio?.clear()
     void state.audio?.suspend()
     setStatus('paused')
   }

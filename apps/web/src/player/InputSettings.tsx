@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react'
 import {
   type InputProfile,
   type JoypadButton,
+  type KeyboardPort,
+  type KeyboardPresetId,
   type PlayerCount,
   BUTTON_LABELS,
-  PRESETS,
+  KEYBOARD_PRESETS,
   addKey,
+  applyPreset,
   bindKey,
-  detectPreset,
-  findConflicts,
+  bitsForProfile,
+  describePortSources,
   keyLabel,
   listBindings,
   saveProfile,
@@ -20,25 +23,40 @@ export interface InputSettingsProps {
   onClose(): void
   profile: InputProfile
   onProfileChange(profile: InputProfile): void
-  localPlayers: PlayerCount
-  onLocalPlayersChange(count: PlayerCount): void
+  players: PlayerCount
+  onPlayersChange(count: PlayerCount): void
+  keyboardPort: KeyboardPort
+  onKeyboardPortChange(port: KeyboardPort): void
 }
 
-/** 面板里展示的按钮（按操作频率排序，其余按钮仍可通过自定义追加） */
+/** 面板里展示的按钮（按操作频率排序） */
 const LISTED_BUTTONS: JoypadButton[] = ['up', 'down', 'left', 'right', 'b', 'a', 'start', 'select']
 
-type Listening = { port: 0 | 1; button: JoypadButton; mode: 'replace' | 'add' }
+type Listening = { button: JoypadButton; mode: 'replace' | 'add' }
+
+const PRESET_LABELS: Record<Exclude<KeyboardPresetId, 'custom'>, string> = {
+  arrows: '右手方向键 + Z/X',
+  wasd: '左手 WASD + J/K',
+}
 
 /**
- * 按键说明 + 设置面板。
+ * 按键说明 + 设置面板（v2 模型）。
  *
- * 设计目标：玩家打开就能看懂"我现在按哪个键会发生什么"，并且随时能改。
- *  - 预设：主流（方向键 + Z/X，RetroArch 风格）/ 左手（WASD + J/K）/ 自定义
- *  - 每个按钮可挂多个键（例如方向键与 WASD 同时用于移动），也可逐个删除
- *  - 改键是监听模式：按下即生效，Esc 取消
+ * v2 的核心修正：键盘是"某个玩家的设备"，不是"玩家 2 的设备"。
+ *   - 单人：键盘 + 手柄 1 都控制玩家 1
+ *   - 双人：另一位玩家默认用手柄 2；"两人共用一块键盘"作为可选项保留但明确不推荐
  */
 export function InputSettings(props: InputSettingsProps) {
-  const { open, onClose, profile, onProfileChange, localPlayers, onLocalPlayersChange } = props
+  const {
+    open,
+    onClose,
+    profile,
+    onProfileChange,
+    players,
+    onPlayersChange,
+    keyboardPort,
+    onKeyboardPortChange,
+  } = props
   const [listening, setListening] = useState<Listening | null>(null)
 
   useEffect(() => {
@@ -52,8 +70,8 @@ export function InputSettings(props: InputSettingsProps) {
       }
       const next =
         listening.mode === 'replace'
-          ? bindKey(profile, listening.port, event.code, listening.button)
-          : addKey(profile, listening.port, event.code, listening.button)
+          ? bindKey(profile, event.code, listening.button)
+          : addKey(profile, event.code, listening.button)
       onProfileChange(next)
       saveProfile(next)
       setListening(null)
@@ -64,14 +82,8 @@ export function InputSettings(props: InputSettingsProps) {
 
   if (!open) return null
 
-  const conflicts = findConflicts(profile)
-  const preset = detectPreset(profile)
-  const ports: Array<0 | 1> = localPlayers === 2 ? [0, 1] : [0]
-
-  const applyPreset = (key: 'mainstream' | 'leftHand') => {
-    onProfileChange(PRESETS[key])
-    saveProfile(PRESETS[key])
-  }
+  const sources = describePortSources({ players, keyboardPort })
+  const keyboardOwner = players === 1 ? 1 : keyboardPort + 1
 
   return (
     <div className="sheet" role="dialog" aria-modal="true" aria-label="按键设置" data-testid="input-settings">
@@ -89,116 +101,153 @@ export function InputSettings(props: InputSettingsProps) {
             <button
               type="button"
               data-testid="players-1"
-              aria-pressed={localPlayers === 1}
-              onClick={() => onLocalPlayersChange(1)}
+              aria-pressed={players === 1}
+              onClick={() => onPlayersChange(1)}
             >
               单人
             </button>
             <button
               type="button"
               data-testid="players-2"
-              aria-pressed={localPlayers === 2}
-              onClick={() => onLocalPlayersChange(2)}
+              aria-pressed={players === 2}
+              onClick={() => onPlayersChange(2)}
             >
-              同机双人
+              双人
             </button>
           </div>
         </section>
 
+        {players === 2 && (
+          <section className="settings-row">
+            <span>键盘归谁用</span>
+            <div className="segmented" role="group" aria-label="键盘归属">
+              <button
+                type="button"
+                data-testid="keyboard-port-0"
+                aria-pressed={keyboardPort === 0}
+                onClick={() => onKeyboardPortChange(0)}
+              >
+                玩家 1
+              </button>
+              <button
+                type="button"
+                data-testid="keyboard-port-1"
+                aria-pressed={keyboardPort === 1}
+                onClick={() => onKeyboardPortChange(1)}
+              >
+                玩家 2
+              </button>
+            </div>
+          </section>
+        )}
+
+        <p className="note" data-testid="input-model-note">
+          {players === 1
+            ? '单人：键盘与手柄 1 都控制玩家 1，玩家 2 的按键不会生效。'
+            : keyboardPort === 0
+              ? '双人：玩家 1 用键盘（或手柄 1），玩家 2 用**手柄 2**。两人挤同一块键盘无法同时操作，不推荐互相让位。'
+              : '双人：玩家 2 用键盘（或手柄 2），玩家 1 用**手柄 1**。'}{' '}
+          当前输入来源：
+          {sources.map((item) => `玩家 ${item.port + 1} = ${item.sources.join(' + ')}`).join('；')}。
+        </p>
+
         <section className="settings-row">
-          <span>键位预设</span>
-          <div className="segmented" role="group" aria-label="键位预设">
-            <button
-              type="button"
-              data-testid="preset-mainstream"
-              aria-pressed={preset === 'mainstream'}
-              onClick={() => applyPreset('mainstream')}
-            >
-              主流（方向键 + Z/X）
-            </button>
-            <button
-              type="button"
-              data-testid="preset-leftHand"
-              aria-pressed={preset === 'leftHand'}
-              onClick={() => applyPreset('leftHand')}
-            >
-              左手（WASD + J/K）
-            </button>
-            <button type="button" aria-pressed={preset === 'custom'} disabled>
+          <span>键盘布局</span>
+          <div className="segmented" role="group" aria-label="键盘布局">
+            {(Object.keys(PRESET_LABELS) as Array<Exclude<KeyboardPresetId, 'custom'>>).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                data-testid={`preset-${preset}`}
+                aria-pressed={profile.preset === preset}
+                onClick={() => {
+                  const next = applyPreset(preset)
+                  onProfileChange(next)
+                  saveProfile(next)
+                }}
+              >
+                {PRESET_LABELS[preset]}
+              </button>
+            ))}
+            <button type="button" aria-pressed={profile.preset === 'custom'} disabled>
               自定义
             </button>
           </div>
         </section>
 
-        {localPlayers === 1 && (
-          <p className="note" data-testid="single-player-note">
-            单人模式只读取「玩家 1」的按键。玩家 2 的默认键不会生效，因此不会再出现 WASD / J / K
-            误操作的情况。
+        <section className="settings-port" data-testid={`keyboard-bindings`}>
+          <h3>键盘（玩家 {keyboardOwner}）</h3>
+          <ul className="bindings">
+            {listBindings(profile)
+              .filter((binding) => LISTED_BUTTONS.includes(binding.button))
+              .map((binding) => (
+                <li key={binding.button}>
+                  <span className="binding-name">{BUTTON_LABELS[binding.button]}</span>
+                  <span className="binding-keys">
+                    {binding.codes.length === 0 ? (
+                      <em>未绑定</em>
+                    ) : (
+                      binding.codes.map((code) => (
+                        <button
+                          key={code}
+                          type="button"
+                          className="key-chip"
+                          title="点击移除"
+                          data-testid={`unbind-${binding.button}-${code}`}
+                          onClick={() => {
+                            const next = unbindKey(profile, code)
+                            onProfileChange(next)
+                            saveProfile(next)
+                          }}
+                        >
+                          {keyLabel(code)} ×
+                        </button>
+                      ))
+                    )}
+                  </span>
+                  <span className="binding-actions">
+                    <button
+                      type="button"
+                      data-testid={`rebind-${binding.button}`}
+                      onClick={() => setListening({ button: binding.button, mode: 'replace' })}
+                    >
+                      {listening?.button === binding.button ? '请按键…' : '改键'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`addkey-${binding.button}`}
+                      onClick={() => setListening({ button: binding.button, mode: 'add' })}
+                    >
+                      + 添加
+                    </button>
+                  </span>
+                </li>
+              ))}
+          </ul>
+          <p className="note">
+            当前映射：
+            <kbd>
+              {KEYBOARD_PRESETS[profile.preset === 'custom' ? 'arrows' : profile.preset].ArrowUp
+                ? '↑ ↓ ← →'
+                : ''}
+            </kbd>{' '}
+            方向由布局决定；「+ 添加」可让同一按钮挂多个键（例如方向键与 WASD 同时可走）。
           </p>
-        )}
-
-        {conflicts.length > 0 && (
-          <p className="warn" data-testid="key-conflicts">
-            注意：{conflicts.map((item) => `${keyLabel(item.code)} 同时绑定了两个玩家`).join('；')}
-            ，同机双人时两人会抢同一个键。
-          </p>
-        )}
-
-        {ports.map((port) => (
-          <section key={port} className="settings-port" data-testid={`port-${port}`}>
-            <h3>玩家 {port + 1}</h3>
-            <ul className="bindings">
-              {listBindings(profile, port)
-                .filter((binding) => LISTED_BUTTONS.includes(binding.button))
-                .map((binding) => (
-                  <li key={binding.button}>
-                    <span className="binding-name">{BUTTON_LABELS[binding.button]}</span>
-                    <span className="binding-keys">
-                      {binding.codes.length === 0 ? (
-                        <em>未绑定</em>
-                      ) : (
-                        binding.codes.map((code) => (
-                          <button
-                            key={code}
-                            type="button"
-                            className="key-chip"
-                            title="点击移除"
-                            data-testid={`unbind-p${port}-${binding.button}-${code}`}
-                            onClick={() => {
-                              const next = unbindKey(profile, port, code)
-                              onProfileChange(next)
-                              saveProfile(next)
-                            }}
-                          >
-                            {keyLabel(code)} ×
-                          </button>
-                        ))
-                      )}
-                    </span>
-                    <span className="binding-actions">
-                      <button
-                        type="button"
-                        data-testid={`rebind-p${port}-${binding.button}`}
-                        onClick={() => setListening({ port, button: binding.button, mode: 'replace' })}
-                      >
-                        {listening?.port === port && listening.button === binding.button ? '请按键…' : '改键'}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`addkey-p${port}-${binding.button}`}
-                        onClick={() => setListening({ port, button: binding.button, mode: 'add' })}
-                      >
-                        + 添加
-                      </button>
-                    </span>
-                  </li>
-                ))}
-            </ul>
-          </section>
-        ))}
+          <button
+            type="button"
+            data-testid="input-settings-reset"
+            onClick={() => {
+              const next = applyPreset('arrows')
+              onProfileChange(next)
+              saveProfile(next)
+            }}
+          >
+            恢复默认（右手方向键 + Z/X）
+          </button>
+        </section>
 
         <section className="settings-port">
-          <h3>手柄（无需配置）</h3>
+          <h3>手柄（免配置）</h3>
           <ul className="bindings">
             <li>
               <span className="binding-name">方向</span>
@@ -224,21 +273,21 @@ export function InputSettings(props: InputSettingsProps) {
               </span>
             </li>
           </ul>
+          <p className="note">
+            手柄按插入顺序分配：第一支 = 玩家 1，第二支 = 玩家 2。双人时请用两支手柄，而不是两个人挤一块键盘。
+          </p>
         </section>
-
-        <footer className="sheet-foot">
-          <button
-            type="button"
-            data-testid="input-settings-reset"
-            onClick={() => {
-              onProfileChange(PRESETS.mainstream)
-              saveProfile(PRESETS.mainstream)
-            }}
-          >
-            恢复默认（主流键位）
-          </button>
-        </footer>
       </div>
     </div>
   )
 }
+
+/** 供 HUD/说明复用：把当前 profile 里某个按钮的键位串成可读文本 */
+export function describeBinding(profile: InputProfile, button: JoypadButton): string {
+  const codes = Object.entries(profile.keyboard)
+    .filter(([, bound]) => bound === button)
+    .map(([code]) => keyLabel(code))
+  return codes.length > 0 ? codes.join(' / ') : '未绑定'
+}
+
+export const bitsForTest = bitsForProfile

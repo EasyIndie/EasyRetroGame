@@ -56,6 +56,17 @@ export function Hud({ hud, status }: HudProps) {
         </dd>
       </div>
       <div>
+        <dt>分段 p95</dt>
+        <dd data-testid="hud-stage">
+          模拟 {hud.stageEmulateMs.toFixed(2)} / 渲染 {hud.stageRenderMs.toFixed(2)} / 音频{' '}
+          {hud.stageAudioMs.toFixed(2)} ms
+        </dd>
+      </div>
+      <div>
+        <dt>音频延迟</dt>
+        <dd data-testid="hud-audio-latency">{hud.audioLatencyMs.toFixed(0)} ms</dd>
+      </div>
+      <div>
         <dt>状态</dt>
         <dd data-testid="hud-status">{status}</dd>
       </div>

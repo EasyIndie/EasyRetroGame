@@ -1,22 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_PROFILE,
+  KEYBOARD_PRESETS,
   PLAYERS_STORAGE_KEY,
-  PRESETS,
   PROFILE_STORAGE_KEY,
   addKey,
-  bitsForPort,
-  detectPreset,
-  loadPlayerCount,
+  applyPreset,
   bindKey,
+  bitsForProfile,
+  describePortSources,
   encodeButtons,
-  findConflicts,
   isValidProfile,
   keyLabel,
   listBindings,
+  loadKeyboardPort,
+  loadPlayerCount,
   loadProfile,
-  resetProfile,
+  migrateProfile,
   resolveInput,
+  saveKeyboardPort,
   savePlayerCount,
   saveProfile,
   unbindKey,
@@ -31,54 +33,83 @@ function memoryStorage(initial: Record<string, string> = {}) {
   }
 }
 
-describe('input config · 玩家数与端口', () => {
-  it('单人模式完全忽略 port1（修复 WASD/JK 误控玩家 2 的 bug）', () => {
+describe('input config · 谁用键盘', () => {
+  it('单人：键盘与手柄 1 合并到 port0，port1 恒为 0（修复 WASD/JK 误控玩家 2）', () => {
     const [port0, port1] = resolveInput({
-      keyboard: [encodeButtons(['right']), encodeButtons(['up', 'b'])],
-      gamepads: [0, encodeButtons(['start'])],
-      localPlayers: 1,
+      keyboard: encodeButtons(['right']),
+      gamepads: [encodeButtons(['a']), encodeButtons(['start'])],
+      players: 1,
+      keyboardPort: 0,
     })
-    expect(port0).toBe(encodeButtons(['right']))
+    expect(port0).toBe(encodeButtons(['right', 'a']))
     expect(port1).toBe(0)
   })
 
-  it('双人模式合并键盘与同端口手柄', () => {
+  it('双人 + 键盘归玩家 1：玩家 2 只有手柄', () => {
     const [port0, port1] = resolveInput({
-      keyboard: [encodeButtons(['right']), encodeButtons(['left'])],
-      gamepads: [encodeButtons(['a']), encodeButtons(['b'])],
-      localPlayers: 2,
+      keyboard: encodeButtons(['right']),
+      gamepads: [0, encodeButtons(['left'])],
+      players: 2,
+      keyboardPort: 0,
     })
-    expect(port0).toBe(encodeButtons(['right', 'a']))
-    expect(port1).toBe(encodeButtons(['left', 'b']))
+    expect(port0).toBe(encodeButtons(['right']))
+    expect(port1).toBe(encodeButtons(['left']))
+  })
+
+  it('双人 + 键盘归玩家 2：玩家 1 只有手柄', () => {
+    const [port0, port1] = resolveInput({
+      keyboard: encodeButtons(['right']),
+      gamepads: [encodeButtons(['b']), 0],
+      players: 2,
+      keyboardPort: 1,
+    })
+    expect(port0).toBe(encodeButtons(['b']))
+    expect(port1).toBe(encodeButtons(['right']))
+  })
+
+  it('describePortSources 说明每个端口由谁控制', () => {
+    expect(describePortSources({ players: 1, keyboardPort: 0 })).toEqual([
+      { port: 0, sources: ['键盘', '手柄 1'] },
+    ])
+    expect(describePortSources({ players: 2, keyboardPort: 1 })).toEqual([
+      { port: 0, sources: ['手柄 1'] },
+      { port: 1, sources: ['键盘', '手柄 2'] },
+    ])
   })
 })
 
-describe('input config · 绑定与冲突', () => {
-  it('同一按钮改键后旧键失效（一对一）', () => {
-    const profile = bindKey(DEFAULT_PROFILE, 0, 'KeyM', 'b')
-    expect(profile.port0.KeyM).toBe('b')
-    expect(profile.port0.KeyZ).toBeUndefined()
-    expect(DEFAULT_PROFILE.port0.KeyZ).toBe('b') // 原对象不变
+describe('input config · 绑定', () => {
+  it('bindKey 替换同按钮的旧键（一对一）', () => {
+    const profile = bindKey(DEFAULT_PROFILE, 'KeyM', 'b')
+    expect(profile.keyboard.KeyM).toBe('b')
+    expect(profile.keyboard.KeyZ).toBeUndefined()
+    expect(profile.preset).toBe('custom')
+    expect(DEFAULT_PROFILE.keyboard.KeyZ).toBe('b') // 原对象不变
+  })
+
+  it('addKey 追加多键（方向键与 WASD 同时可走）', () => {
+    const profile = addKey(DEFAULT_PROFILE, 'KeyW', 'up')
+    expect(profile.keyboard.KeyW).toBe('up')
+    expect(profile.keyboard.ArrowUp).toBe('up')
+    expect(bitsForProfile(profile, ['KeyW'])).toBe(encodeButtons(['up']))
   })
 
   it('unbindKey 只删除指定键', () => {
-    const profile = unbindKey(DEFAULT_PROFILE, 1, 'KeyJ')
-    expect(profile.port1.KeyJ).toBeUndefined()
-    expect(profile.port1.KeyK).toBe('a')
-  })
-
-  it('跨端口同键能被检出（本地双人时提示用户）', () => {
-    const profile = bindKey(DEFAULT_PROFILE, 1, 'KeyZ', 'b')
-    const conflicts = findConflicts(profile)
-    expect(conflicts).toHaveLength(1)
-    expect(conflicts[0]).toMatchObject({ code: 'KeyZ', ports: [0, 1] })
+    const profile = unbindKey(DEFAULT_PROFILE, 'KeyZ')
+    expect(profile.keyboard.KeyZ).toBeUndefined()
+    expect(profile.keyboard.KeyX).toBe('a')
   })
 
   it('listBindings 按固定按钮顺序返回，便于 UI 稳定渲染', () => {
-    const bindings = listBindings(DEFAULT_PROFILE, 0)
-    const start = bindings.find((item) => item.button === 'start')
-    expect(start?.codes).toEqual(['Enter'])
+    const bindings = listBindings(DEFAULT_PROFILE)
     expect(bindings[0]?.button).toBe('b')
+    expect(bindings.find((item) => item.button === 'start')?.codes).toEqual(['Enter'])
+  })
+
+  it('预设可切换', () => {
+    const wasd = applyPreset('wasd')
+    expect(wasd.preset).toBe('wasd')
+    expect(wasd.keyboard).toEqual(KEYBOARD_PRESETS.wasd)
   })
 
   it('键码展示名可读', () => {
@@ -89,10 +120,10 @@ describe('input config · 绑定与冲突', () => {
   })
 })
 
-describe('input config · 持久化', () => {
+describe('input config · 持久化与迁移', () => {
   it('保存后可读回同一份配置', () => {
     const storage = memoryStorage()
-    const profile = bindKey(DEFAULT_PROFILE, 0, 'KeyM', 'b')
+    const profile = bindKey(DEFAULT_PROFILE, 'KeyM', 'b')
     saveProfile(profile, storage)
     expect(loadProfile(storage)).toEqual(profile)
   })
@@ -100,43 +131,44 @@ describe('input config · 持久化', () => {
   it('配置损坏时回退默认值而不是抛错', () => {
     expect(loadProfile(memoryStorage({ [PROFILE_STORAGE_KEY]: '{oops' }))).toEqual(DEFAULT_PROFILE)
     expect(
-      loadProfile(memoryStorage({ [PROFILE_STORAGE_KEY]: '{"port0":{"KeyZ":"not-a-button"}}' })),
+      loadProfile(
+        memoryStorage({
+          [PROFILE_STORAGE_KEY]: '{"version":2,"preset":"custom","keyboard":{"KeyZ":"nope"}}',
+        }),
+      ),
     ).toEqual(DEFAULT_PROFILE)
   })
 
-  it('没有存储时用默认配置', () => {
-    expect(loadProfile(memoryStorage())).toEqual(DEFAULT_PROFILE)
-    expect(resetProfile()).toEqual(DEFAULT_PROFILE)
+  it('v1 旧配置迁移：只取 port0 作为键盘（旧 port1 属于设计错误，丢弃）', () => {
+    const legacy = {
+      name: 'default',
+      port0: { ArrowUp: 'up', KeyZ: 'b' },
+      port1: { KeyW: 'up', KeyJ: 'b' },
+    }
+    const migrated = migrateProfile(legacy)
+    expect(migrated.version).toBe(2)
+    expect(migrated.keyboard).toEqual({ ArrowUp: 'up', KeyZ: 'b' })
+    expect(migrated.keyboard).not.toHaveProperty('KeyW')
   })
 
-  it('isValidProfile 校验结构', () => {
-    expect(isValidProfile(DEFAULT_PROFILE)).toBe(true)
-    expect(isValidProfile({ name: 'x', port0: {}, port1: {} })).toBe(true)
-    expect(isValidProfile({ name: 'x', port0: { KeyZ: 'nope' }, port1: {} })).toBe(false)
-  })
-})
-
-describe('input config · 预设与多键', () => {
-  it('addKey 追加而不影响同按钮的其它键（方向键 + WASD 同时可用）', () => {
-    const profile = addKey(DEFAULT_PROFILE, 0, 'KeyW', 'up')
-    expect(profile.port0.KeyW).toBe('up')
-    expect(profile.port0.ArrowUp).toBe('up')
-    expect(bitsForPort(profile, 0, ['KeyW'])).toBe(encodeButtons(['up']))
+  it('v1 配置若等于 wasd 预设则识别为 wasd', () => {
+    const migrated = migrateProfile({ port0: KEYBOARD_PRESETS.wasd, port1: {} })
+    expect(migrated.preset).toBe('wasd')
   })
 
-  it('默认配置被识别为 mainstream 预设', () => {
-    expect(detectPreset(DEFAULT_PROFILE)).toBe('mainstream')
-    expect(detectPreset(PRESETS.leftHand)).toBe('leftHand')
-  })
-
-  it('改过任意一键后变为自定义', () => {
-    expect(detectPreset(addKey(DEFAULT_PROFILE, 0, 'KeyM', 'b'))).toBe('custom')
-  })
-
-  it('玩家数持久化，损坏值回退 1', () => {
+  it('玩家数/键盘归属持久化，损坏值回退默认', () => {
     const storage = memoryStorage()
     savePlayerCount(2, storage)
+    saveKeyboardPort(1, storage)
     expect(loadPlayerCount(storage)).toBe(2)
+    expect(loadKeyboardPort(storage)).toBe(1)
     expect(loadPlayerCount(memoryStorage({ [PLAYERS_STORAGE_KEY]: 'oops' }))).toBe(1)
+    expect(loadKeyboardPort(memoryStorage({}))).toBe(0)
+  })
+
+  it('isValidProfile 校验结构与版本', () => {
+    expect(isValidProfile(DEFAULT_PROFILE)).toBe(true)
+    expect(isValidProfile({ version: 1, preset: 'arrows', keyboard: {} })).toBe(false)
+    expect(isValidProfile({ version: 2, preset: 'arrows', keyboard: { KeyZ: 'nope' } })).toBe(false)
   })
 })

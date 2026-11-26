@@ -24,6 +24,17 @@ export default tseslint.config(
     },
   },
   {
+    // 这些文件里含 `page.evaluate()` 的浏览器上下文代码
+    files: ['**/tools/bench-browser.mjs'],
+    languageOptions: {
+      globals: {
+        performance: 'readonly',
+        requestAnimationFrame: 'readonly',
+        document: 'readonly',
+      },
+    },
+  },
+  {
     files: ['**/audio-worklet.js'],
     languageOptions: {
       globals: { AudioWorkletProcessor: 'readonly', registerProcessor: 'readonly', sampleRate: 'readonly' },
