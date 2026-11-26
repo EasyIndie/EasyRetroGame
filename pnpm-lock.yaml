@@ -269,7 +269,11 @@ importers:
 
   packages/protocol: {}
 
-  packages/rom: {}
+  packages/rom:
+    devDependencies:
+      '@erg/emulator-core':
+        specifier: workspace:*
+        version: link:../emulator-core
 
   packages/telemetry: {}
 

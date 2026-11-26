@@ -10,5 +10,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@erg/emulator-core": "workspace:*"
   }
 }

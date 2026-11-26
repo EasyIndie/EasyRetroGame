@@ -15,8 +15,8 @@ export const MVP_GAME: GameProfile = {
   id: 'contra-nes',
   title: '魂斗罗 (NES)',
   system: 'nes',
-  // 美版/日版均为 UNROM(mapper 2) 或 mapper 0，详见 ADR 0003
-  mappers: [0, 2],
+  // 美版 UNROM(mapper 2)；日版/中文版 VRC2(mapper 23)，均已实测可运行
+  mappers: [2, 23],
   maxPlayers: 2,
   preferredCore: 'quicknes',
 }
