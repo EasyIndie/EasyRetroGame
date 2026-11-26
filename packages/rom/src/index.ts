@@ -5,6 +5,8 @@
  *   0  NROM      1  MMC1     2  UNROM/UOROM   3  CNROM    4  MMC3     7  AxROM
  *   23 VRC2b/VRC4（魂斗罗日版/中文版实测使用）
  */
+export * from './fingerprint.ts'
+export * from './store.ts'
 
 export const SUPPORTED_MAPPERS = [0, 1, 2, 3, 4, 7, 23] as const
 

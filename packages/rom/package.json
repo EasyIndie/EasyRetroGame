@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
-    "@erg/emulator-core": "workspace:*"
+    "@erg/emulator-core": "workspace:*",
+    "fake-indexeddb": "^6.2.2"
   }
 }

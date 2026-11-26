@@ -163,3 +163,33 @@ rom-egress   PENDING(step 22)
 
 **新增测试** `packages/emulator-core/test/real-rom.test.ts`：`ROM_CONTRA` 存在时运行、否则自动跳过；
 断言 mapper 受支持、300 帧可跑、**两次独立会话哈希一致**、存档恢复一致——全程只在内存里比对，不落盘。
+
+### 第 9 步（前半）· ROM 本地链路 + 输入层 ✅
+
+**新增：`packages/rom`**
+
+| 能力                           | 实现                                                     | 测试 |
+| ------------------------------ | -------------------------------------------------------- | ---- |
+| iNES 1.0 / NES 2.0 头解析      | `parseHeader()`                                          | 9    |
+| 白名单 + 长度校验 + 可展示原因 | `validateRom()`                                          | 同上 |
+| 指纹                           | `computeRomSha1()`（Web Crypto，无第三方库）             | 4    |
+| 本地库                         | `createRomStore()`（IndexedDB，可注入 factory 便于测试） | 5    |
+
+**新增：`packages/input`**
+
+| 能力                                                    | 实现                           | 测试 |
+| ------------------------------------------------------- | ------------------------------ | ---- |
+| 位编码（RetroArch 位序，联机协议共享）                  | `encodeButtons` / `decodeBits` | 5    |
+| 键盘状态机（DOM 无关）+ `attachKeyboard` 绑定/blur 清空 | `KeyboardState`                | 4    |
+| 改键（不可变 profile）                                  | `rebind()`                     | 1    |
+| Gamepad 标准映射 + 左摇杆死区 + 双端口轮询              | `gamepadBits` / `pollGamepads` | 4    |
+
+**关键决策**
+
+- 指纹用 **Web Crypto `subtle.digest('SHA-1')`**，不引第三方库、不手写哈希（避免过度设计）。
+- `list()` **只返回元数据，不返回 ROM 内容**，防止 ROM 字节无意间进入 UI 状态或日志。
+- IndexedDB 的 `factory` 可注入 → 用 `fake-indexeddb` 在 Node 里测试真实事务语义（5 个用例覆盖覆盖写/删除/清空/未知键）。
+- 键盘状态机与 DOM 解耦：`attachKeyboard` 只接受最小的 `addEventListener` 形状，测试用假 target 覆盖绑定与解绑。
+- 双端口默认键位无重叠（方向键+ZX / WASD+JK），因此**同机本地双人不需要第二支手柄**。
+
+**测试总数**：58 → **71**（14 → 15 个文件），`pnpm verify` 全绿。
