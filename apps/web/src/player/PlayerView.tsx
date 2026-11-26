@@ -48,7 +48,10 @@ export function PlayerView(props: PlayerViewProps) {
               <>
                 <strong>{romName}</strong>
                 <p>
-                  方向键移动 · <kbd>Z</kbd> 射击 · <kbd>X</kbd> 跳跃 · <kbd>Enter</kbd> 开始
+                  <kbd>W</kbd>
+                  <kbd>A</kbd>
+                  <kbd>S</kbd>
+                  <kbd>D</kbd> 移动 · <kbd>J</kbd> 射击 · <kbd>K</kbd> 跳跃 · <kbd>I</kbd> 开始
                 </p>
                 <button type="button" onClick={player.start} data-testid="start">
                   开始游戏

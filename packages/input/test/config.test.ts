@@ -82,34 +82,36 @@ describe('input config · 绑定', () => {
   it('bindKey 替换同按钮的旧键（一对一）', () => {
     const profile = bindKey(DEFAULT_PROFILE, 'KeyM', 'b')
     expect(profile.keyboard.KeyM).toBe('b')
-    expect(profile.keyboard.KeyZ).toBeUndefined()
+    expect(profile.keyboard.KeyJ).toBeUndefined()
     expect(profile.preset).toBe('custom')
-    expect(DEFAULT_PROFILE.keyboard.KeyZ).toBe('b') // 原对象不变
+    expect(DEFAULT_PROFILE.keyboard.KeyJ).toBe('b') // 原对象不变
   })
 
-  it('addKey 追加多键（方向键与 WASD 同时可走）', () => {
-    const profile = addKey(DEFAULT_PROFILE, 'KeyW', 'up')
-    expect(profile.keyboard.KeyW).toBe('up')
+  it('addKey 追加多键（WASD 与方向键同时可走）', () => {
+    const profile = addKey(DEFAULT_PROFILE, 'ArrowUp', 'up')
     expect(profile.keyboard.ArrowUp).toBe('up')
-    expect(bitsForProfile(profile, ['KeyW'])).toBe(encodeButtons(['up']))
+    expect(profile.keyboard.KeyW).toBe('up')
+    expect(bitsForProfile(profile, ['ArrowUp'])).toBe(encodeButtons(['up']))
   })
 
   it('unbindKey 只删除指定键', () => {
-    const profile = unbindKey(DEFAULT_PROFILE, 'KeyZ')
-    expect(profile.keyboard.KeyZ).toBeUndefined()
-    expect(profile.keyboard.KeyX).toBe('a')
+    const profile = unbindKey(DEFAULT_PROFILE, 'KeyJ')
+    expect(profile.keyboard.KeyJ).toBeUndefined()
+    expect(profile.keyboard.KeyK).toBe('a')
   })
 
   it('listBindings 按固定按钮顺序返回，便于 UI 稳定渲染', () => {
     const bindings = listBindings(DEFAULT_PROFILE)
     expect(bindings[0]?.button).toBe('b')
-    expect(bindings.find((item) => item.button === 'start')?.codes).toEqual(['Enter'])
+    expect(bindings.find((item) => item.button === 'start')?.codes).toEqual(['KeyI'])
   })
 
-  it('预设可切换', () => {
-    const wasd = applyPreset('wasd')
-    expect(wasd.preset).toBe('wasd')
-    expect(wasd.keyboard).toEqual(KEYBOARD_PRESETS.wasd)
+  it('预设可切换（默认 wasd，可切到 arrows）', () => {
+    expect(DEFAULT_PROFILE.preset).toBe('wasd')
+    expect(DEFAULT_PROFILE.keyboard).toEqual(KEYBOARD_PRESETS.wasd)
+    const arrows = applyPreset('arrows')
+    expect(arrows.preset).toBe('arrows')
+    expect(arrows.keyboard).toEqual(KEYBOARD_PRESETS.arrows)
   })
 
   it('键码展示名可读', () => {

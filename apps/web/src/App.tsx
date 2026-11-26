@@ -179,13 +179,14 @@ export function App() {
         <h2>怎么玩</h2>
         <ul>
           <li>
-            移动 <kbd>↑</kbd>
-            <kbd>↓</kbd>
-            <kbd>←</kbd>
-            <kbd>→</kbd> · 射击 <kbd>Z</kbd> · 跳跃 <kbd>X</kbd> · 开始 <kbd>Enter</kbd> · Select{' '}
-            <kbd>右 Shift</kbd>
+            <kbd>W</kbd>
+            <kbd>A</kbd>
+            <kbd>S</kbd>
+            <kbd>D</kbd> 移动 · <kbd>J</kbd> 射击 · <kbd>K</kbd> 跳跃 · <kbd>I</kbd> 开始 · Select{' '}
+            <kbd>U</kbd>
           </li>
-          <li>同机双人时玩家 2 用 WASD + J/K（可在设置里改成任意键）</li>
+          <li>习惯右手方向键？设置里可切到「方向键 + Z/X」布局</li>
+          <li>双人时另一人请用手柄（键盘属于其中一位玩家）</li>
           <li>手柄：十字键/左摇杆 + A/B（跳跃/射击）+ Start/Back</li>
         </ul>
         <button type="button" onClick={() => setSettingsOpen(true)} data-testid="open-settings-landing">

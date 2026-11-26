@@ -35,8 +35,8 @@ const LISTED_BUTTONS: JoypadButton[] = ['up', 'down', 'left', 'right', 'b', 'a',
 type Listening = { button: JoypadButton; mode: 'replace' | 'add' }
 
 const PRESET_LABELS: Record<Exclude<KeyboardPresetId, 'custom'>, string> = {
+  wasd: '左手 WASD + J/K（默认）',
   arrows: '右手方向键 + Z/X',
-  wasd: '左手 WASD + J/K',
 }
 
 /**
@@ -237,12 +237,12 @@ export function InputSettings(props: InputSettingsProps) {
             type="button"
             data-testid="input-settings-reset"
             onClick={() => {
-              const next = applyPreset('arrows')
+              const next = applyPreset('wasd')
               onProfileChange(next)
               saveProfile(next)
             }}
           >
-            恢复默认（右手方向键 + Z/X）
+            恢复默认（左手 WASD + J/K）
           </button>
         </section>
 

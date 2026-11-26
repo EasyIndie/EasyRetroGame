@@ -30,22 +30,23 @@ describe('input · 位编码', () => {
 })
 
 describe('input · 键盘布局', () => {
-  it('默认（arrows）方向键 + Z 射击 / X 跳跃', () => {
-    expect(bitsForProfile(DEFAULT_PROFILE, ['ArrowRight', 'KeyZ'])).toBe(encodeButtons(['right', 'b']))
+  it('默认（wasd）左手移动 + 右手 J/K', () => {
+    expect(DEFAULT_PROFILE.preset).toBe('wasd')
+    expect(bitsForProfile(DEFAULT_PROFILE, ['KeyD', 'KeyJ'])).toBe(encodeButtons(['right', 'b']))
   })
 
-  it('wasd 预设用左手移动 + 右手 J/K', () => {
-    const wasd = { version: 2 as const, preset: 'wasd' as const, keyboard: KEYBOARD_PRESETS.wasd }
-    expect(bitsForProfile(wasd, ['KeyD', 'KeyJ'])).toBe(encodeButtons(['right', 'b']))
+  it('arrows 预设用右手方向键 + Z/X', () => {
+    const arrows = { version: 2 as const, preset: 'arrows' as const, keyboard: KEYBOARD_PRESETS.arrows }
+    expect(bitsForProfile(arrows, ['ArrowRight', 'KeyZ'])).toBe(encodeButtons(['right', 'b']))
   })
 
   it('状态机：按下/松开/清空', () => {
     const state = new KeyboardState(DEFAULT_PROFILE)
-    state.down('ArrowUp')
+    state.down('KeyW')
     expect(state.bits()).toBe(encodeButtons(['up']))
-    state.up('ArrowUp')
+    state.up('KeyW')
     expect(state.bits()).toBe(0)
-    state.down('KeyX')
+    state.down('KeyK')
     state.reset()
     expect(state.bits()).toBe(0)
   })
@@ -53,7 +54,7 @@ describe('input · 键盘布局', () => {
   it('未绑定的键不拦截浏览器默认行为', () => {
     const state = new KeyboardState(DEFAULT_PROFILE)
     expect(state.down('KeyQ')).toBe(false)
-    expect(state.down('KeyZ')).toBe(true)
+    expect(state.down('KeyJ')).toBe(true)
   })
 
   it('attachKeyboard 绑定/解绑干净，blur 清空按键', () => {
@@ -73,12 +74,12 @@ describe('input · 键盘布局', () => {
       for (const listener of listeners.get(type) ?? []) listener(event as never)
     }
 
-    fire('keydown', { code: 'KeyZ', repeat: false, preventDefault() {} })
+    fire('keydown', { code: 'KeyJ', repeat: false, preventDefault() {} })
     expect(state.bits()).toBe(encodeButtons(['b']))
-    fire('keyup', { code: 'KeyZ' })
+    fire('keyup', { code: 'KeyJ' })
     expect(state.bits()).toBe(0)
 
-    fire('keydown', { code: 'ArrowLeft', repeat: false, preventDefault() {} })
+    fire('keydown', { code: 'KeyA', repeat: false, preventDefault() {} })
     fire('blur', {})
     expect(state.bits()).toBe(0)
 

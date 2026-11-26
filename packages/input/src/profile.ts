@@ -71,21 +71,11 @@ export function bitsFromCodes(binding: KeyBinding, codes: Iterable<string>): Inp
 
 /**
  * 两种主流键盘布局，对应"左手方向 / 右手方向"两类玩家的习惯：
- *   arrows（默认，RetroArch/FCEUX 风格）：右手方向键 + 左手 Z/X 射击跳跃
- *   wasd（左手方向键）：左手 WASD 移动 + 右手 J/K 射击跳跃
+ *   wasd（**默认**，左手方向键）：左手 WASD 移动 + 右手 J/K 射击跳跃
+ *   arrows（右手方向键，RetroArch/FCEUX 风格）：右手方向键 + 左手 Z/X 射击跳跃
  * 两者都只描述**一个玩家**怎么用键盘，不是两个玩家。
  */
 export const KEYBOARD_PRESETS: Readonly<Record<Exclude<KeyboardPresetId, 'custom'>, KeyBinding>> = {
-  arrows: {
-    ArrowUp: 'up',
-    ArrowDown: 'down',
-    ArrowLeft: 'left',
-    ArrowRight: 'right',
-    KeyZ: 'b',
-    KeyX: 'a',
-    Enter: 'start',
-    ShiftRight: 'select',
-  },
   wasd: {
     KeyW: 'up',
     KeyS: 'down',
@@ -96,12 +86,22 @@ export const KEYBOARD_PRESETS: Readonly<Record<Exclude<KeyboardPresetId, 'custom
     KeyI: 'start',
     KeyU: 'select',
   },
+  arrows: {
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    KeyZ: 'b',
+    KeyX: 'a',
+    Enter: 'start',
+    ShiftRight: 'select',
+  },
 }
 
 export const DEFAULT_PROFILE: InputProfile = {
   version: PROFILE_VERSION,
-  preset: 'arrows',
-  keyboard: KEYBOARD_PRESETS.arrows,
+  preset: 'wasd',
+  keyboard: KEYBOARD_PRESETS.wasd,
 }
 
 /** 改键：把某个 code 绑到按钮，或传 null 解除绑定。返回新 profile（不可变）。 */
