@@ -11,9 +11,13 @@
 ```bash
 corepack enable pnpm
 pnpm install
-pnpm dev        # 前端 http://127.0.0.1:5173
+pnpm dev        # 本机 http://127.0.0.1:5173
+pnpm dev:lan    # 局域网 https://<本机IP>:5173（自签证书，供其它设备访问）
 pnpm verify     # 单命令全量校验
 ```
+
+局域网必须用 HTTPS：Web Crypto（ROM 指纹）与 AudioWorklet 都要求安全上下文，
+`http://192.168.x.x` 会导致"ROM 校验失败 / 没有声音"。首次访问需在浏览器里信任自签证书。
 
 ## 文档
 

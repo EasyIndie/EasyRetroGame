@@ -31,6 +31,7 @@ pnpm install     # 首次
 pnpm verify      # format + lint + typecheck + unit + e2e-smoke(chromium)
 pnpm verify --strict   # M3 之后使用：pending 也算失败
 ERG_E2E_NO_WEBKIT=1 pnpm e2e  # 某台机器未装 webkit 时临时降级
+pnpm dev:lan                  # 局域网调试（HTTPS + 0.0.0.0，勿用于 e2e）
 ```
 
 Playwright 固定 **1.55.0**（1.56 起不支持 macOS 13，见 ADR 0005）。chromium 跑完整浏览器二进制（`channel: 'chromium'`），不需要额外的 headless-shell 下载。
