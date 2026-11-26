@@ -1,0 +1,149 @@
+/**
+ * 音频环形缓冲 + 漂移补偿 + 线性重采样。
+ *
+ * 为什么需要它：内核输出的采样率（48kHz）与浏览器实际消耗的速率永远有微小偏差
+ * （设备时钟、AudioContext 调度）。不做补偿的话，10 分钟后会稳定表现为
+ * "延迟越来越大"或"周期性爆音"。策略：
+ *   1. 用环形缓冲吸收抖动，保持目标水位（默认 3 帧音频 ≈ 60ms）；
+ *   2. 水位偏离目标时，把播放速率微调 ±0.2%（听觉阈值以下）；
+ *   3. 真的空了就补静音并计数（HUD 可见），而不是让音频线程崩掉。
+ */
+
+export const MAX_RATE_CORRECTION = 0.002
+
+export class AudioRingBuffer {
+  /** 内部按立体声帧存储（每帧 2 个 int16） */
+  private readonly buffer: Int16Array
+  private readIndex = 0
+  private writeIndex = 0
+  private size = 0
+  underruns = 0
+  overflows = 0
+
+  constructor(readonly capacityFrames: number) {
+    if (!(capacityFrames > 0)) throw new RangeError('capacityFrames 必须 > 0')
+    this.buffer = new Int16Array(capacityFrames * 2)
+  }
+
+  get level(): number {
+    return this.size
+  }
+
+  get freeFrames(): number {
+    return this.capacityFrames - this.size
+  }
+
+  /** 写入立体声交错样本，返回因溢出丢弃的帧数。 */
+  write(chunk: Int16Array): number {
+    const frames = Math.floor(chunk.length / 2)
+    let dropped = 0
+    for (let frame = 0; frame < frames; frame += 1) {
+      if (this.size === this.capacityFrames) {
+        // 溢出：丢最旧的（宁可丢旧数据，也不让延迟无限增长）
+        this.readIndex = (this.readIndex + 1) % this.capacityFrames
+        this.size -= 1
+        this.overflows += 1
+        dropped += 1
+      }
+      const left = chunk[frame * 2] ?? 0
+      const right = chunk[frame * 2 + 1] ?? 0
+      this.buffer[this.writeIndex * 2] = left
+      this.buffer[this.writeIndex * 2 + 1] = right
+      this.writeIndex = (this.writeIndex + 1) % this.capacityFrames
+      this.size += 1
+    }
+    return dropped
+  }
+
+  /** 读取最多 `frames` 帧到 out（立体声交错），返回实际读取帧数。 */
+  read(out: Int16Array, frames: number): number {
+    const wanted = Math.min(frames, this.size)
+    for (let frame = 0; frame < wanted; frame += 1) {
+      out[frame * 2] = this.buffer[this.readIndex * 2] ?? 0
+      out[frame * 2 + 1] = this.buffer[this.readIndex * 2 + 1] ?? 0
+      this.readIndex = (this.readIndex + 1) % this.capacityFrames
+    }
+    this.size -= wanted
+    if (wanted < frames) this.underruns += 1
+    return wanted
+  }
+
+  clear(): void {
+    this.readIndex = 0
+    this.writeIndex = 0
+    this.size = 0
+  }
+}
+
+/**
+ * 水位 → 播放速率修正系数。
+ * 水位偏低（快空了）→ 稍微加速播放以追上生产速度；偏高 → 稍微减速。
+ * 结果限制在 ±0.2%，超出这个范围人耳可感知音高变化。
+ */
+export function computeRateCorrection(levelFrames: number, targetFrames: number): number {
+  if (!(targetFrames > 0)) throw new RangeError('targetFrames 必须 > 0')
+  const error = (levelFrames - targetFrames) / targetFrames
+  const clamped = Math.max(-1, Math.min(1, error))
+  return 1 + clamped * MAX_RATE_CORRECTION
+}
+
+/**
+ * 流式线性重采样器（有状态：跨块保持相位，避免块边界出现咔哒声）。
+ * ratio = 输出采样数 / 输入采样数。
+ */
+export class StreamResampler {
+  /** 上一块的最后一个样本（跨块插值用） */
+  private prevLeft = 0
+  private prevRight = 0
+  /** 输入帧坐标系中的位置；可为负（表示落在上一块的末尾与当前块首之间） */
+  private position = 0
+  private started = false
+
+  reset(): void {
+    this.prevLeft = 0
+    this.prevRight = 0
+    this.position = 0
+    this.started = false
+  }
+
+  /**
+   * 处理一块立体声交错输入，返回重采样后的输出（立体声交错）。
+   * ratio = 输出帧数 / 输入帧数（1 = 直通，2 = 加倍）。
+   * 输出长度随 ratio 与跨块相位变化，调用方不应假设固定长度。
+   */
+  process(input: Int16Array, ratio: number): Int16Array {
+    if (!(ratio > 0)) throw new RangeError('ratio 必须 > 0')
+    const frames = Math.floor(input.length / 2)
+    if (frames === 0) return new Int16Array(0)
+
+    if (!this.started) {
+      this.prevLeft = input[0] ?? 0
+      this.prevRight = input[1] ?? 0
+      this.started = true
+      this.position = 0
+    }
+
+    const step = 1 / ratio
+    const out: number[] = []
+    const lastIndex = frames - 1
+    const sampleAt = (index: number, channel: 0 | 1): number => {
+      if (index < 0) return channel === 0 ? this.prevLeft : this.prevRight
+      const clamped = Math.min(index, lastIndex)
+      return input[clamped * 2 + channel] ?? 0
+    }
+
+    while (this.position < frames) {
+      const index = Math.floor(this.position)
+      const frac = this.position - index
+      const left = sampleAt(index, 0) * (1 - frac) + sampleAt(index + 1, 0) * frac
+      const right = sampleAt(index, 1) * (1 - frac) + sampleAt(index + 1, 1) * frac
+      out.push(Math.round(left), Math.round(right))
+      this.position += step
+    }
+
+    this.prevLeft = input[lastIndex * 2] ?? this.prevLeft
+    this.prevRight = input[lastIndex * 2 + 1] ?? this.prevRight
+    this.position -= frames
+    return Int16Array.from(out)
+  }
+}

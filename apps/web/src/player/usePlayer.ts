@@ -1,0 +1,240 @@
+/**
+ * 播放器编排：内核 + 帧时钟 + 渲染 + 音频 + 输入。
+ *
+ * MVP 决策（记录在 docs/m1-progress.md）：模拟在主线程运行。
+ * 依据：QuickNES 实测 runFrame p95 = 0.14ms，占 16.7ms 帧预算的 1%，
+ * 上 Worker 的收益远小于复杂度（OffscreenCanvas 兼容、内存拷贝、调试成本）。
+ * 调度逻辑已抽在 `@erg/av` 的 FrameClock 里，v0.2 迁到 Worker 是机械改动。
+ */
+import { useEffect, useRef, useState } from 'react'
+import { FrameClock, createAudioPlayer, createRenderer } from '@erg/av'
+import type { AudioPlayer } from '@erg/av'
+import { AudioRingBuffer } from '@erg/av'
+import type { Emulator } from '@erg/emulator-core'
+import { DEFAULT_PROFILE, KeyboardState, attachKeyboard, pollGamepads } from '@erg/input'
+import { loadEmulator } from './loadCore.ts'
+import type { HudSnapshot, PlayerStatus } from './types.ts'
+
+export interface UsePlayerOptions {
+  coreId: string
+  rom: Uint8Array
+  romName: string
+}
+
+export interface UsePlayerResult {
+  canvasRef: React.RefObject<HTMLCanvasElement | null>
+  status: PlayerStatus
+  hud: HudSnapshot
+  error?: string
+  start(): void
+  pause(): void
+  resume(): void
+  reset(): void
+  setMuted(muted: boolean): void
+  muted: boolean
+}
+
+const HUD_INTERVAL_MS = 250
+
+export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const [status, setStatus] = useState<PlayerStatus>('loading')
+  const [error, setError] = useState<string | undefined>(undefined)
+  const [muted, setMutedState] = useState(false)
+  const [hud, setHud] = useState<HudSnapshot>({
+    fps: 0,
+    frameTimeMs: 0,
+    droppedFrames: 0,
+    audioLevel: 0,
+    audioTarget: 0,
+    underruns: 0,
+    inputDelayFrames: 0,
+    scale: 1,
+    backend: '-',
+  })
+
+  const runtime = useRef<{
+    emulator?: Emulator
+    renderer?: ReturnType<typeof createRenderer>
+    audio?: AudioPlayer
+    audioRing?: AudioRingBuffer
+    clock?: FrameClock
+    keyboard?: KeyboardState
+    detach?: () => void
+    raf: number | undefined
+    running: boolean
+    lastFrameMs: number[]
+    fpsCounter: { frames: number; since: number }
+    muted: boolean
+  }>({ running: false, lastFrameMs: [], fpsCounter: { frames: 0, since: 0 }, muted: false, raf: undefined })
+
+  // 初始化内核与渲染器（异步），失败时把原因展示给用户
+  useEffect(() => {
+    let disposed = false
+    const state = runtime.current
+
+    const boot = async () => {
+      try {
+        const audioRing = new AudioRingBuffer(48_000)
+        const emulator = await loadEmulator({
+          coreId: options.coreId,
+          onAudio: (chunk) => audioRing.write(chunk),
+        })
+        if (disposed) {
+          emulator.destroy()
+          return
+        }
+        const av = emulator.loadRom(options.rom)
+
+        const canvas = canvasRef.current
+        if (!canvas) throw new Error('canvas 未就绪')
+        const renderer = createRenderer(canvas)
+
+        state.emulator = emulator
+        state.renderer = renderer
+        state.audioRing = audioRing
+        state.clock = new FrameClock({ fps: av.fps || 60 })
+        state.keyboard = new KeyboardState(DEFAULT_PROFILE)
+        state.detach = attachKeyboard(state.keyboard, globalThis as unknown as never)
+        state.fpsCounter = { frames: 0, since: performance.now() }
+        setStatus('ready')
+      } catch (bootError) {
+        setError(bootError instanceof Error ? bootError.message : String(bootError))
+        setStatus('error')
+      }
+    }
+
+    void boot()
+
+    return () => {
+      disposed = true
+      state.running = false
+      if (state.raf) cancelAnimationFrame(state.raf)
+      state.detach?.()
+      state.audio?.dispose().catch(() => {})
+      state.renderer?.dispose()
+      state.emulator?.destroy()
+      runtime.current = {
+        running: false,
+        lastFrameMs: [],
+        fpsCounter: { frames: 0, since: 0 },
+        muted: false,
+        raf: undefined,
+      }
+    }
+  }, [options.coreId, options.rom])
+
+  const tick = () => {
+    const state = runtime.current
+    if (!state.running || !state.emulator || !state.renderer || !state.clock) return
+
+    const now = performance.now()
+    const frames = state.clock.advance(now)
+    const frameStarted = performance.now()
+
+    if (frames > 0) {
+      const keyboard = state.keyboard
+      const [gamepad0, gamepad1] = pollGamepads(() => navigator.getGamepads?.() ?? [])
+      const keyboardBits = keyboard?.snapshot() ?? [0, 0]
+      state.emulator.setInput(0, keyboardBits[0]! | gamepad0)
+      state.emulator.setInput(1, keyboardBits[1]! | gamepad1)
+
+      let frame = state.emulator.runFrame()
+      for (let index = 1; index < frames; index += 1) frame = state.emulator.runFrame()
+      state.renderer.draw(frame)
+      if (state.audio) state.audio.pump()
+      else state.audioRing?.clear()
+
+      const frameTime = performance.now() - frameStarted
+      state.lastFrameMs.push(frameTime)
+      if (state.lastFrameMs.length > 240) state.lastFrameMs.shift()
+      state.fpsCounter.frames += frames
+    }
+
+    // HUD 节流更新，避免每帧触发 React 渲染
+    const elapsed = now - state.fpsCounter.since
+    if (elapsed >= HUD_INTERVAL_MS) {
+      const sorted = [...state.lastFrameMs].sort((a, b) => a - b)
+      const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0
+      const audio = state.audio?.stats
+      setHud({
+        fps: (state.fpsCounter.frames * 1000) / elapsed,
+        frameTimeMs: p95,
+        droppedFrames: state.clock.droppedFrames,
+        audioLevel: state.audioRing?.level ?? 0,
+        audioTarget: audio?.targetLevel ?? 0,
+        underruns: audio?.underruns ?? 0,
+        inputDelayFrames: 0,
+        scale: state.renderer.stats.scale,
+        backend: state.renderer.stats.backend,
+      })
+      state.fpsCounter = { frames: 0, since: now }
+    }
+
+    state.raf = requestAnimationFrame(tick)
+  }
+
+  const start = () => {
+    const state = runtime.current
+    if (!state.emulator || state.running) return
+    state.running = true
+    state.clock?.reset()
+    setStatus('playing')
+
+    // 音频必须在用户手势内创建（自动播放策略）
+    if (!state.audio && !state.muted && state.audioRing) {
+      const emulatorAv = state.emulator.avInfo
+      createAudioPlayer({
+        sampleRate: emulatorAv.sampleRate || 48_000,
+        videoFps: emulatorAv.fps || 60,
+      })
+        .then((audio) => {
+          if (!runtime.current.running) {
+            void audio.dispose()
+            return
+          }
+          runtime.current.audio = audio
+        })
+        .catch(() => {
+          // 音频失败不影响画面：静默降级并在 HUD 中体现（underruns 不变、level 为 0）
+        })
+    } else {
+      void state.audio?.resume()
+    }
+
+    state.raf = requestAnimationFrame(tick)
+  }
+
+  const pause = () => {
+    const state = runtime.current
+    if (!state.running) return
+    state.running = false
+    if (state.raf) cancelAnimationFrame(state.raf)
+    state.raf = undefined
+    void state.audio?.suspend()
+    setStatus('paused')
+  }
+
+  const resume = () => {
+    const state = runtime.current
+    if (state.running) return
+    state.clock?.reset()
+    state.running = true
+    void state.audio?.resume()
+    setStatus('playing')
+    state.raf = requestAnimationFrame(tick)
+  }
+
+  const reset = () => {
+    runtime.current.emulator?.reset()
+  }
+
+  const setMuted = (next: boolean) => {
+    runtime.current.muted = next
+    setMutedState(next)
+    if (next) void runtime.current.audio?.suspend()
+    else void runtime.current.audio?.resume()
+  }
+
+  return { canvasRef, status, hud, ...(error ? { error } : {}), start, pause, resume, reset, setMuted, muted }
+}

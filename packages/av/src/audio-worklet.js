@@ -1,0 +1,75 @@
+/**
+ * AudioWorklet 处理器（运行在音频线程，保持极简）。
+ *
+ * 职责只有三件：排队、按需取、不够就补静音。所有"聪明的事"
+ * （环形缓冲、水位判断、速率修正、重采样）都在主线程用可测试的
+ * `AudioRingBuffer` / `StreamResampler` 完成，避免把逻辑藏在不可测试的 worklet 里。
+ */
+class ErgAudioProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super()
+    /** @type {Float32Array[]} 交错立体声块队列 */
+    this.chunks = []
+    this.offset = 0
+    this.underruns = 0
+    this.received = 0
+    this.port.onmessage = (event) => {
+      const data = event.data
+      if (data?.type === 'push' && data.samples instanceof Float32Array) {
+        this.chunks.push(data.samples)
+        this.received += data.samples.length / 2
+      } else if (data?.type === 'reset') {
+        this.chunks = []
+        this.offset = 0
+        this.underruns = 0
+        this.received = 0
+      }
+    }
+  }
+
+  available() {
+    let total = 0
+    for (let i = 0; i < this.chunks.length; i += 1) {
+      total += this.chunks[i].length / 2 - (i === 0 ? this.offset / 2 : 0)
+    }
+    return total
+  }
+
+  process(_inputs, outputs) {
+    const output = outputs[0]
+    if (!output || output.length === 0) return true
+    const left = output[0]
+    const right = output[1] ?? output[0]
+    const frames = left.length
+
+    let written = 0
+    while (written < frames && this.chunks.length > 0) {
+      const chunk = this.chunks[0]
+      const availableFrames = (chunk.length - this.offset) / 2
+      const take = Math.min(availableFrames, frames - written)
+      for (let i = 0; i < take; i += 1) {
+        left[written + i] = chunk[this.offset + i * 2] ?? 0
+        right[written + i] = chunk[this.offset + i * 2 + 1] ?? 0
+      }
+      written += take
+      this.offset += take * 2
+      if (this.offset >= chunk.length) {
+        this.chunks.shift()
+        this.offset = 0
+      }
+    }
+
+    if (written < frames) {
+      this.underruns += 1
+      for (let i = written; i < frames; i += 1) {
+        left[i] = 0
+        right[i] = 0
+      }
+    }
+
+    this.port.postMessage({ type: 'stats', underruns: this.underruns, queuedFrames: this.available() })
+    return true
+  }
+}
+
+registerProcessor('erg-audio', ErgAudioProcessor)

@@ -8,7 +8,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./node": "./src/node.ts",
-    "./tools/test-rom": "./tools/test-rom.ts"
+    "./tools/test-rom": "./tools/test-rom.ts",
+    "./cores/manifest.json": "./cores/manifest.json",
+    "./cores/*": "./cores/*"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

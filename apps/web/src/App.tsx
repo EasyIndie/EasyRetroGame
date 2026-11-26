@@ -1,32 +1,174 @@
-import { MVP_GAME } from '@erg/gamedb'
-import { PROTOCOL_VERSION } from '@erg/protocol'
-import { SUPPORTED_MAPPERS } from '@erg/rom'
-import { TARGET_FPS } from '@erg/av'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { computeRomSha1, createRomStore, shortFingerprint, validateRom } from '@erg/rom'
+import type { StoredRomMeta } from '@erg/rom'
+import { PlayerView } from './player/PlayerView.tsx'
+import { requestedCore } from './player/loadCore.ts'
+import { LoadingTestRom } from './dev/LoadingTestRom.tsx'
+
+interface LoadedRom {
+  name: string
+  sha1: string
+  bytes: Uint8Array
+}
 
 export function App() {
+  const [loaded, setLoaded] = useState<LoadedRom | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [library, setLibrary] = useState<StoredRomMeta[]>([])
+  const [busy, setBusy] = useState(false)
+  const coreId = useMemo(() => requestedCore(), [])
+  const store = useMemo(() => {
+    try {
+      return createRomStore()
+    } catch {
+      return null // 隐私模式等场景：降级为"本次可玩、不保存"
+    }
+  }, [])
+
+  const refreshLibrary = useCallback(async () => {
+    if (!store) return
+    setLibrary(await store.list())
+  }, [store])
+
+  useEffect(() => {
+    void refreshLibrary()
+  }, [refreshLibrary])
+
+  const openRom = useCallback(
+    async (file: File) => {
+      setError(null)
+      setBusy(true)
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const validation = validateRom(bytes)
+        if (!validation.supported || !validation.sizeMatches) {
+          setError(validation.reason ?? 'ROM 校验失败')
+          return
+        }
+        const sha1 = await computeRomSha1(bytes)
+        setLoaded({ name: file.name, sha1, bytes })
+        await store?.put({ sha1, name: file.name, bytes: bytes.byteLength, header: validation.header }, bytes)
+        await refreshLibrary()
+      } catch (loadError) {
+        setError(loadError instanceof Error ? loadError.message : String(loadError))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [refreshLibrary, store],
+  )
+
+  const openStored = useCallback(
+    async (meta: StoredRomMeta) => {
+      if (!store) return
+      setBusy(true)
+      try {
+        const record = await store.get(meta.sha1)
+        if (!record) {
+          setError('本地副本已丢失，请重新拖入 ROM')
+          return
+        }
+        setLoaded({ name: record.name, sha1: record.sha1, bytes: record.data })
+      } finally {
+        setBusy(false)
+      }
+    },
+    [store],
+  )
+
+  if (loaded) {
+    return (
+      <PlayerView coreId={coreId} rom={loaded.bytes} romName={loaded.name} onExit={() => setLoaded(null)} />
+    )
+  }
+
   return (
     <main>
       <h1>EasyRetroGame</h1>
       <p className="tagline">
-        拖入你自己的 ROM，发一条链接，30 秒和朋友开一局。
+        拖入你自己的 ROM，和朋友开一局。
         <br />
-        游戏文件只在你的浏览器里解析，永不上传。
+        游戏文件只在你的浏览器里解析，<strong>永不上传</strong>。
       </p>
 
-      <section className="dropzone" data-testid="rom-dropzone" aria-label="ROM 拖拽区">
+      <section
+        className="dropzone"
+        data-testid="rom-dropzone"
+        aria-label="ROM 拖拽区"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault()
+          const file = event.dataTransfer.files[0]
+          if (file) void openRom(file)
+        }}
+      >
         <strong>把 .nes 文件拖到这里</strong>
-        <span>第 6 步接入本地解析（当前为骨架版本）</span>
+        <label className="pick">
+          或选择文件
+          <input
+            type="file"
+            accept=".nes"
+            data-testid="rom-input"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              if (file) void openRom(file)
+            }}
+          />
+        </label>
+        <LoadingTestRom disabled={busy} onLoad={(bytes) => void openRom(bytes)} />
       </section>
+
+      {busy && <p className="hint">处理中…</p>}
+      {error && (
+        <p className="error" role="alert" data-testid="rom-error">
+          {error}
+        </p>
+      )}
+
+      {library.length > 0 && (
+        <section className="library" data-testid="library">
+          <h2>本机 ROM（仅存在这台设备）</h2>
+          <ul>
+            {library.map((meta) => (
+              <li key={meta.sha1}>
+                <button type="button" onClick={() => void openStored(meta)}>
+                  {meta.name}
+                </button>
+                <small>
+                  mapper {meta.header.mapper} · {shortFingerprint(meta.sha1)} ·{' '}
+                  {(meta.bytes / 1024).toFixed(0)}KB
+                </small>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={async () => {
+                    await store?.remove(meta.sha1)
+                    await refreshLibrary()
+                  }}
+                >
+                  删除
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="link"
+            onClick={async () => {
+              await store?.clear()
+              await refreshLibrary()
+            }}
+          >
+            清空本地
+          </button>
+        </section>
+      )}
 
       <div className="meta" data-testid="build-meta">
         <div>
-          MVP 目标游戏：<code>{MVP_GAME.title}</code> · {MVP_GAME.maxPlayers} 人 · core{' '}
-          <code>{MVP_GAME.preferredCore}</code>
+          内核：<code>{coreId}</code> · 帧率以内核上报为准
         </div>
-        <div>
-          帧率基线：<code>{TARGET_FPS.toFixed(4)}</code> Hz · 协议版本 <code>v{PROTOCOL_VERSION}</code> ·
-          mapper 白名单 <code>{SUPPORTED_MAPPERS.join('/')}</code>
-        </div>
+        <div>ROM 不出设备 · 无账号 · 无上传接口</div>
       </div>
     </main>
   )

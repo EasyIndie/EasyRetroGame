@@ -4,5 +4,6 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react()],
   server: { host: '127.0.0.1', port: 5173, strictPort: true },
-  build: { target: 'es2022' },
+  // 不内联资源：AudioWorklet 必须通过真实 URL 加载（data: URL 在部分浏览器被拒）
+  build: { target: 'es2022', assetsInlineLimit: 0 },
 })

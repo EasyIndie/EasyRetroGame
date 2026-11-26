@@ -193,3 +193,30 @@ rom-egress   PENDING(step 22)
 - 双端口默认键位无重叠（方向键+ZX / WASD+JK），因此**同机本地双人不需要第二支手柄**。
 
 **测试总数**：58 → **71**（14 → 15 个文件），`pnpm verify` 全绿。
+
+### 第 9 步（后半）· 可玩单人播放器 ✅
+
+**`packages/av` 新增（22 个新测试）**
+
+| 模块                                | 断言要点                                                                                                        |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `FrameClock`                        | 60/144/59.94Hz 显示器各跑 10 分钟，帧数与理论值误差 ≤ 2，`droppedFrames = 0`；挂起 5s 只补 4 帧；时间回退不推进 |
+| `AudioRingBuffer`                   | 写入/读取/回绕顺序正确；溢出丢最旧（防延迟增长）；underrun 计数                                                 |
+| `computeRateCorrection`             | 水位 → ±0.2% 速率修正（人耳阈值以下）                                                                           |
+| `StreamResampler`                   | ratio=1 严格直通；跨块相位连续（分两块 vs 一次处理差 ≤ 2 帧）；不越界                                           |
+| `renderer`                          | WebGL2（RGB565 直传 + `UNPACK_ROW_LENGTH`）与 Canvas2D 后备两条路径                                             |
+| `audio-player` + `audio-worklet.js` | 主线程做重采样/水位，worklet 只排队播放（逻辑留在可测试处）                                                     |
+
+**`apps/web` 播放器**：拖拽/选择 ROM → 校验 → 播放；HUD 显示 FPS/帧耗时 p95/丢帧/音频水位/欠载/缩放/后端；
+本机 ROM 库（IndexedDB，可删除/清空）；`?core=mock` 供 e2e 无 ROM 运行。
+
+**三个必须记住的坑（都已在代码注释里标注）**
+
+1. `UNSIGNED_SHORT_5_6_5` 上传**必须传 `Uint16Array` 视图**：传 `Uint8Array` 时 WebGL 只打一条
+   `INVALID_OPERATION` warning，纹理保持空白 → **黑屏但不报错**。
+2. 一个 canvas 只能有一种上下文：一旦对真实画布调用过 `getContext('webgl2')`（哪怕得到 lost 上下文），
+   `getContext('2d')` 就返回 null。因此**降级探测必须用临时画布**。
+3. 本机 Playwright 的 **WebKit mac13 构建里 WebGL2 上下文一创建就是 lost**（`isContextLost() === true`），
+   所以 Canvas2D 后备不是"保险"，而是 Safari 上能出画的必要条件。
+
+**e2e**：4 个用例 × chromium(WebGL2) + webkit(Canvas2D) = **8 通过**（23s）。`verify` 全绿。
