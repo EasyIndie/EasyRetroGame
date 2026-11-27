@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_PROFILE,
+  applyTurbo,
+  turboPulseSequence,
   KEYBOARD_PRESETS,
   PLAYERS_STORAGE_KEY,
   PROFILE_STORAGE_KEY,
@@ -197,5 +199,59 @@ describe('input config · 连发键位', () => {
     const bindings = listBindings(DEFAULT_PROFILE)
     expect(bindings.find((item) => item.button === 'x')?.codes).toEqual(['KeyL'])
     expect(bindings.find((item) => item.button === 'y')?.codes).toEqual(['Semicolon'])
+  })
+})
+
+describe('input · 连发（autofire）', () => {
+  it('按住连发键产生「按 3 帧 / 放 3 帧」的脉冲', () => {
+    const bits = encodeButtons(['x'])
+    const sequence = Array.from(
+      { length: 12 },
+      (_, frame) => (applyTurbo(bits, frame) & encodeButtons(['b'])) !== 0,
+    )
+    expect(sequence).toEqual([true, true, true, false, false, false, true, true, true, false, false, false])
+  })
+
+  it('turbo 位本身不会出现在输出里（避免内核误解）', () => {
+    const out = applyTurbo(encodeButtons(['x', 'y']), 0)
+    expect(out & encodeButtons(['x'])).toBe(0)
+    expect(out & encodeButtons(['y'])).toBe(0)
+    expect(out & encodeButtons(['b'])).toBe(encodeButtons(['b']))
+    expect(out & encodeButtons(['a'])).toBe(encodeButtons(['a']))
+  })
+
+  it('非 turbo 键不受影响（同时按住射击/方向）', () => {
+    const bits = encodeButtons(['right', 'b', 'x'])
+    for (let frame = 0; frame < 9; frame += 1) {
+      const out = applyTurbo(bits, frame)
+      expect(out & encodeButtons(['right'])).toBe(encodeButtons(['right']))
+    }
+  })
+
+  it('连发跳跃独立于连发射击', () => {
+    const jumpOnly = applyTurbo(encodeButtons(['y']), 3) // 帧 3：松开相
+    expect(jumpOnly & encodeButtons(['a'])).toBe(0)
+    expect(jumpOnly & encodeButtons(['b'])).toBe(0)
+    const jumpOn = applyTurbo(encodeButtons(['y']), 0)
+    expect(jumpOn & encodeButtons(['a'])).toBe(encodeButtons(['a']))
+  })
+
+  it('同一帧号结果恒定（回放/联机确定性）', () => {
+    const bits = encodeButtons(['x'])
+    for (const frame of [0, 1, 2, 3, 7, 99]) {
+      expect(applyTurbo(bits, frame)).toBe(applyTurbo(bits, frame))
+    }
+  })
+
+  it('pulseWidth 可配置，且非法值被规整为 1', () => {
+    const bits = encodeButtons(['x'])
+    expect(turboPulseSequence(4, 1)).toEqual([true, false, true, false])
+    expect(applyTurbo(bits, 1, { pulseWidth: 0 }) & encodeButtons(['b'])).toBe(0)
+  })
+
+  it('没按连发键时行为与普通输入完全一致', () => {
+    const bits = encodeButtons(['left', 'a'])
+    expect(applyTurbo(bits, 0)).toBe(bits)
+    expect(applyTurbo(bits, 12345)).toBe(bits)
   })
 })

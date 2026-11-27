@@ -136,3 +136,39 @@ test('@smoke HUD 显示分段耗时与音频延迟（可指标化对比）', asy
   await expect(page.getByTestId('hud-stage')).toContainText('渲染')
   await expect(page.getByTestId('hud-audio-latency')).toContainText('ms')
 })
+
+test('@smoke 按住连发键时输入位按帧脉冲（连发真的生效）', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('load-test-rom').click()
+  await page.getByTestId('start').click()
+  await expect(page.getByTestId('hud-status')).toHaveText('playing')
+
+  await page.keyboard.down('KeyL') // 默认布局：L = 连发射击
+  const samples: number[] = []
+  for (let index = 0; index < 24; index += 1) {
+    await page.waitForTimeout(30)
+    const applied = await page.evaluate(
+      () =>
+        (globalThis as unknown as { __ergInput?: { applied: [number, number] } }).__ergInput?.applied[0] ??
+        -1,
+    )
+    samples.push(applied & (1 << 0)) // B 位
+  }
+  await page.keyboard.up('KeyL')
+
+  expect(samples).toContain(1 << 0) // 出现过按下
+  expect(samples).toContain(0) // 出现过松开
+  // 不应一直按住不放（那是普通射击键的行为）
+  expect(samples.filter((value) => value === 0).length).toBeGreaterThan(2)
+})
+
+test('@smoke 按住方向键不会滚动页面（自动重复事件被阻止）', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('load-test-rom').click()
+  await page.getByTestId('start').click()
+  await expect(page.getByTestId('hud-status')).toHaveText('playing')
+  await page.keyboard.down('KeyS') // 下
+  await page.waitForTimeout(1200)
+  await page.keyboard.up('KeyS')
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+})

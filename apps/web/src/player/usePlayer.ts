@@ -16,6 +16,7 @@ import {
   type KeyboardPort,
   type PlayerCount,
   KeyboardState,
+  applyTurbo,
   attachKeyboard,
   pollGamepads,
   resolveInput,
@@ -84,6 +85,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioRing?: AudioRingBuffer
     clock?: FrameClock
     keyboard?: KeyboardState
+    /** 连发用的单调帧号（只增不减，回放/联机可复现） */
+    turboFrame: number
     stage: { emulate: number[]; render: number[]; audio: number[] }
     detach?: () => void
     raf: number | undefined
@@ -94,6 +97,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioError: string | undefined
   }>({
     stage: { emulate: [], render: [], audio: [] },
+    turboFrame: 0,
     running: false,
     lastFrameMs: [],
     fpsCounter: { frames: 0, since: 0 },
@@ -155,6 +159,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       state.emulator?.destroy()
       runtime.current = {
         stage: { emulate: [], render: [], audio: [] },
+        turboFrame: 0,
         running: false,
         lastFrameMs: [],
         fpsCounter: { frames: 0, since: 0 },
@@ -180,8 +185,19 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         players: options.players,
         keyboardPort: options.keyboardPort,
       })
-      state.emulator.setInput(0, port0)
-      state.emulator.setInput(1, port1)
+      // 连发在输入层展开成普通按键脉冲（与内核无关，跨内核行为一致）
+      const turboPort0 = applyTurbo(port0, state.turboFrame)
+      const turboPort1 = applyTurbo(port1, state.turboFrame)
+      state.emulator.setInput(0, turboPort0)
+      state.emulator.setInput(1, turboPort1)
+      state.turboFrame += 1
+
+      // 调试/自动化钩子：e2e 与 HUD 需要能直接看到"内核实际收到的位"
+      ;(globalThis as unknown as { __ergInput?: unknown }).__ergInput = {
+        frame: state.turboFrame,
+        raw: [port0, port1],
+        applied: [turboPort0, turboPort1],
+      }
 
       const emulateStarted = performance.now()
       let frame = state.emulator.runFrame()

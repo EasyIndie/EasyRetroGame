@@ -61,8 +61,11 @@ interface KeyboardTarget {
  */
 export function attachKeyboard(state: KeyboardState, target: KeyboardTarget): () => void {
   const onKeyDown = (event: KeyboardEvent) => {
+    // 自动重复（按住不放）也必须 preventDefault：
+    // 否则方向键/空格会触发页面滚动，表现为"按住就卡/画面抖动"。
+    if (state.isBound(event.code)) event.preventDefault()
     if (event.repeat) return
-    if (state.down(event.code)) event.preventDefault()
+    state.down(event.code)
   }
   const onKeyUp = (event: KeyboardEvent) => {
     state.up(event.code)

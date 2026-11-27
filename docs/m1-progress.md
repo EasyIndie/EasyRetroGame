@@ -352,3 +352,48 @@ turbo_btn[1] = input_state_cb(p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_
 
 `int16ToFloat32(samples, into?)` 支持传入复用缓冲；`postMessage` 自行拷贝（不 transfer），
 既避免每帧 3KB 分配，也避免此前 transfer 内部 scratch 导致的 detach 静音 bug。
+
+## 连发失效 + 按住卡顿（第二轮）
+
+### 1. 连发为什么之前完全不生效
+
+读上游源码确认：QuickNES 的 turbo 由**核心选项**控制，默认关闭：
+
+```c
+// QuickNES libretro.cpp:1033
+var.key = "quicknes_turbo_enable";
+for (unsigned i = 0; i < MAX_PLAYERS; i++) { turbo_enabled[i] = 0; }   // 默认 0
+if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) { ... }
+```
+
+我们的环境回调只实现了 `SET_PIXEL_FORMAT`，`GET_VARIABLE` 返回 false →
+`turbo_enabled` 一直是 0 → X/Y 位被读取但从不生效。
+
+**决策：连发改在输入层实现**（`packages/input/src/turbo.ts`），而不是打开核心选项。原因：
+
+- 与内核无关（FCEUmm 等根本没有 turbo 位），换内核行为一致；
+- 纯函数、可按帧号复现 → 回放与联机天然确定；
+- 不用为每个内核维护一份"选项表 + 握手时必须一致"的额外契约。
+
+语义：按住连发键 = 按 `pulseWidth` 帧、放 `pulseWidth` 帧（默认 3 帧，60fps 下约 10 次/秒）。
+
+```
+turbo B 序列 : ■■■□□□■■■□□□   ← 按住 L
+方向保持     : true            ← 同时按住方向不受影响
+X 位已清除   : true            ← 不把 turbo 位泄漏给内核
+```
+
+新增 7 个单测 + 2 个 e2e：
+
+- e2e 直接读 `window.__ergInput.applied`，断言按住 `L` 时 B 位**确实在脉冲**（而不是一直按住）；
+- e2e 断言按住 `S` 时 `window.scrollY === 0`。
+
+### 2. 按住卡顿的真实原因
+
+不是"键盘事件太密集"，而是**自动重复的 keydown 没有 preventDefault**：
+
+- 之前 `if (event.repeat) return` 在 `preventDefault` 之前 → 按住方向键/Space 会触发**页面滚动**；
+- 页面一滚动，画布跟着移动/重绘，看起来就是"按住卡顿"。
+
+修复：`attachKeyboard` 先判断是否绑定并 `preventDefault()`，再决定是否处理重复事件。
+（真正密集的处理成本可以忽略：重复事件每次只是一个 `Set.add` 空操作。）
