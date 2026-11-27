@@ -3,6 +3,7 @@ import type { StoredRomMeta } from '@erg/rom'
 import { LoadingTestRom } from '../dev/LoadingTestRom.tsx'
 import { SHOW_TEST_TOOLS } from '../dev/env.ts'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
+import { IconFilePlus } from '../ui/icons.tsx'
 
 export interface JoinRoomProps {
   roomCode: string
@@ -110,20 +111,7 @@ export function JoinRoom(props: JoinRoomProps) {
                 }
               }}
             >
-              <svg
-                className="dropzone-icon"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-                <path d="M14 3v5h5" />
-                <path d="M12 11v6M9 14h6" />
-              </svg>
+              <IconFilePlus className="dropzone-icon" size={26} />
               <strong>把你的 .nes 文件拖到这里，或点击选择文件</strong>
               <span className="dropzone-note">复制文件后按 ⌘/Ctrl + V 也可以 · 文件不会离开这台设备</span>
               <div className="dropzone-actions">

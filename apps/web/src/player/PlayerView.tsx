@@ -6,6 +6,15 @@ import { DevBadge } from '../ui/DevBadge.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { FullscreenToggle } from '../ui/FullscreenToggle.tsx'
+import {
+  IconClose,
+  IconKeyboard,
+  IconPause,
+  IconPlay,
+  IconReset,
+  IconVolume,
+  IconVolumeOff,
+} from '../ui/icons.tsx'
 import { SHOW_METRICS, SHOW_TEST_TOOLS } from '../dev/env.ts'
 
 export interface PlayerViewProps {
@@ -69,8 +78,8 @@ export function PlayerView(props: PlayerViewProps) {
               data-testid="resume-top"
               aria-label="继续"
             >
-              <span className="btn-icon" aria-hidden="true">
-                ▶
+              <span className="btn-icon">
+                <IconPlay />
               </span>
               <span className="btn-label">继续</span>
             </button>
@@ -83,8 +92,8 @@ export function PlayerView(props: PlayerViewProps) {
               data-testid="pause"
               aria-label="暂停"
             >
-              <span className="btn-icon" aria-hidden="true">
-                ⏸
+              <span className="btn-icon">
+                <IconPause />
               </span>
               <span className="btn-label">暂停</span>
             </button>
@@ -96,8 +105,8 @@ export function PlayerView(props: PlayerViewProps) {
             data-testid="open-settings"
             aria-label="按键设置"
           >
-            <span className="btn-icon" aria-hidden="true">
-              ⌨
+            <span className="btn-icon">
+              <IconKeyboard />
             </span>
             <span className="btn-label">按键设置</span>
           </button>
@@ -108,9 +117,7 @@ export function PlayerView(props: PlayerViewProps) {
             data-testid="mute"
             aria-label={player.muted ? '开声音' : '静音'}
           >
-            <span className="btn-icon" aria-hidden="true">
-              {player.muted ? '🔇' : '🔊'}
-            </span>
+            <span className="btn-icon">{player.muted ? <IconVolumeOff /> : <IconVolume />}</span>
             <span className="btn-label">{player.muted ? '开声音' : '静音'}</span>
           </button>
           <button
@@ -120,14 +127,14 @@ export function PlayerView(props: PlayerViewProps) {
             data-testid="reset"
             aria-label="重置"
           >
-            <span className="btn-icon" aria-hidden="true">
-              ⟲
+            <span className="btn-icon">
+              <IconReset />
             </span>
             <span className="btn-label">重置</span>
           </button>
           <button type="button" className="btn-quiet" onClick={onExit} data-testid="exit" aria-label="退出">
-            <span className="btn-icon" aria-hidden="true">
-              ✕
+            <span className="btn-icon">
+              <IconClose />
             </span>
             <span className="btn-label">退出</span>
           </button>

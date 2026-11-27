@@ -27,6 +27,7 @@ import { DevBadge } from '../ui/DevBadge.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { FullscreenToggle } from '../ui/FullscreenToggle.tsx'
+import { IconClose, IconKeyboard } from '../ui/icons.tsx'
 import { SHOW_METRICS } from '../dev/env.ts'
 import { useLobby } from './useLobby.ts'
 
@@ -374,8 +375,8 @@ export function NetplayView(props: NetplayViewProps) {
             data-testid="netplay-settings"
             aria-label="按键设置"
           >
-            <span className="btn-icon" aria-hidden="true">
-              ⌨
+            <span className="btn-icon">
+              <IconKeyboard />
             </span>
             <span className="btn-label">按键设置</span>
           </button>
@@ -386,8 +387,8 @@ export function NetplayView(props: NetplayViewProps) {
             data-testid="netplay-leave"
             aria-label="离开对局"
           >
-            <span className="btn-icon" aria-hidden="true">
-              ✕
+            <span className="btn-icon">
+              <IconClose />
             </span>
             <span className="btn-label">离开对局</span>
           </button>

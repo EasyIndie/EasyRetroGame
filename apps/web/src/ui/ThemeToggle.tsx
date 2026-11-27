@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
+import { IconMoon, IconSun } from './icons.tsx'
 import {
-  type ResolvedTheme,
   type ThemeChoice,
   loadTheme,
   resolveTheme,
@@ -16,8 +16,6 @@ const LABEL: Record<ThemeChoice, string> = {
   light: '亮色',
   dark: '暗色',
 }
-
-const ICON: Record<ResolvedTheme, string> = { light: '☀', dark: '☾' }
 
 /**
  * 主题切换：暗 → 亮 → 跟随系统。
@@ -44,7 +42,7 @@ export function ThemeToggle() {
       data-testid="theme-toggle"
       data-theme-choice={choice}
     >
-      <span aria-hidden="true">{ICON[resolved]}</span>
+      <span className="btn-icon">{resolved === 'dark' ? <IconMoon /> : <IconSun />}</span>
       <span className="theme-toggle-label">{LABEL[choice]}</span>
     </button>
   )

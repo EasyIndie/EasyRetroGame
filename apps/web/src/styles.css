@@ -1441,7 +1441,15 @@ button,
 
 .btn-play:hover:not(:disabled),
 .btn-go:hover:not(:disabled) {
+  /* 必须显式重申背景色：`button:hover:not(:disabled)` 的特异性更高（0,2,1 vs 0,2,0），
+     否则鼠标一移到主按钮上，绿/橙渐变会被通用 hover 的灰色背景盖掉，
+     白字就变成"看不见的白底白字"（截图里"继续"按钮就是这样）。 */
   filter: brightness(1.06);
+  background: linear-gradient(180deg, var(--cta-warm-1), var(--cta-warm-2));
+}
+
+.btn-go:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--cta-go-1), var(--cta-go-2));
 }
 
 .btn-ghost:hover:not(:disabled),
@@ -2302,19 +2310,19 @@ button.confirm:hover:not(:disabled) {
 }
 
 /* 图标按钮：桌面显示"图标 + 文字"，窄屏只显示图标 */
+/* 图标是内联 SVG（跨平台一致），桌面与手机都显示；窄屏只藏文字 */
 .btn-icon {
-  display: none;
-  font-size: 13px;
-  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+button {
+  white-space: nowrap;
 }
 
 @media (width <= 720px) {
-  .stage-bar-top .btn-icon,
-  .app-bar .btn-icon {
-    display: inline-flex;
-    justify-content: center;
-  }
-
   .stage-bar-top .btn-label {
     display: none;
   }

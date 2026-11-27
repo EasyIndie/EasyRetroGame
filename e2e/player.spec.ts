@@ -524,3 +524,43 @@ test('@smoke 全屏快捷键 F 生效，但设置面板打开时不触发', asyn
   await page.keyboard.press('KeyF')
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBeNull()
 })
+
+/**
+ * 回归：按钮图标必须是内联 SVG，不能用系统表情/符号字符。
+ * emoji 在不同系统上是四套字形（大小/基线/留白都不同），有的平台还缺字形直接显示豆腐块。
+ */
+test('@smoke 顶栏按钮图标统一使用 SVG（不用 emoji）', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await startBundledGame(page)
+  await page.getByTestId('start').click()
+
+  const bar = page.locator('.stage-bar-top')
+  // 每个带图标的按钮里都应该有一个 svg
+  for (const id of ['pause', 'open-settings', 'mute', 'reset', 'exit', 'fullscreen-toggle', 'theme-toggle']) {
+    await expect(page.getByTestId(id).locator('svg')).toHaveCount(1)
+  }
+
+  // 按钮文字里不应出现 emoji / 箭头符号
+  const text = await bar.innerText()
+  // 用码点判断，避免在字符类里混入"组合字符"（eslint no-misleading-character-class）
+  const hasSymbolGlyph = [...text].some((char) => {
+    const code = char.codePointAt(0) ?? 0
+    return (
+      (code >= 0x2190 && code <= 0x21ff) || // 箭头
+      (code >= 0x2300 && code <= 0x27bf) || // 各种符号 / dingbats
+      (code >= 0x2b00 && code <= 0x2bff) || // 新增符号
+      (code >= 0x1f300 && code <= 0x1faff) || // emoji
+      code === 0xfe0f // 变体选择符
+    )
+  })
+  expect(hasSymbolGlyph).toBe(false)
+
+  // 图标尺寸一致（16px 视框），不会出现"忽大忽小"
+  const sizes = await bar.locator('svg').evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const rect = node.getBoundingClientRect()
+      return `${Math.round(rect.width)}x${Math.round(rect.height)}`
+    }),
+  )
+  expect(new Set(sizes).size).toBe(1)
+})

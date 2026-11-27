@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useFullscreen } from './useFullscreen.ts'
+import { IconFullscreen, IconFullscreenExit } from './icons.tsx'
 
 export interface FullscreenToggleProps {
   /** 返回要全屏的元素（通常就是 .stage 容器） */
@@ -41,9 +42,7 @@ export function FullscreenToggle(props: FullscreenToggleProps) {
       aria-label={fullscreen.active ? '退出全屏' : '全屏'}
       title={fullscreen.active ? '退出全屏（Esc）' : '全屏'}
     >
-      <span className="btn-icon" aria-hidden="true">
-        {fullscreen.active ? '⤡' : '⛶'}
-      </span>
+      <span className="btn-icon">{fullscreen.active ? <IconFullscreenExit /> : <IconFullscreen />}</span>
       <span className="btn-label">{fullscreen.active ? '退出全屏' : '全屏'}</span>
     </button>
   )

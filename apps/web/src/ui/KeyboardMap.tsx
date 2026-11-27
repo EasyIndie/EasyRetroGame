@@ -121,7 +121,8 @@ const FUNCTION: Record<JoypadButton, { className: string; label: string }> = {
  */
 const DISPLAY: Record<string, string> = {
   Escape: 'Esc',
-  Backspace: '⌫',
+  // 不依赖符号字体：⌫ 在部分系统上会缺字形，这里直接用可读文字
+  Backspace: 'Back',
   Tab: 'Tab',
   CapsLock: 'Caps',
   Enter: 'Enter',

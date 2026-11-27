@@ -4,6 +4,7 @@ import { SHOW_TEST_TOOLS } from '../dev/env.ts'
 import type { HomebrewGame } from '../games/catalog.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
+import { IconFilePlus, IconLogo } from '../ui/icons.tsx'
 
 export interface HomeProps {
   /** 内置免费游戏（零准备即可开玩，也是唯一能让"没有 ROM 的人"进来的入口） */
@@ -91,20 +92,7 @@ export function Home(props: HomeProps) {
     >
       <div className="dropzone-text">
         {/* 图标改用"文件 + 加号"：这是"添加本地文件"，不是"下载" */}
-        <svg
-          className="dropzone-icon"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-          <path d="M14 3v5h5" />
-          <path d="M12 11v6M9 14h6" />
-        </svg>
+        <IconFilePlus className="dropzone-icon" size={26} />
         <div className="dropzone-copy">
           <strong>把 .nes 文件拖到这里，或点击选择文件</strong>
           <span>支持粘贴：复制文件后按 ⌘/Ctrl + V</span>
@@ -133,7 +121,7 @@ export function Home(props: HomeProps) {
       <header className="app-bar">
         <div className="app-bar-brand">
           <span className="brand-mark" aria-hidden="true">
-            ▚
+            <IconLogo size={15} />
           </span>
           <strong>EasyRetroGame</strong>
           <DevBadge />
