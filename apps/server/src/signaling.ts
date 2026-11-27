@@ -249,6 +249,15 @@ export function createSignalingServer(
         case 'ready':
           handleReady(socket, message.ready)
           return
+        case 'relay': {
+          // 中继转发（WebRTC 打不通时的降级路径）：只按 to 转发，不解析内容
+          if (!session) return
+          const room = rooms.get(session.room)
+          const target = room?.peers.get(message.to)
+          if (!target) return
+          send(target.socket, { ...message, from: session.peerId })
+          return
+        }
         case 'signal': {
           // WebRTC 信令转发：只转给指定对端，服务端不解析 data 内容
           if (!session) return

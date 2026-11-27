@@ -136,6 +136,18 @@ export interface RejectMessage {
   detail: string
 }
 
+/**
+ * 中继消息：即使没有 P2P，也能通过信令服务器转发游戏数据。
+ * 服务端只做"按 to 转发"，不解析 payload（与 signal 同样的边界）。
+ */
+export interface RelayMessage {
+  t: 'relay'
+  v: number
+  to: PeerId
+  from?: PeerId
+  payload: string
+}
+
 export interface PingMessage {
   t: 'ping'
   v: number
@@ -152,7 +164,8 @@ export interface PongMessage {
 }
 
 export type ClientMessage = HelloMessage | ReadyMessage | SignalMessage
-export type ServerMessage = RoomMessage | StartMessage | RejectMessage | ByeMessage | SignalMessage
+export type ServerMessage =
+  RoomMessage | StartMessage | RejectMessage | ByeMessage | SignalMessage | RelayMessage
 export type PeerMessage =
   InputMessage | HashMessage | PauseMessage | ResumeMessage | ByeMessage | PingMessage | PongMessage
 
@@ -201,6 +214,12 @@ export function decode(raw: string): Message {
     case 'ready':
       if (typeof parsed.ready !== 'boolean') throw new ProtocolError('ready 必须是布尔值', 'shape')
       return parsed as unknown as ReadyMessage
+    case 'relay': {
+      requireString(parsed, 'to')
+      requireString(parsed, 'payload')
+      if ((parsed.payload as string).length > 8192) throw new ProtocolError('relay.payload 过大', 'shape')
+      return parsed as unknown as RelayMessage
+    }
     case 'signal': {
       requireString(parsed, 'to')
       if (!isObject(parsed.data) || !isString(parsed.data.kind)) {

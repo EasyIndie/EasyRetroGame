@@ -108,3 +108,82 @@ test.describe('netplay · 双实例 WebRTC', () => {
     await context.close()
   })
 })
+
+/**
+ * 中继传输（走信令服务器转发）：任何网络都能连上，是 P2P 失败时的降级路径。
+ * 这条用例证明"即使 WebRTC 完全不可用，联机依然能跑通"。
+ */
+test.describe('netplay · 中继传输（无 P2P）', () => {
+  test.skip(!enabled, '设置 ERG_NETPLAY=1 并启动信令服务后运行')
+
+  test('强制 relay：建房→加入→开局，帧号推进且无 desync', async ({ browser }) => {
+    const context = await browser.newContext()
+    const host = await context.newPage()
+    const guest = await context.newPage()
+
+    await host.goto('/?core=mock&transport=relay')
+    await host.getByTestId('load-test-rom').click()
+    await host.getByTestId('exit').click()
+    await host.getByTestId('landing-netplay').click()
+    await host.getByTestId('lobby-create').click()
+    const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
+
+    await guest.goto(`/?core=mock&room=${roomCode}&transport=relay`)
+    await guest.getByTestId('load-test-rom').click()
+    await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
+    await host.getByTestId('lobby-ready').click()
+    await guest.getByTestId('lobby-ready').click()
+
+    await expect(host.getByTestId('netplay-sync')).toBeVisible({ timeout: 20000 })
+    await expect(host.getByTestId('netplay-transport')).toContainText('中继')
+
+    const frameOf = async (page: Page): Promise<number> => {
+      const text = await page.getByTestId('netplay-sync').innerText()
+      const match = text.match(/帧\s*(\d+)/)
+      return match ? Number(match[1]) : 0
+    }
+    await expect.poll(async () => frameOf(host), { timeout: 25000 }).toBeGreaterThan(120)
+    await expect.poll(async () => frameOf(guest), { timeout: 25000 }).toBeGreaterThan(120)
+    await expect(host.getByTestId('netplay-sync')).toContainText('desync 0')
+
+    await context.close()
+  })
+})
+
+/**
+ * 自动降级：默认 auto 模式先试 P2P；连不上（本机沙箱 100% 连不上）应自动切中继并给出提示，
+ * 玩家不需要做任何操作。这条用例恰好利用了本机 WebRTC 不可用这一事实。
+ */
+test.describe('netplay · P2P 失败自动降级', () => {
+  test.skip(!enabled, '设置 ERG_NETPLAY=1 并启动信令服务后运行')
+
+  test('auto 模式：P2P 超时后自动切中继，仍能开局', async ({ browser }) => {
+    const context = await browser.newContext()
+    const host = await context.newPage()
+    const guest = await context.newPage()
+
+    await host.goto('/?core=mock')
+    await host.getByTestId('load-test-rom').click()
+    await host.getByTestId('exit').click()
+    await host.getByTestId('landing-netplay').click()
+    await host.getByTestId('lobby-create').click()
+    const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
+
+    await guest.goto(`/?core=mock&room=${roomCode}`)
+    await guest.getByTestId('load-test-rom').click()
+    await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
+    await host.getByTestId('lobby-ready').click()
+    await guest.getByTestId('lobby-ready').click()
+
+    // 8s P2P 超时 + 切中继 → 状态条应显示"传输 中继"
+    await expect(host.getByTestId('netplay-transport')).toContainText('中继', { timeout: 30000 })
+    const frameOf = async (page: Page): Promise<number> => {
+      const text = await page.getByTestId('netplay-sync').innerText()
+      const match = text.match(/帧\s*(\d+)/)
+      return match ? Number(match[1]) : 0
+    }
+    await expect.poll(async () => frameOf(host), { timeout: 25000 }).toBeGreaterThan(60)
+
+    await context.close()
+  })
+})

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AudioRingBuffer, createAudioPlayer, createRenderer, type AudioPlayer, type Renderer } from '@erg/av'
 import type { Emulator } from '@erg/emulator-core'
 import { type InputProfile, KeyboardState, attachKeyboard, pollGamepads, resolveInput } from '@erg/input'
+import type { Transport } from '@erg/protocol'
 import { NetplaySession, describeSession } from '@erg/netplay'
-import { createWebRtcTransport } from '@erg/transport-webrtc'
+import { createRelayTransport, createWebRtcTransport, parseIceServers } from '@erg/transport-webrtc'
 import { createBroadcastTransport } from '@erg/transport-broadcast'
 import { loadEmulator } from '../player/loadCore.ts'
 import { Lobby } from './Lobby.tsx'
@@ -54,6 +55,7 @@ export function NetplayView(props: NetplayViewProps) {
     keyboard: KeyboardState | undefined
     detachKeyboard: (() => void) | undefined
     session: NetplaySession | undefined
+    transportLabel: 'P2P' | '中继' | '本机'
     raf: number | undefined
     rttMs: number
   }>({
@@ -64,6 +66,7 @@ export function NetplayView(props: NetplayViewProps) {
     keyboard: undefined,
     detachKeyboard: undefined,
     session: undefined,
+    transportLabel: 'P2P',
     raf: undefined,
     rttMs: 0,
   })
@@ -71,6 +74,7 @@ export function NetplayView(props: NetplayViewProps) {
   const [live, setLive] = useState<LiveSession | null>(null)
   const [error, setError] = useState<string | undefined>(undefined)
   const [starting, setStarting] = useState(false)
+  const [notice, setNotice] = useState<string | undefined>(undefined)
 
   const remotePeerId = lobby.peers.find((peer) => peer.peerId !== lobby.peerId)?.peerId
 
@@ -79,24 +83,50 @@ export function NetplayView(props: NetplayViewProps) {
     setStarting(true)
     setError(undefined)
     try {
-      // 传输选择：默认 WebRTC（跨设备）；?transport=broadcast 用同源广播（本机双标签，
-      // 用于在没有 STUN/TURN 或浏览器禁用 WebRTC 的环境里验收整条联机链路）。
-      const useBroadcast =
-        new URLSearchParams(globalThis.location?.search ?? '').get('transport') === 'broadcast'
-      const transport = useBroadcast
-        ? createBroadcastTransport({ channel: lobby.roomCode, selfId: lobby.peerId })
-        : createWebRtcTransport({
-            role: lobby.isHost ? 'host' : 'guest',
-            signaling: lobby.signalingChannel(remotePeerId),
-            onQuality: (quality) => {
-              runtime.current.rttMs = quality.rttMs
-            },
-          })
-      if (!useBroadcast) {
-        await (transport as ReturnType<typeof createWebRtcTransport>).connect()
-      } else {
-        // 广播传输无需建链，等对端 hello 即可开始
+      // 传输选择：
+      //   auto（默认）  先试 P2P（WebRTC），8 秒内连不上就自动降级到**中继**（走信令服务器转发），
+      //                 保证任何网络都能开局；中继带宽极小（约 3.6KB/s/人）。
+      //   broadcast    本机双标签（BroadcastChannel），无需网络
+      //   relay        直接中继（排查用）
+      const params = new URLSearchParams(globalThis.location?.search ?? '')
+      const mode = params.get('transport') ?? 'auto'
+      let transport: Transport
+      let transportLabel: 'P2P' | '中继' | '本机' = 'P2P'
+
+      if (mode === 'broadcast') {
+        transport = createBroadcastTransport({ channel: lobby.roomCode, selfId: lobby.peerId })
+        transportLabel = '本机'
         await new Promise((resolve) => setTimeout(resolve, 300))
+      } else if (mode === 'relay') {
+        transport = createRelayTransport({ channel: lobby.relayChannel(remotePeerId), to: remotePeerId })
+        transportLabel = '中继'
+      } else {
+        const p2p = createWebRtcTransport({
+          role: lobby.isHost ? 'host' : 'guest',
+          signaling: lobby.signalingChannel(remotePeerId),
+          iceServers: parseIceServers(params.get('ice')),
+          connectTimeoutMs: 8000,
+          onQuality: (quality) => {
+            runtime.current.rttMs = quality.rttMs
+          },
+        })
+        try {
+          await p2p.connect()
+          transport = p2p
+          transportLabel = 'P2P'
+        } catch (cause) {
+          const diagnostic = p2p.diagnostics
+          p2p.close()
+          console.warn('[netplay] P2P 失败，降级中继：', diagnostic)
+          setNotice(
+            `P2P 未连上（${cause instanceof Error ? cause.message : '未知原因'}），已自动切换到中继模式。`,
+          )
+          transport = createRelayTransport({
+            channel: lobby.relayChannel(remotePeerId),
+            to: remotePeerId,
+          })
+          transportLabel = '中继'
+        }
       }
 
       const audioRing = new AudioRingBuffer(48_000)
@@ -158,6 +188,7 @@ export function NetplayView(props: NetplayViewProps) {
         keyboard,
         detachKeyboard,
         session,
+        transportLabel,
         raf: undefined,
         rttMs: 0,
       }
@@ -250,7 +281,14 @@ export function NetplayView(props: NetplayViewProps) {
           卡顿 {Math.round((live?.stallRatio ?? 0) * 100)}%
         </span>
         <span className={live && live.desyncs > 0 ? 'bad' : 'ok'}>desync {live?.desyncs ?? 0}</span>
+        <span data-testid="netplay-transport">传输 {runtime.current.transportLabel}</span>
       </div>
+
+      {notice && (
+        <p className="hint" data-testid="netplay-notice">
+          {notice}
+        </p>
+      )}
 
       {starting && <p className="hint">正在建立 P2P 连接…</p>}
       {error && (

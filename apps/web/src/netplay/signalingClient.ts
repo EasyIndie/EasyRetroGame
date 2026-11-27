@@ -20,6 +20,7 @@ export interface SignalingEvents {
   onRoom?(room: RoomMessage): void
   onStart?(payload: { startFrame: number; inputDelay: number; players: 1 | 2 }): void
   onSignal?(from: string, payload: SignalPayload): void
+  onRelay?(from: string, payload: string): void
   onReject?(code: string, detail: string): void
   onBye?(peerId: string, reason: string): void
   onClose?(): void
@@ -31,6 +32,7 @@ export interface SignalingClient {
   join(options: { room: string; peer: PeerSummary; create: boolean }): void
   setReady(ready: boolean): void
   sendSignal(to: string, payload: SignalPayload): void
+  sendRelay(to: string, payload: string): void
   leave(): void
   readonly room: RoomMessage | null
   readonly slot: Slot | null
@@ -68,6 +70,9 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
           inputDelay: message.inputDelay,
           players: message.players,
         })
+        return
+      case 'relay':
+        if (message.from) events.onRelay?.(message.from, message.payload)
         return
       case 'signal': {
         ;(globalThis as unknown as { __sigLog?: string[] }).__sigLog ??= []
@@ -167,6 +172,11 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
       )
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(encode({ t: 'signal', v: PROTOCOL_VERSION, to, data: payload }))
+      }
+    },
+    sendRelay(to, payload) {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(encode({ t: 'relay', v: PROTOCOL_VERSION, to, payload }))
       }
     },
     leave() {

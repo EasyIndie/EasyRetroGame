@@ -1,3 +1,4 @@
+export * from './relay.ts'
 /**
  * WebRTC 传输：DataChannel + 信令交换。
  *
@@ -47,14 +48,47 @@ export interface WebRtcTransport extends Transport {
   connect(): Promise<void>
   /** 断开 */
   close(): void
+  /** 诊断：本地候选类型统计与连接状态（UI 展示用） */
+  readonly diagnostics: {
+    candidateTypes: Record<string, number>
+    connectionState: RTCPeerConnectionState
+    iceConnectionState: RTCIceConnectionState
+    iceGatheringState: RTCIceGatheringState
+  }
 }
 
-const DEFAULT_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
+/**
+ * 默认 ICE：多个 STUN 提高打洞成功率。
+ *
+ * 说明：跨设备（尤其手机热点/不同网段）通常需要 STUN，严格 NAT 下还需要 TURN。
+ * 可用 `?ice=` 覆盖：
+ *   ?ice=none                      → 只用 host 候选（同机/同网段排查用）
+ *   ?ice=stun:your.stun:3478       → 指定 STUN
+ *   ?ice=turn:host:3478|user|cred  → 指定 TURN（多条用逗号分隔）
+ */
+export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+]
+
+export function parseIceServers(spec: string | null): RTCIceServer[] {
+  if (!spec) return DEFAULT_ICE_SERVERS
+  if (spec === 'none') return []
+  const servers: RTCIceServer[] = []
+  for (const raw of spec.split(',')) {
+    const entry = raw.trim()
+    if (!entry) continue
+    const [url, username, credential] = entry.split('|')
+    if (!url) continue
+    servers.push(username ? { urls: url, username, credential: credential ?? '' } : { urls: url })
+  }
+  return servers
+}
 
 export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTransport {
   const createConnection =
     options.createConnection ?? ((config: RTCConfiguration) => new RTCPeerConnection(config))
-  const pc = createConnection({ iceServers: options.iceServers ?? DEFAULT_ICE })
+  const pc = createConnection({ iceServers: options.iceServers ?? DEFAULT_ICE_SERVERS })
 
   let channel: RTCDataChannel | null = null
   let state: WebRtcTransport['state'] = 'connecting'
@@ -112,6 +146,8 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
   pc.onicecandidate = (event) => {
     const candidate = event.candidate
     if (!candidate) return
+    const type = /typ (\w+)/.exec(candidate.candidate)?.[1] ?? 'unknown'
+    candidateTypes[type] = (candidateTypes[type] ?? 0) + 1
     options.signaling.send({
       kind: 'ice',
       candidate: candidate.candidate,
@@ -126,6 +162,12 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
     else if (pc.connectionState === 'disconnected') setState('disconnected')
   }
 
+  /** 在 setRemoteDescription 之前到达的候选先缓存，之后补加（否则全部被丢弃） */
+  const pendingCandidates: RTCIceCandidateInit[] = []
+  let remoteDescriptionSet = false
+  /** 诊断信息：候选类型统计，用于判断是否需要 TURN */
+  const candidateTypes: Record<string, number> = {}
+
   const negotiationQueue: Promise<void>[] = []
   options.signaling.onSignal((payload) => {
     // 串行处理信令，避免 answer 与 ice 竞争导致 setRemoteDescription 状态错乱
@@ -134,16 +176,27 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
         try {
           if (payload.kind === 'offer') {
             await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp })
+            remoteDescriptionSet = true
             const answer = await pc.createAnswer()
             await pc.setLocalDescription(answer)
             options.signaling.send({ kind: 'answer', sdp: answer.sdp ?? '' })
           } else if (payload.kind === 'answer') {
             await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp })
+            remoteDescriptionSet = true
           } else if (payload.kind === 'ice') {
             const init: RTCIceCandidateInit = { candidate: payload.candidate }
             if (payload.sdpMid !== null) init.sdpMid = payload.sdpMid
             if (payload.sdpMLineIndex !== null) init.sdpMLineIndex = payload.sdpMLineIndex
-            await pc.addIceCandidate(init)
+            if (!remoteDescriptionSet) {
+              // 关键：offer/answer 还没设好时 addIceCandidate 会失败，必须排队
+              pendingCandidates.push(init)
+            } else {
+              await pc.addIceCandidate(init)
+            }
+          }
+          if (remoteDescriptionSet && pendingCandidates.length > 0) {
+            const queued = pendingCandidates.splice(0, pendingCandidates.length)
+            for (const init of queued) await pc.addIceCandidate(init)
           }
         } catch {
           // 单个信令失败不应中断整体连接（可能是重复/过期的 candidate）
@@ -202,12 +255,23 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
     },
 
     async connect() {
-      const timeoutMs = options.connectTimeoutMs ?? 15000
+      const timeoutMs = options.connectTimeoutMs ?? 25000
       const deadline = Date.now() + timeoutMs
       while (state === 'connecting' && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 50))
       }
-      if (state !== 'connected') throw new Error('WebRTC 连接超时（可能需要 TURN 中继）')
+      if (state !== 'connected') {
+        const types =
+          Object.entries(candidateTypes)
+            .map(([type, count]) => `${type}×${count}`)
+            .join(' / ') || '未收集到候选'
+        throw new Error(
+          `P2P 连接超时（${Math.round(timeoutMs / 1000)}s）。本地候选：${types}；连接状态：${pc.connectionState}/${pc.iceConnectionState}。` +
+            (candidateTypes.relay
+              ? ''
+              : '没有 relay 候选说明当前没有 TURN 服务器，严格 NAT 或跨网段会失败。'),
+        )
+      }
       qualityTimer ??= setInterval(() => void sampleQuality(), 2000)
     },
 
@@ -227,6 +291,15 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
     onMessage(handler) {
       handlers.add(handler)
       return () => handlers.delete(handler)
+    },
+
+    get diagnostics() {
+      return {
+        candidateTypes: { ...candidateTypes },
+        connectionState: pc.connectionState,
+        iceConnectionState: pc.iceConnectionState,
+        iceGatheringState: pc.iceGatheringState,
+      }
     },
 
     close() {

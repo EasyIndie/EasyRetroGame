@@ -41,9 +41,16 @@ export interface UseLobbyResult extends LobbyState {
     send(payload: SignalPayload): void
     onSignal(handler: (payload: SignalPayload) => void): () => void
   }
+  /** 中继通道（WebRTC 打不通时的降级路径） */
+  relayChannel(to: string): {
+    send(to: string, payload: string): void
+    onRelay(handler: (from: string, payload: string) => void): () => void
+  }
 }
 
 export function useLobby(options: UseLobbyOptions): UseLobbyResult {
+  const relayHandlers = useRef(new Set<(from: string, payload: string) => void>())
+
   const [state, setState] = useState<LobbyState>({
     phase: 'idle',
     roomCode: options.initialRoom ?? '',
@@ -97,6 +104,9 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
         })),
       onSignal: (from, payload) => {
         for (const handler of signalHandlers.current) handler(from, payload)
+      },
+      onRelay: (from, payload) => {
+        for (const handler of relayHandlers.current) handler(from, payload)
       },
       onReject: (code, detail) =>
         setState((previous) => ({ ...previous, phase: 'error', message: `${detail}（${code}）` })),
@@ -199,6 +209,22 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   // 注意：清理时必须把引用置空。React StrictMode 会"挂载→卸载→再挂载"，
   // 若只 leave() 不清引用，第二次挂载会拿到已关闭的客户端 → 之后所有 join 都发不出去
   // （表现为"信令连接异常"，受邀者永远进不了房间）。
+  const relayChannel = useCallback(
+    (to: string) => ({
+      send: (target: string, payload: string) => clientRef.current?.sendRelay(target, payload),
+      onRelay: (handler: (from: string, payload: string) => void) => {
+        const wrapped = (from: string, payload: string) => {
+          if (from === to) handler(from, payload)
+        }
+        relayHandlers.current.add(wrapped)
+        return () => {
+          relayHandlers.current.delete(wrapped)
+        }
+      },
+    }),
+    [],
+  )
+
   useEffect(() => {
     return () => {
       clientRef.current?.leave()
@@ -223,5 +249,6 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     onSignal,
     sendSignal,
     signalingChannel,
+    relayChannel,
   }
 }
