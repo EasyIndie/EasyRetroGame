@@ -21,6 +21,7 @@ export interface SignalingEvents {
   onStart?(payload: { startFrame: number; inputDelay: number; players: 1 | 2 }): void
   onSignal?(from: string, payload: SignalPayload): void
   onRelay?(from: string, payload: string): void
+  onRtt?(rttMs: number): void
   onReject?(code: string, detail: string): void
   onBye?(peerId: string, reason: string): void
   onClose?(): void
@@ -33,6 +34,7 @@ export interface SignalingClient {
   setReady(ready: boolean): void
   sendSignal(to: string, payload: SignalPayload): void
   sendRelay(to: string, payload: string): void
+  sendPing(): void
   leave(): void
   readonly room: RoomMessage | null
   readonly slot: Slot | null
@@ -70,6 +72,9 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
           inputDelay: message.inputDelay,
           players: message.players,
         })
+        return
+      case 'pong':
+        events.onRtt?.(Math.max(0, Date.now() - message.at))
         return
       case 'relay':
         if (message.from) events.onRelay?.(message.from, message.payload)
@@ -172,6 +177,11 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
       )
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(encode({ t: 'signal', v: PROTOCOL_VERSION, to, data: payload }))
+      }
+    },
+    sendPing() {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(encode({ t: 'ping', v: PROTOCOL_VERSION, id: 1, at: Date.now() }))
       }
     },
     sendRelay(to, payload) {

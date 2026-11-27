@@ -15,6 +15,8 @@ export interface LobbyState {
   message: string | undefined
   /** 复制到剪贴板的邀请链接 */
   inviteUrl: string
+  /** 到信令服务器的 RTT（毫秒，用于估计中继模式的端到端延迟） */
+  rttMs: number
   /** 对局开始参数（由服务端下发） */
   start: { startFrame: number; inputDelay: number; players: 1 | 2 } | undefined
 }
@@ -59,6 +61,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     isHost: false,
     peers: [],
     inviteUrl: '',
+    rttMs: 0,
     message: undefined,
     start: undefined,
   })
@@ -106,6 +109,11 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
       onSignal: (from, payload) => {
         for (const handler of signalHandlers.current) handler(from, payload)
       },
+      onRtt: (rtt) =>
+        setState((previous) => ({
+          ...previous,
+          rttMs: previous.rttMs === 0 ? rtt : Math.round(previous.rttMs * 0.7 + rtt * 0.3),
+        })),
       onRelay: (from, payload) => {
         for (const handler of relayHandlers.current) handler(from, payload)
       },
@@ -228,6 +236,12 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     }),
     [],
   )
+
+  // 每 2 秒测一次到服务器的 RTT（中继模式用它估算对端往返）
+  useEffect(() => {
+    const timer = setInterval(() => clientRef.current?.sendPing(), 2000)
+    return () => clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     return () => {

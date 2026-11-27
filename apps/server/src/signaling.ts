@@ -249,6 +249,10 @@ export function createSignalingServer(
         case 'ready':
           handleReady(socket, message.ready)
           return
+        case 'ping':
+          // 回显 pong：客户端用它测量到服务器的 RTT（中继模式的延迟估计依赖它）
+          send(socket, { t: 'pong', v: PROTOCOL_VERSION, id: message.id, at: message.at })
+          return
         case 'relay': {
           // 中继转发（WebRTC 打不通时的降级路径）：只按 to 转发，不解析内容
           if (!session) return

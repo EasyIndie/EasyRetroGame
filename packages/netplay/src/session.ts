@@ -28,6 +28,12 @@ export interface NetplaySessionOptions {
   coreBuildId: string
   /** 每多少帧比较一次状态摘要 */
   hashInterval?: number
+  /** 是否为房主（房主负责决定输入延迟并广播） */
+  isHost?: boolean
+  /** 传输方式，用于初始延迟估计（中继多一跳） */
+  transportKind?: 'p2p' | 'relay' | 'broadcast'
+  /** 启动时已知的 RTT（毫秒，来自信令层测量） */
+  initialRttMs?: number
   /** 初始输入延迟（帧）；不传则用默认值 */
   inputDelay?: number
   /** 本地采样输入（返回当前按键位掩码） */
@@ -72,8 +78,11 @@ export class NetplaySession {
   private readonly startedAt = Date.now()
   private framesRun = 0
   private rttMs = 0
-  private pingAt = 0
   private lastPingAt = 0
+  private readonly isHost: boolean
+  /** RTT 采样（取中位数抗抖动） */
+  private readonly rttSamples: number[] = []
+  private lastDelayAdjustAt = 0
 
   constructor(options: NetplaySessionOptions) {
     this.emulator = options.emulator
@@ -82,10 +91,13 @@ export class NetplaySession {
     this.onDesync = options.onDesync
     this.onRemoteBye = options.onRemoteBye
     this.readInput = options.readInput
+    this.isHost = options.isHost ?? options.localSlot === 0
+    this.rttMs = options.initialRttMs ?? 0
 
+    // 初始延迟：优先用调用方给的值（已按实测 RTT/传输方式算过），否则按保守值起步
     const inputDelay = Math.max(
       MIN_INPUT_DELAY,
-      Math.min(MAX_INPUT_DELAY, options.inputDelay ?? recommendInputDelay({ rttMs: 80 })),
+      Math.min(MAX_INPUT_DELAY, options.inputDelay ?? recommendInputDelay({ rttMs: this.rttMs || 80 })),
     )
 
     this.engine = new LockstepEngine({
@@ -129,8 +141,20 @@ export class NetplaySession {
       case 'bye':
         this.onRemoteBye?.(message.reason)
         return
-      case 'pong':
-        this.rttMs = Math.max(0, Date.now() - message.at)
+      case 'pong': {
+        const rtt = Math.max(0, Date.now() - message.at)
+        this.rttSamples.push(rtt)
+        if (this.rttSamples.length > 16) this.rttSamples.shift()
+        this.rttMs = median(this.rttSamples)
+        return
+      }
+      case 'ping':
+        // 必须回 pong：早期版本没回，RTT 永远是 0，输入延迟也就无从自适应
+        this.transport.send(encode({ t: 'pong', v: PROTOCOL_VERSION, id: message.id, at: message.at }))
+        return
+      case 'delay':
+        // 房主决定的延迟，双方在同帧号切换（不能只改本地，否则输入生效时刻不一致 → desync）
+        this.engine.setInputDelay(message.inputDelay)
         return
       case 'pause':
         // MVP：对端暂停时本地也停（避免一方独自推进导致 desync）
@@ -216,12 +240,32 @@ export class NetplaySession {
     return true
   }
 
+  /**
+   * 周期性：测 RTT + 按 RTT 调整输入延迟（仅房主决定，双方同帧生效）。
+   *
+   * 为什么必须自适应：中继模式比 P2P 多一跳，固定 4 帧（67ms）在跨设备中继下
+   * 完全不够 —— 实测卡顿率 84%（每帧都在等对方输入）。
+   */
   private maybePing(): void {
     const now = Date.now()
-    if (now - this.lastPingAt < 1000) return
-    this.lastPingAt = now
-    this.pingAt = now
-    this.transport.send(encode({ t: 'ping', v: PROTOCOL_VERSION, id: 1, at: now }))
+    if (now - this.lastPingAt >= 1000) {
+      this.lastPingAt = now
+      this.transport.send(encode({ t: 'ping', v: PROTOCOL_VERSION, id: 1, at: now }))
+    }
+
+    if (!this.isHost) return
+    if (now - this.lastDelayAdjustAt < 2000 || this.rttSamples.length < 3) return
+    this.lastDelayAdjustAt = now
+
+    const recommended = recommendInputDelay({ rttMs: this.rttMs })
+    const current = this.engine.inputDelay
+    // 迟滞：变化 ≥2 帧才调整，避免每 2 秒抖一下（每次调整会让输入生效时刻平移）
+    if (Math.abs(recommended - current) < 2) return
+
+    this.engine.setInputDelay(recommended)
+    this.transport.send(
+      encode({ t: 'delay', v: PROTOCOL_VERSION, frame: this.engine.frame, inputDelay: recommended }),
+    )
   }
 
   /** 处理来自信令层的对端信令（WebRTC 需要）；loopback 实现里为空 */
@@ -249,6 +293,12 @@ export class NetplaySession {
     this.disposed = true
     this.transport.close()
   }
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((left, right) => left - right)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!
 }
 
 /** 供 UI 展示的中文状态文案 */

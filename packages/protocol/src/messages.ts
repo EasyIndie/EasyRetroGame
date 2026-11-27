@@ -98,6 +98,18 @@ export interface InputMessage {
 }
 
 /** P2P：状态摘要，用于 desync 检测 */
+/**
+ * 输入延迟协商：由房主统一决定，双方在同一帧号切换。
+ * 中继模式比 P2P 多一跳，延迟必须相应加大，否则会持续卡帧。
+ */
+export interface DelayMessage {
+  t: 'delay'
+  v: number
+  /** 生效帧号（双方一致） */
+  frame: number
+  inputDelay: number
+}
+
 export interface HashMessage {
   t: 'hash'
   v: number
@@ -165,11 +177,18 @@ export interface PongMessage {
 
 export type ClientMessage = HelloMessage | ReadyMessage | SignalMessage
 export type ServerMessage =
-  RoomMessage | StartMessage | RejectMessage | ByeMessage | SignalMessage | RelayMessage
+  RoomMessage | StartMessage | RejectMessage | ByeMessage | SignalMessage | RelayMessage | PongMessage
 export type PeerMessage =
-  InputMessage | HashMessage | PauseMessage | ResumeMessage | ByeMessage | PingMessage | PongMessage
+  | InputMessage
+  | HashMessage
+  | DelayMessage
+  | PauseMessage
+  | ResumeMessage
+  | ByeMessage
+  | PingMessage
+  | PongMessage
 
-export type Message = ClientMessage | ServerMessage | PeerMessage
+export type Message = ClientMessage | ServerMessage | PeerMessage | DelayMessage
 
 /** 编码：JSON（MVP 可读性优先；后续若带宽吃紧再换二进制） */
 export function encode(message: Message): string {
@@ -250,6 +269,10 @@ export function decode(raw: string): Message {
       }
       return parsed as unknown as InputMessage
     }
+    case 'delay':
+      requireNumber(parsed, 'frame')
+      requireNumber(parsed, 'inputDelay')
+      return parsed as unknown as DelayMessage
     case 'hash':
       requireNumber(parsed, 'frame')
       requireString(parsed, 'hash')

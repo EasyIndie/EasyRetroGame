@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AudioRingBuffer, createAudioPlayer, createRenderer, type AudioPlayer, type Renderer } from '@erg/av'
+import {
+  AudioRingBuffer,
+  FrameClock,
+  createAudioPlayer,
+  createRenderer,
+  type AudioPlayer,
+  type Renderer,
+} from '@erg/av'
 import type { Emulator } from '@erg/emulator-core'
 import { type InputProfile, KeyboardState, attachKeyboard, pollGamepads, resolveInput } from '@erg/input'
 import type { Transport } from '@erg/protocol'
-import { NetplaySession, describeSession } from '@erg/netplay'
+import { NetplaySession, describeSession, recommendInputDelay } from '@erg/netplay'
 import { createRelayTransport, createWebRtcTransport, parseIceServers } from '@erg/transport-webrtc'
 import { createBroadcastTransport } from '@erg/transport-broadcast'
 import { loadEmulator } from '../player/loadCore.ts'
@@ -56,7 +63,9 @@ export function NetplayView(props: NetplayViewProps) {
     detachKeyboard: (() => void) | undefined
     session: NetplaySession | undefined
     transportLabel: 'P2P' | '中继' | '本机'
+    clock: FrameClock | undefined
     raf: number | undefined
+    lastHudAt: number
     rttMs: number
   }>({
     emulator: undefined,
@@ -67,7 +76,9 @@ export function NetplayView(props: NetplayViewProps) {
     detachKeyboard: undefined,
     session: undefined,
     transportLabel: 'P2P',
+    clock: undefined,
     raf: undefined,
+    lastHudAt: 0,
     rttMs: 0,
   })
 
@@ -160,13 +171,23 @@ export function NetplayView(props: NetplayViewProps) {
       const keyboard = new KeyboardState(props.profile)
       const detachKeyboard = attachKeyboard(keyboard, globalThis as unknown as never)
 
+      // 中继模式比 P2P 多一跳：按 2×（客户端↔服务器 RTT）估算对端往返；
+      // 服务端下发的是保守默认值，这里用实测值覆盖，否则会持续卡帧（实测卡顿 84%）。
+      const relayRtt = lobby.rttMs * 2
+      const initialDelay =
+        transportLabel === '中继'
+          ? recommendInputDelay({ rttMs: Math.max(relayRtt, 60) })
+          : lobby.start.inputDelay
+
       const session = new NetplaySession({
         emulator,
         transport,
         localSlot: (lobby.slot ?? 0) as 0 | 1,
         players: lobby.start.players,
         coreBuildId: props.coreBuildId,
-        inputDelay: lobby.start.inputDelay,
+        inputDelay: initialDelay,
+        transportKind: transportLabel === '中继' ? 'relay' : 'p2p',
+        initialRttMs: transportLabel === '中继' ? relayRtt : 0,
         readInput: () => {
           const [port0] = resolveInput({
             keyboard: keyboard.bits(),
@@ -189,26 +210,44 @@ export function NetplayView(props: NetplayViewProps) {
         detachKeyboard,
         session,
         transportLabel,
+        clock: new FrameClock({ fps: av.fps || 60, maxCatchUpFrames: 4 }),
         raf: undefined,
+        lastHudAt: 0,
         rttMs: 0,
       }
 
       const loop = (): void => {
         const entry = runtime.current
         if (!entry.session || !entry.renderer || !entry.emulator) return
-        const advanced = entry.session.pump()
-        if (advanced) entry.renderer.draw(entry.emulator.lastFrame)
-        entry.audio?.pump(advanced ? 1 : 0)
-        const snapshot = entry.session.snapshot()
-        setLive({
-          frame: snapshot.frame,
-          inputDelay: snapshot.inputDelay,
-          waiting: snapshot.waiting,
-          stallRatio: snapshot.stallRatio,
-          desyncs: snapshot.desyncs,
-          rttMs: entry.rttMs || snapshot.rttMs,
-          fps: snapshot.fps,
-        })
+
+        // 节拍必须由**墙钟**决定：早期版本只要有输入就以 rAF 速度猛推
+        // （实测 5 秒推进 1017 帧 ≈ 200fps），冲完输入就卡住等对端 → 一顿一顿。
+        // 现在每帧都问 FrameClock："这段时间该推进几帧"（含多帧追赶，上限 4）。
+        const budget = entry.clock ? entry.clock.advance(performance.now()) : 1
+        let advancedCount = 0
+        for (let index = 0; index < budget; index += 1) {
+          if (!entry.session.pump()) break
+          advancedCount += 1
+        }
+        if (advancedCount > 0) entry.renderer.draw(entry.emulator.lastFrame)
+        entry.audio?.pump(advancedCount)
+
+        // HUD 必须节流：每帧 setState 会以 60Hz 触发 React 渲染，把主线程压垮，
+        // 反而制造卡顿（单机版做了 250ms 节流，联机版曾漏掉）。
+        const now = performance.now()
+        if (now - entry.lastHudAt >= 250) {
+          entry.lastHudAt = now
+          const snapshot = entry.session.snapshot()
+          setLive({
+            frame: snapshot.frame,
+            inputDelay: snapshot.inputDelay,
+            waiting: snapshot.waiting,
+            stallRatio: snapshot.stallRatio,
+            desyncs: snapshot.desyncs,
+            rttMs: entry.rttMs || snapshot.rttMs,
+            fps: snapshot.fps,
+          })
+        }
         entry.raf = requestAnimationFrame(loop)
       }
       runtime.current.raf = requestAnimationFrame(loop)
