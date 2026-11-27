@@ -174,9 +174,11 @@ export function NetplayView(props: NetplayViewProps) {
       // 中继模式比 P2P 多一跳：按 2×（客户端↔服务器 RTT）估算对端往返；
       // 服务端下发的是保守默认值，这里用实测值覆盖，否则会持续卡帧（实测卡顿 84%）。
       const relayRtt = lobby.rttMs * 2
+      // 中继比 P2P 多一跳，且服务端转发有调度抖动：在实测 RTT 之外再加 1 帧余量。
+      // 否则延迟会正好落在临界点上（实测 RTT 17ms → 2 帧，卡顿率 4% 且频繁显示"等待对方输入"）。
       const initialDelay =
         transportLabel === '中继'
-          ? recommendInputDelay({ rttMs: Math.max(relayRtt, 60) })
+          ? Math.min(12, recommendInputDelay({ rttMs: Math.max(relayRtt, 60) }) + 1)
           : lobby.start.inputDelay
 
       const session = new NetplaySession({

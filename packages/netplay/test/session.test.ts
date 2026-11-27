@@ -3,6 +3,7 @@ import { createMockEmulator, type Emulator } from '@erg/emulator-core'
 import { buildTestRom } from '@erg/emulator-core/tools/test-rom'
 import { createLoopbackPair } from '../../transport-loopback/src/index.ts'
 import { NetplaySession, describeSession } from '../src/session.ts'
+import type { NetplaySnapshot } from '../src/session.ts'
 
 const ROM = buildTestRom()
 
@@ -142,5 +143,33 @@ describe('netplay session · 单人模式', () => {
     for (let index = 0; index < 100; index += 1) expect(session.pump()).toBe(true)
     expect(session.snapshot().frame).toBeGreaterThanOrEqual(100)
     session.dispose()
+  })
+})
+
+describe('describeSession · 状态文案', () => {
+  const base: NetplaySnapshot = {
+    frame: 100,
+    fps: 60,
+    inputDelay: 2,
+    waiting: false,
+    stallRatio: 0,
+    desyncs: 0,
+    resends: 0,
+    hashesSent: 1,
+    hashesReceived: 1,
+    rttMs: 20,
+  }
+
+  it('desync 优先提示', () => {
+    expect(describeSession({ ...base, desyncs: 2 })).toContain('不同步')
+  })
+
+  it('少量等待不算问题（4% 卡顿时显示同步正常）', () => {
+    expect(describeSession({ ...base, waiting: true, stallRatio: 0.04 })).toBe('同步正常')
+  })
+
+  it('卡顿分级', () => {
+    expect(describeSession({ ...base, stallRatio: 0.15 })).toContain('偶有等待')
+    expect(describeSession({ ...base, stallRatio: 0.5 })).toContain('网络不稳')
   })
 })

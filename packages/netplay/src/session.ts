@@ -298,7 +298,9 @@ function median(values: number[]): number {
 /** 供 UI 展示的中文状态文案 */
 export function describeSession(snapshot: NetplaySnapshot): string {
   if (snapshot.desyncs > 0) return `已检测到不同步（${snapshot.desyncs} 次）`
-  if (snapshot.waiting) return '等待对方输入…'
-  if (snapshot.stallRatio > 0.2) return '网络不稳（频繁等待）'
+  // "等待对端输入"是正常的偶尔现象；只有明显卡顿时才算问题，
+  // 否则状态条会长期显示"等待对方输入…"，让人误以为有问题（实测 4% 卡顿也会常亮）。
+  if (snapshot.stallRatio > 0.25) return '网络不稳（频繁等待对端）'
+  if (snapshot.stallRatio > 0.1) return '偶有等待对端输入'
   return '同步正常'
 }
