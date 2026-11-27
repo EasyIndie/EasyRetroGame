@@ -27,7 +27,7 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
 
     await host.goto('/?core=mock&transport=broadcast')
     await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('exit').click()
+    await host.getByTestId('ready-back').click()
     await host.getByTestId('landing-netplay').click()
     await host.getByTestId('lobby-create').click()
     const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
@@ -80,7 +80,7 @@ test.describe('netplay · 双实例 WebRTC', () => {
     // 房主：加载 ROM → 点"联机开一局" → 建房
     await host.goto('/?core=mock')
     await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('exit').click()
+    await host.getByTestId('ready-back').click()
     await host.getByTestId('landing-netplay').click()
     await host.getByTestId('lobby-create').click()
     const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
@@ -134,7 +134,7 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
 
     await host.goto('/?core=mock&transport=relay')
     await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('exit').click()
+    await host.getByTestId('ready-back').click()
     await host.getByTestId('landing-netplay').click()
     await host.getByTestId('lobby-create').click()
     const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
@@ -198,7 +198,7 @@ test.describe('netplay · P2P 失败自动降级', () => {
 
     await host.goto('/?core=mock')
     await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('exit').click()
+    await host.getByTestId('ready-back').click()
     await host.getByTestId('landing-netplay').click()
     await host.getByTestId('lobby-create').click()
     const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()

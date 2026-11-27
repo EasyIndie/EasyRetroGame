@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { isValidRoomCode } from '@erg/protocol'
 import type { LobbyState } from './useLobby.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 
@@ -74,39 +75,91 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
     return { text: '两人都点「准备开始」后自动开局（不限先后顺序）。', tone: 'note' }
   })()
 
+  /**
+   * 房间码输入归一化。
+   *
+   * 两个真实痛点：
+   *   1. 房间码不含 0/O/1/I（故意去掉易混字符），用户照着念很容易输错；
+   *   2. 很多人直接把整条邀请链接粘进来。
+   * 所以：能从链接里抠出 `?room=` 就抠，否则只保留合法字符并转大写。
+   */
+  const normalizeCode = (raw: string): string => {
+    const fromLink = /[?&]room=([A-Za-z0-9]{1,12})/.exec(raw)
+    const source = fromLink?.[1] ?? raw
+    return source
+      .toUpperCase()
+      .replace(/[^A-HJ-NP-Z2-9]/g, '')
+      .slice(0, 6)
+  }
+
+  const codeValid = isValidRoomCode(codeInput)
+
   if (lobby.phase === 'idle') {
     return (
       <div className="sheetpage">
-        <div className="card lobby">
-          <h2>邀请联机</h2>
+        <div className="card lobby lobby-choice">
+          <div className="lobby-head">
+            <h2>联机</h2>
+            <DevBadge />
+          </div>
           {romName && <p className="lobby-rom">游戏：{romName}</p>}
-          <p className="note">创建房间 → 把链接发给朋友 → 两人各点一次「准备」，即可开局。</p>
-          <div className="lobby-actions">
+
+          {/* 两件事必须分开放：之前"创建房间"和"输入码 + 加入"在同一行，
+              新用户会以为要先输一个码再点"创建房间"。 */}
+          <section className="choice-block" data-testid="choice-create">
+            <h3>我是房主</h3>
+            <p className="note">生成一个房间，把邀请链接发给朋友，等他进来。</p>
             <button type="button" className="btn-play" onClick={lobby.createRoom} data-testid="lobby-create">
               创建房间
             </button>
-            <div className="lobby-join">
+          </section>
+
+          <div className="choice-divider" aria-hidden="true">
+            <span>或者</span>
+          </div>
+
+          <section className="choice-block" data-testid="choice-join">
+            <h3>加入朋友的房间</h3>
+            <p className="note">输入对方给你的 6 位房间码，也可以直接粘贴邀请链接。</p>
+            <form
+              className="lobby-join"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (codeValid) lobby.joinRoom(codeInput)
+              }}
+            >
               <input
                 value={codeInput}
-                onChange={(event) => setCodeInput(event.target.value.toUpperCase().slice(0, 6))}
-                placeholder="输入房间码"
+                onChange={(event) => setCodeInput(normalizeCode(event.target.value))}
+                onPaste={(event) => {
+                  // 直接粘贴邀请链接：整段交给 normalizeCode 提取 ?room=
+                  const text = event.clipboardData.getData('text')
+                  if (text) {
+                    event.preventDefault()
+                    setCodeInput(normalizeCode(text))
+                  }
+                }}
+                placeholder="6 位房间码"
                 aria-label="房间码"
+                inputMode="text"
+                autoCapitalize="characters"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                // 不要设 maxLength：粘贴整条邀请链接时浏览器会先截断成 6 个字符，
+                // 结果只剩 "https:"（归一化后变成 "HTTPS"）。长度由 normalizeCode 截断。
                 data-testid="lobby-code-input"
               />
-              <button
-                type="button"
-                className="btn-ghost"
-                disabled={codeInput.length !== 6}
-                onClick={() => lobby.joinRoom(codeInput)}
-                data-testid="lobby-join"
-              >
+              <button type="submit" className="btn-ghost" disabled={!codeValid} data-testid="lobby-join">
                 加入
               </button>
-            </div>
-          </div>
+            </form>
+            <p className="note choice-hint">房间码不含 0 · O · 1 · I（避免念错），共 6 位字母数字。</p>
+          </section>
+
           <p className="note">双方必须使用同一份 ROM（只比对指纹，不传输内容）。</p>
           <div className="card-actions">
-            <button type="button" className="btn-ghost" onClick={onBack}>
+            <button type="button" className="btn-quiet" onClick={onBack}>
               返回
             </button>
           </div>

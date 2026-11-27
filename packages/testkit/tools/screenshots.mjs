@@ -69,8 +69,16 @@ for (const viewport of VIEWPORTS) {
   written.push(kbmap)
   await page.getByTestId('input-settings-close').click()
 
-  // 3. 播放中
+  // 2.8 「准备就绪」：单人 / 联机的分叉页
   await page.getByTestId('load-test-rom').click()
+  await page.waitForTimeout(300)
+  const ready = join(OUT, `${tag}-02c-rom-ready.png`)
+  await page.screenshot({ path: ready })
+  written.push(ready)
+  await page.getByTestId('ready-single').click()
+  await page.waitForTimeout(300)
+
+  // 3. 播放中
   await page.getByTestId('start').click()
   await page.waitForTimeout(1800)
   const playing = join(OUT, `${tag}-04-player.png`)

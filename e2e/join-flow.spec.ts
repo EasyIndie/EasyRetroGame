@@ -12,7 +12,7 @@ test.describe('邀请链接 · ROM 解析', () => {
     const host = await context.newPage()
     await host.goto('/?core=mock&transport=broadcast')
     await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('exit').click()
+    await host.getByTestId('ready-back').click()
     await host.getByTestId('landing-netplay').click()
     await host.getByTestId('lobby-create').click()
     await expect(host.getByTestId('lobby-invite')).toHaveValue(/rom=[0-9a-f]{40}/)

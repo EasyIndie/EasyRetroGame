@@ -17,6 +17,7 @@ import { PlayerView } from './player/PlayerView.tsx'
 import { InputSettings } from './player/InputSettings.tsx'
 import { NetplayView } from './netplay/NetplayView.tsx'
 import { JoinRoom } from './netplay/JoinRoom.tsx'
+import { RomReady } from './home/RomReady.tsx'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
 import { Home } from './home/Home.tsx'
 import { IS_DEV } from './dev/env.ts'
@@ -77,6 +78,13 @@ export function App() {
    * 否则从邀请链接进来一次后，再点「邀请联机」会被送回那个（可能已过期的）旧房间。
    */
   const [joinCode, setJoinCode] = useState(roomFromUrl)
+  /**
+   * 刚从文件系统选好的 ROM（还没决定单人还是联机）。
+   *
+   * 以前这里直接 setLoaded → 冲进单人播放器，想联机只能退出重来。
+   * "单人 / 联机"是最上层的分叉，交回给用户选。
+   */
+  const [picked, setPicked] = useState<StoredRomMeta | null>(null)
 
   const changeTurboHz = useCallback((hz: number) => {
     setTurboHz(hz)
@@ -162,10 +170,21 @@ export function App() {
           )
           return
         }
-        setLoaded({ name: file.name, sha1, bytes })
-        if (joinCode) setNetplayRoom(joinCode)
         await store?.put({ sha1, name: file.name, bytes: bytes.byteLength, header: validation.header }, bytes)
         await refreshLibrary()
+        if (joinCode) {
+          // 受邀进房：不用再问"单人还是联机"
+          setLoaded({ name: file.name, sha1, bytes })
+          setNetplayRoom(joinCode)
+        } else {
+          setPicked({
+            sha1,
+            name: file.name,
+            bytes: bytes.byteLength,
+            header: validation.header,
+            addedAt: Date.now(),
+          })
+        }
       } catch (loadError) {
         setError(loadError instanceof Error ? loadError.message : String(loadError))
       } finally {
@@ -257,6 +276,30 @@ export function App() {
           turboHz={turboHz}
           onExit={() => setLoaded(null)}
           onOpenSettings={() => setSettingsOpen(true)}
+        />
+        {settings}
+      </>
+    )
+  }
+
+  // 刚选好 ROM：先问"自己玩还是和朋友玩"，不要替用户决定
+  if (picked && !loaded) {
+    return (
+      <>
+        <RomReady
+          rom={picked}
+          onSingle={() => {
+            // 先等 ROM 真正载入再清 picked，避免中间闪一下首页
+            void openStored(picked).then(() => setPicked(null))
+          }}
+          onNetplay={() => {
+            setNetplayRoom('')
+            void openStored(picked).then(() => setPicked(null))
+          }}
+          onBack={() => {
+            setPicked(null)
+            setError(null)
+          }}
         />
         {settings}
       </>
