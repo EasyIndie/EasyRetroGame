@@ -70,6 +70,13 @@ export function App() {
   )
   /** null = 非联机；'' = 联机大厅（未指定房间）；其它 = 直接进该房间 */
   const [netplayRoom, setNetplayRoom] = useState<string | null>(roomFromUrl ? roomFromUrl : null)
+  /**
+   * 当前"邀请链接带来的房间码"。
+   *
+   * 必须是**可变状态**而不是只读 URL 快照：退出对局后要清空，
+   * 否则从邀请链接进来一次后，再点「邀请联机」会被送回那个（可能已过期的）旧房间。
+   */
+  const [joinCode, setJoinCode] = useState(roomFromUrl)
 
   const changeTurboHz = useCallback((hz: number) => {
     setTurboHz(hz)
@@ -120,7 +127,7 @@ export function App() {
    * 直接载入并进入大厅，不需要再拖文件。
    */
   useEffect(() => {
-    if (!roomFromUrl || !expectedRomSha1 || !store || loaded) return
+    if (!joinCode || !expectedRomSha1 || !store || loaded) return
     let cancelled = false
     void (async () => {
       const list = await store.list()
@@ -129,12 +136,12 @@ export function App() {
       const record = await store.get(hit.sha1)
       if (!record || cancelled) return
       setLoaded({ name: record.name, sha1: record.sha1, bytes: record.data })
-      setNetplayRoom(roomFromUrl)
+      setNetplayRoom(joinCode)
     })()
     return () => {
       cancelled = true
     }
-  }, [expectedRomSha1, loaded, roomFromUrl, store])
+  }, [expectedRomSha1, joinCode, loaded, store])
 
   const openRom = useCallback(
     async (file: File) => {
@@ -148,7 +155,7 @@ export function App() {
           return
         }
         const sha1 = await computeRomSha1(bytes)
-        if (roomFromUrl && expectedRomSha1 && sha1 !== expectedRomSha1) {
+        if (joinCode && expectedRomSha1 && sha1 !== expectedRomSha1) {
           // 进房前就拦掉"ROM 不一致"，比进游戏后 desync 更容易理解
           setError(
             `这份 ROM 与房间要求的不一致（房间：${expectedRomSha1.slice(0, 12)}… / 你选的：${sha1.slice(0, 12)}…）。联机必须使用完全相同的 ROM 文件。`,
@@ -156,7 +163,7 @@ export function App() {
           return
         }
         setLoaded({ name: file.name, sha1, bytes })
-        if (roomFromUrl) setNetplayRoom(roomFromUrl)
+        if (joinCode) setNetplayRoom(joinCode)
         await store?.put({ sha1, name: file.name, bytes: bytes.byteLength, header: validation.header }, bytes)
         await refreshLibrary()
       } catch (loadError) {
@@ -165,7 +172,7 @@ export function App() {
         setBusy(false)
       }
     },
-    [expectedRomSha1, refreshLibrary, roomFromUrl, store],
+    [expectedRomSha1, joinCode, refreshLibrary, store],
   )
 
   const openStored = useCallback(
@@ -179,19 +186,19 @@ export function App() {
           setError('本地副本已丢失，请重新拖入 ROM')
           return
         }
-        if (roomFromUrl && expectedRomSha1 && record.sha1 !== expectedRomSha1) {
+        if (joinCode && expectedRomSha1 && record.sha1 !== expectedRomSha1) {
           setError(
             `这份 ROM 与房间要求的不一致（房间：${expectedRomSha1.slice(0, 12)}… / 你选的：${record.sha1.slice(0, 12)}…）。联机必须使用完全相同的 ROM 文件。`,
           )
           return
         }
         setLoaded({ name: record.name, sha1: record.sha1, bytes: record.data })
-        if (roomFromUrl) setNetplayRoom(roomFromUrl)
+        if (joinCode) setNetplayRoom(joinCode)
       } finally {
         setBusy(false)
       }
     },
-    [expectedRomSha1, roomFromUrl, store],
+    [expectedRomSha1, joinCode, store],
   )
 
   const settings = (
@@ -206,6 +213,7 @@ export function App() {
       onKeyboardPortChange={changeKeyboardPort}
       turboHz={turboHz}
       onTurboHzChange={changeTurboHz}
+      netplay={netplayRoom !== null}
     />
   )
 
@@ -225,6 +233,7 @@ export function App() {
           {...(netplayRoom ? { initialRoom: netplayRoom } : {})}
           onExit={() => {
             globalThis.history.replaceState(null, '', globalThis.location.pathname)
+            setJoinCode('')
             setNetplayRoom(null)
             setLoaded(null)
           }}
@@ -255,10 +264,10 @@ export function App() {
   }
 
   // 受邀方且本机还没有这份 ROM：只给一屏"选你的 ROM"，不要塞进落地页（反馈是"不知道该点哪"）
-  if (roomFromUrl && !loaded) {
+  if (joinCode && !loaded) {
     return (
       <JoinRoom
-        roomCode={roomFromUrl}
+        roomCode={joinCode}
         expectedSha1={expectedRomSha1}
         expectedName={expectedRomName}
         autoJoining={Boolean(expectedRomSha1) && library.some((meta) => meta.sha1 === expectedRomSha1)}
@@ -267,7 +276,10 @@ export function App() {
         error={error}
         onPick={(file) => void openRom(file)}
         onPickStored={(meta) => void openStored(meta)}
-        onBack={() => globalThis.history.replaceState(null, '', globalThis.location.pathname)}
+        onBack={() => {
+          globalThis.history.replaceState(null, '', globalThis.location.pathname)
+          setJoinCode('')
+        }}
       />
     )
   }

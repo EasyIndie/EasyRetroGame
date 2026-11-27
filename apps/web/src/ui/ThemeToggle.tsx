@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import {
   type ResolvedTheme,
   type ThemeChoice,
-  applyTheme,
   loadTheme,
   resolveTheme,
-  saveTheme,
-  watchSystemTheme,
+  setTheme,
+  subscribeTheme,
+  watchExternalThemeChanges,
 } from './theme.ts'
 
 const NEXT: Record<ThemeChoice, ThemeChoice> = { auto: 'light', light: 'dark', dark: 'auto' }
@@ -22,32 +22,23 @@ const ICON: Record<ResolvedTheme, string> = { light: '☀', dark: '☾' }
 /**
  * 主题切换：暗 → 亮 → 跟随系统。
  *
- * 放在按钮上而不是设置面板里：换主题是"看一眼"的操作，
- * 藏在两层菜单里没人会去点；它也不影响对局，随时可切。
+ * 状态来自共享 store（useSyncExternalStore），而不是组件自己的 useState ——
+ * 页面里可能有多个入口，另一个标签页改了主题本页也要跟着变。
  */
 export function ThemeToggle() {
-  const [choice, setChoice] = useState<ThemeChoice>(() => loadTheme())
-  const [resolved, setResolved] = useState<ResolvedTheme>(() => resolveTheme(loadTheme()))
+  const choice = useSyncExternalStore(subscribeTheme, loadTheme, () => 'auto' as ThemeChoice)
+  const resolved = resolveTheme(choice)
 
   useEffect(() => {
-    setResolved(applyTheme(choice))
-  }, [choice])
-
-  useEffect(() => {
-    return watchSystemTheme(() => {
-      if (choice === 'auto') setResolved(applyTheme('auto'))
-    })
-  }, [choice])
+    watchExternalThemeChanges()
+  }, [])
 
   const next = NEXT[choice]
   return (
     <button
       type="button"
       className="btn-ghost theme-toggle"
-      onClick={() => {
-        saveTheme(next)
-        setChoice(next)
-      }}
+      onClick={() => setTheme(next)}
       title={`当前：${LABEL[choice]}（点击切换为${LABEL[next]}）`}
       aria-label={`主题：${LABEL[choice]}`}
       data-testid="theme-toggle"

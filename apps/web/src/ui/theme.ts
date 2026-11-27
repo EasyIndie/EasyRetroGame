@@ -1,14 +1,24 @@
 /**
- * 主题（亮/暗/跟随系统）。
+ * 主题（亮/暗/跟随系统）—— 共享 store。
  *
- * 只做一件事：把选择写到 `<html data-theme="light|dark">`，颜色全部由 CSS 令牌决定。
- * 组件里不判断主题 —— 否则迟早会漏掉某个写死的颜色（第一版就漏了键帽和按钮）。
+ * 为什么不是每个按钮各存一份 useState：
+ *   首页顶栏、播放器顶栏、联机顶栏、受邀加入页都有切换按钮，
+ *   各自持有一份 state 的话，将来只要两处同时可见就会显示不同主题。
+ *   更麻烦的是"另一个标签页改了主题"，本页不会跟着变。
+ *
+ * 所以：单一来源（localStorage）+ 订阅（useSyncExternalStore）+ 外部事件（storage / 系统主题）。
  */
 
 export type ThemeChoice = 'auto' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
 
 const STORAGE_KEY = 'erg.theme'
+
+const listeners = new Set<() => void>()
+
+function notify(): void {
+  for (const listener of listeners) listener()
+}
 
 export function loadTheme(): ThemeChoice {
   try {
@@ -18,14 +28,6 @@ export function loadTheme(): ThemeChoice {
     // 隐私模式：按默认处理
   }
   return 'auto'
-}
-
-export function saveTheme(choice: ThemeChoice): void {
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, choice)
-  } catch {
-    // 存不了就只在本次会话生效
-  }
 }
 
 function systemPrefersDark(): boolean {
@@ -47,11 +49,44 @@ export function applyTheme(choice: ThemeChoice): ResolvedTheme {
   return resolved
 }
 
-/** 「跟随系统」时，系统主题变化要跟着变（否则用户切了系统深色，页面还是亮的） */
-export function watchSystemTheme(onChange: () => void): () => void {
+/** 修改主题：写存储 → 立即应用 → 通知所有订阅者（含其它标签页） */
+export function setTheme(choice: ThemeChoice): void {
+  try {
+    globalThis.localStorage?.setItem(STORAGE_KEY, choice)
+  } catch {
+    // 存不了就只在本次会话生效
+  }
+  applyTheme(choice)
+  notify()
+}
+
+export function subscribeTheme(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/**
+ * 外部变化同步：系统主题变化（auto 时）与其它标签页修改（storage 事件）。
+ * 只在首次订阅时挂一次全局监听，避免 N 个组件挂 N 份。
+ */
+let watched = false
+export function watchExternalThemeChanges(): void {
+  if (watched) return
+  watched = true
+
   const media = globalThis.matchMedia?.('(prefers-color-scheme: dark)')
-  if (!media?.addEventListener) return () => {}
-  const handler = (): void => onChange()
-  media.addEventListener('change', handler)
-  return () => media.removeEventListener('change', handler)
+  media?.addEventListener?.('change', () => {
+    if (loadTheme() === 'auto') {
+      applyTheme('auto')
+      notify()
+    }
+  })
+
+  globalThis.addEventListener?.('storage', (event) => {
+    if (event.key !== STORAGE_KEY) return
+    applyTheme(loadTheme())
+    notify()
+  })
 }

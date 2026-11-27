@@ -44,9 +44,22 @@ describe('theme · 选择与解析', () => {
 
   it('选择会被持久化，非法值回落到 auto', async () => {
     const theme = await loadModule(true)
-    theme.saveTheme('light')
+    theme.setTheme('light')
     expect(theme.loadTheme()).toBe('light')
     store.set('erg.theme', 'purple')
     expect(theme.loadTheme()).toBe('auto')
+  })
+
+  it('setTheme 会通知订阅者（多入口/多标签页保持同步）', async () => {
+    const theme = await loadModule(true)
+    let notified = 0
+    const unsubscribe = theme.subscribeTheme(() => {
+      notified += 1
+    })
+    theme.setTheme('light')
+    theme.setTheme('dark')
+    unsubscribe()
+    theme.setTheme('auto')
+    expect(notified).toBe(2)
   })
 })

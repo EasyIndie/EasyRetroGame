@@ -413,3 +413,16 @@ test('@smoke 移动端布局不横向溢出，且关键操作可点', async ({ p
   // 暂停按钮在图标模式下仍然可点（aria-label 保证可访问名）
   await expect(page.getByTestId('pause')).toHaveAttribute('aria-label', '暂停')
 })
+
+/**
+ * 回归：主题必须在首帧前应用（不能等 React 挂载）。
+ * 这里直接拦掉入口脚本，模拟"React 还没跑起来"的状态，确认 <html data-theme> 已经正确。
+ */
+test('@smoke 选中亮色后，首帧之前就应用主题（无暗色闪烁）', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('erg.theme', 'light'))
+  await page.route('**/src/main.tsx', (route) => route.abort())
+  await page.goto('/?core=mock')
+
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme)
+  expect(theme).toBe('light')
+})

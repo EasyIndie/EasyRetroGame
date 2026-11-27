@@ -33,6 +33,27 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
   const blocked = Boolean(lobby.message)
   const peerCount = lobby.peers.length
 
+  /**
+   * 昵称去重：同一浏览器/同一份 ROM 的两个标签页会拿到相同的昵称（tag 存在 localStorage 里），
+   * 大厅里就变成"玩家-3679 / 玩家-3679"分不清谁是谁。
+   * 这里对重名的玩家追加 #1/#2（不改变玩家自己看到的昵称来源，只影响展示）。
+   */
+  const labelByPeer = new Map<string, string>()
+  {
+    const total = new Map<string, number>()
+    for (const peer of lobby.peers) {
+      total.set(peer.displayName, (total.get(peer.displayName) ?? 0) + 1)
+    }
+    const seen = new Map<string, number>()
+    for (const peer of lobby.peers) {
+      const duplicated = (total.get(peer.displayName) ?? 0) > 1
+      const order = (seen.get(peer.displayName) ?? 0) + 1
+      seen.set(peer.displayName, order)
+      labelByPeer.set(peer.peerId, duplicated ? `${peer.displayName} #${order}` : peer.displayName)
+    }
+  }
+  const displayNameOf = (peerId: string, name: string): string => labelByPeer.get(peerId) ?? name
+
   const hint: { text: string; tone: string } = (() => {
     if (blocked) return { text: '先解决上面的问题，才能开始对局。', tone: 'warn' }
     if (peerCount < 2) {
@@ -125,7 +146,7 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
               <li key={peer.peerId} className={isSelf ? 'self' : ''}>
                 <span className="peer-slot">P{(slot ?? (isSelf ? 0 : 1)) + 1}</span>
                 <span className="peer-name">
-                  {peer.displayName}
+                  {displayNameOf(peer.peerId, peer.displayName)}
                   {isSelf ? '（你）' : ''}
                   {isSelf && lobby.isHost ? <span className="peer-host">房主</span> : null}
                 </span>

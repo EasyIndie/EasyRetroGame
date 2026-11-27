@@ -54,3 +54,27 @@ test.describe('邀请链接 · ROM 解析', () => {
     await expect(page.getByTestId('rom-error')).toContainText('不一致')
   })
 })
+
+/**
+ * 回归：从邀请链接进来、退出对局后，再点「邀请联机」不能被送回**旧房间码**。
+ * 早期实现把邀请链接里的房间码存成只读的 URL 快照，退出时清不掉，
+ * 于是新建房间时会被塞回那个（多半已过期的）房间。
+ */
+test('@smoke 退出对局后不再沿用邀请链接里的房间码', async ({ page }) => {
+  await page.goto('/?core=mock&room=ZZZZZZ')
+  await page.getByTestId('load-test-rom').click()
+  await expect(page.getByTestId('lobby')).toBeVisible()
+  await expect(page.getByTestId('lobby')).toContainText('ZZZZZZ')
+
+  // 离开房间 → 回到「邀请联机」空态（还没建房）
+  await page.getByTestId('lobby-leave').click()
+  await expect(page.getByTestId('lobby-create')).toBeVisible()
+
+  // 返回首页后重新发起联机：新建的房间码不能是旧房间
+  await page.getByText('返回', { exact: true }).click()
+  await expect(page.getByTestId('home')).toBeVisible()
+  await page.getByTestId('landing-netplay').click()
+  await page.getByTestId('lobby-create').click()
+  await expect(page.getByTestId('lobby')).toBeVisible()
+  await expect(page.getByTestId('lobby')).not.toContainText('ZZZZZZ')
+})

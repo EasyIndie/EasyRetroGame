@@ -33,6 +33,12 @@ export interface InputSettingsProps {
   onKeyboardPortChange(port: KeyboardPort): void
   turboHz: number
   onTurboHzChange(hz: number): void
+  /**
+   * 是否处于联机对局。
+   * 联机时"键盘归哪个玩家"没有意义（键盘就是你自己的输入设备），
+   * 所以隐藏该选项并说明 —— 否则用户会以为自己改的设置没生效。
+   */
+  netplay?: boolean
 }
 
 const LISTED_BUTTONS: JoypadButton[] = [...BUTTON_DISPLAY_ORDER]
@@ -62,6 +68,7 @@ export function InputSettings(props: InputSettingsProps) {
     onKeyboardPortChange,
     turboHz,
     onTurboHzChange,
+    netplay = false,
   } = props
   const [listening, setListening] = useState<Listening | null>(null)
 
@@ -128,7 +135,7 @@ export function InputSettings(props: InputSettingsProps) {
               </div>
             </div>
 
-            {players === 2 && (
+            {players === 2 && !netplay && (
               <div className="settings-row">
                 <span>键盘归谁用</span>
                 <div className="segmented" role="group" aria-label="键盘归属">
@@ -153,11 +160,13 @@ export function InputSettings(props: InputSettingsProps) {
             )}
 
             <p className="note" data-testid="input-model-note">
-              {players === 1
-                ? '单人：键盘与手柄 1 都控制玩家 1，玩家 2 的按键不会生效。'
-                : keyboardPort === 0
-                  ? '双人：玩家 1 用键盘（或手柄 1），玩家 2 用手柄 2。两人挤同一块键盘无法同时操作。'
-                  : '双人：玩家 2 用键盘（或手柄 2），玩家 1 用手柄 1。'}{' '}
+              {netplay
+                ? '联机：键盘始终控制你自己（对方用他的设备）。这里只影响单人对局。'
+                : players === 1
+                  ? '单人：键盘与手柄 1 都控制玩家 1，玩家 2 的按键不会生效。'
+                  : keyboardPort === 0
+                    ? '双人：玩家 1 用键盘（或手柄 1），玩家 2 用手柄 2。两人挤同一块键盘无法同时操作。'
+                    : '双人：玩家 2 用键盘（或手柄 2），玩家 1 用手柄 1。'}{' '}
               当前输入来源：
               {sources.map((item) => `玩家 ${item.port + 1} = ${item.sources.join(' + ')}`).join('；')}。
             </p>

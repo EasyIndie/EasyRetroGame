@@ -4,6 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>EasyRetroGame</title>
+    <script>
+      // 主题必须在**首帧之前**应用到 <html>：否则选了亮色的用户刷新时会先闪一下暗色，
+      // 然后 React 挂载才切过去（FOUC）。这段脚本和图省流量无关，只有几行。
+      ;(function () {
+        try {
+          var choice = localStorage.getItem('erg.theme') || 'auto'
+          var systemDark =
+            typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches
+          var dark = choice === 'dark' || (choice === 'auto' && systemDark)
+          var root = document.documentElement
+          root.dataset.theme = dark ? 'dark' : 'light'
+          root.style.colorScheme = dark ? 'dark' : 'light'
+        } catch (error) {
+          document.documentElement.dataset.theme = 'dark'
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

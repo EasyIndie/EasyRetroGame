@@ -32,6 +32,11 @@ const written = []
 
 for (const viewport of VIEWPORTS) {
   const page = await browser.newPage({ viewport })
+  // 固定暗色主题：截图用于前后对比，如果跟随系统（headless 默认亮色）就会来回变。
+  // 注意：这段在浏览器里执行，ESLint 的 Node 环境不认识 window/localStorage。
+  await page.addInitScript(() => {
+    globalThis.localStorage.setItem('erg.theme', 'dark')
+  })
   const tag = viewport.name
 
   // 1. 首页（首次使用：只有一个动作）
