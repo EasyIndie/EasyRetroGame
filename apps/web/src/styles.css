@@ -1264,3 +1264,815 @@ button.ready-on {
   font-size: 11.5px;
   line-height: 1.7;
 }
+
+/* ==========================================================================
+   UI v2 · 一屏一件事
+   --------------------------------------------------------------------------
+   目标：路径更短、信息更少、按钮更像"操作"而不是"链接"。
+   参考两张图：键盘键位图（键帽配色 + 键下功能名）、网页顶栏/底栏的胶囊按钮。
+   与 v1 的区别：v1 是"网页"，v2 尽量像"游戏机" —— 画面独占、栏位悬浮、指标收进开发版。
+   ========================================================================== */
+
+:root {
+  /* 键帽配色（对齐参考图：琥珀/红/橙/蓝/紫） */
+  --kb-move: #a8791a;
+  --kb-fire: #a83a3a;
+  --kb-jump: #b8860b;
+  --kb-turbo: #1f6f8b;
+  --kb-sys: #6b4ba3;
+  --kb-ink: #f4f7ff;
+}
+
+/* ---------- 悬浮顶栏 / 底坞 ---------- */
+
+.app-bar,
+.stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  background: rgb(13 16 22 / 78%);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(12px);
+}
+
+.app-bar {
+  position: sticky;
+  top: 12px;
+  z-index: 20;
+  margin: 0 auto;
+  max-width: 1080px;
+}
+
+.app-bar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #23324a, #171f2c);
+  border: 1px solid var(--border-strong);
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.app-bar-actions,
+.stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* ---------- 按钮：胶囊 + 渐变（参考图的主按钮质感） ---------- */
+
+button,
+.btn-play,
+.btn-go,
+.btn-ghost,
+.btn-quiet,
+.pick {
+  border-radius: 999px;
+}
+
+.btn-play,
+.btn-go,
+.btn-ghost,
+.btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    transform 80ms ease,
+    filter 120ms ease,
+    border-color 120ms ease;
+}
+
+.btn-play,
+.btn-go {
+  border: 1px solid rgb(255 255 255 / 18%);
+  color: #201503;
+  box-shadow:
+    0 6px 18px -10px rgb(255 168 45 / 85%),
+    inset 0 1px 0 rgb(255 255 255 / 35%);
+  background: linear-gradient(180deg, #ffc061, #f0a02c);
+}
+
+.btn-go {
+  color: #06210f;
+  box-shadow:
+    0 6px 18px -10px rgb(110 231 135 / 85%),
+    inset 0 1px 0 rgb(255 255 255 / 30%);
+  background: linear-gradient(180deg, #8ff0a5, #5fd97b);
+}
+
+.btn-ghost {
+  background: rgb(255 255 255 / 4%);
+}
+
+.btn-quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--fg-dim);
+  font-weight: 500;
+}
+
+.btn-play:hover:not(:disabled),
+.btn-go:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-ghost:hover:not(:disabled),
+.btn-quiet:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: rgb(255 255 255 / 7%);
+  color: var(--fg);
+}
+
+.btn-quiet:hover:not(:disabled) {
+  border-color: transparent;
+}
+
+button:disabled,
+.btn-play:disabled,
+.btn-go:disabled {
+  cursor: not-allowed;
+  filter: grayscale(0.5) brightness(0.75);
+  opacity: 0.7;
+}
+
+/* 小胶囊标签 */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 4%);
+  color: var(--fg-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.chip-quiet {
+  color: var(--muted);
+}
+
+/* 「开发」环境标签 */
+.dev-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid rgb(255 176 64 / 45%);
+  border-radius: 999px;
+  background: rgb(255 176 64 / 12%);
+  color: #ffbd63;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+/* ---------- 首页 ---------- */
+
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 12px 20px 40px;
+  min-height: 100vh;
+}
+
+/* 主要内容居中成一列：首屏只有一个动作，不该让人左右找 */
+.home-hero {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  width: min(620px, 100%);
+  margin: clamp(20px, 8vh, 88px) auto 0;
+  text-align: center;
+}
+
+.home-hero .eyebrow {
+  color: var(--muted);
+  font-size: 11.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.home-hero h1 {
+  margin: 0;
+  font-size: clamp(28px, 4.2vw, 44px);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+}
+
+.home-hero h1 em {
+  color: var(--accent);
+  font-style: normal;
+}
+
+.home-hero .lede {
+  margin: 0 auto;
+  max-width: 46ch;
+  color: var(--fg-dim);
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+.home-hero .lede strong {
+  color: var(--fg);
+}
+
+.home-hero .dropzone {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  width: 100%;
+  padding: 22px 18px;
+  border-radius: var(--r-lg);
+  text-align: center;
+}
+
+.home-hero .dropzone-icon {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  font-size: 17px;
+}
+
+.dropzone-text {
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+}
+
+.dropzone-text strong {
+  font-size: 13px;
+}
+
+.dropzone-text span {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.home-hero .dropzone-actions {
+  flex: none;
+}
+
+/* 文件选择框必须藏起来：`<label>` 里塞原生 input 会在按钮旁边多出
+   "选择文件 / 未选择任何文件" 这一坨，是首页最显眼的破绽 */
+input[type='file'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 开发版工具条 */
+.dev-tools {
+  display: flex;
+  width: min(620px, 100%);
+  margin: 0 auto;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px dashed rgb(255 176 64 / 28%);
+  border-radius: var(--r-md);
+  background: rgb(255 176 64 / 4%);
+  font-size: 11.5px;
+}
+
+.dev-tools-label {
+  color: #ffbd63;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.dev-tools-meta {
+  margin-left: auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+/* 本机 ROM：一行一个"开始"，点击即开 */
+.quickstart {
+  display: grid;
+  gap: 8px;
+}
+
+.quickstart-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.quickstart-head h2 {
+  font-size: 14px;
+}
+
+.quickstart-head .count {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.quickstart ul {
+  display: grid;
+  gap: 6px;
+}
+
+.quickstart-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  transition: border-color 120ms ease;
+}
+
+.quickstart-row:hover {
+  border-color: var(--border-strong);
+}
+
+.quickstart-row.needed {
+  border-color: rgb(110 231 135 / 35%);
+  background: linear-gradient(180deg, rgb(110 231 135 / 7%), transparent);
+}
+
+.quickstart-info {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.quickstart-info strong {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quickstart-info span {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.quickstart-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.home-foot {
+  margin-top: auto;
+  text-align: center;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+/* ---------- 游戏舞台（单人 / 联机共用） ---------- */
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 100vh;
+  padding: 12px 12px 14px;
+}
+
+.stage-bar-top {
+  flex: none;
+}
+
+.stage-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.stage-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 4%);
+}
+
+.status-dot.on {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgb(110 231 135 / 14%);
+}
+
+.stage-screen {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: #05070a;
+  overflow: hidden;
+}
+
+/* 画面与容器之间留一点呼吸空间。
+   渲染器按 canvas 的父元素尺寸算缩放，所以必须有一层专门负责"可用区域"，
+   否则窗口边缘会直接贴住画面（观感像被裁切）。 */
+.stage-fit {
+  position: absolute;
+  inset: 8px;
+  display: grid;
+  place-items: center;
+}
+
+.stage-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  image-rendering: pixelated;
+  aspect-ratio: 256 / 240;
+}
+
+.stage-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  background: rgb(5 7 10 / 82%);
+  text-align: center;
+  backdrop-filter: blur(2px);
+}
+
+.stage-overlay h2 {
+  font-size: 18px;
+}
+
+.stage-bar-bottom {
+  flex: none;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
+
+.stage-hint {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  color: var(--muted);
+}
+
+.stage-hint span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stage-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stage-sync {
+  gap: 12px;
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.sync-ok {
+  color: var(--accent);
+}
+
+.sync-bad {
+  color: var(--warn);
+}
+
+.stage-note {
+  margin: 0;
+}
+
+/* ---------- 键位图 ---------- */
+
+.kbmap {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: #0a0d12;
+  overflow-x: auto;
+}
+
+.kbmap-row {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kbmap-row-extra {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.kbmap-row-extra .keycap {
+  flex: 0 0 38px;
+}
+
+.keycap {
+  display: grid;
+  gap: 1px;
+  place-content: center;
+  justify-items: center;
+  flex: 1 1 0;
+  min-width: 22px;
+  height: 40px;
+  padding: 2px 3px;
+  border: 1px solid #262d3a;
+  border-bottom-width: 2px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #1a1f28, #14181f);
+  color: #7f8a9c;
+  font-size: 10px;
+  line-height: 1.1;
+  overflow: hidden;
+}
+
+.keycap-name {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  /* 方向箭头等单字符键要能看清，靠 line-height 而非字号撑高 */
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.keycap-fn {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--kb-ink);
+  opacity: 0.92;
+  white-space: nowrap;
+}
+
+.keycap.is-bound {
+  border-color: rgb(255 255 255 / 16%);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
+}
+
+.keycap.is-bound.kb-move {
+  background: linear-gradient(180deg, #bd8a20, #8e6512);
+}
+
+.keycap.is-bound.kb-fire {
+  background: linear-gradient(180deg, #bf4444, #8e2f2f);
+}
+
+.keycap.is-bound.kb-jump {
+  background: linear-gradient(180deg, #cf9a12, #9b7109);
+}
+
+.keycap.is-bound.kb-turbo {
+  background: linear-gradient(180deg, #2784a2, #175a70);
+}
+
+.keycap.is-bound.kb-sys {
+  background: linear-gradient(180deg, #7b56b8, #54367f);
+}
+
+.kbmap-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.kb-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  border: 1px solid rgb(255 255 255 / 14%);
+}
+
+.kb-dot.kb-move {
+  background: var(--kb-move);
+}
+
+.kb-dot.kb-fire {
+  background: var(--kb-fire);
+}
+
+.kb-dot.kb-jump {
+  background: var(--kb-jump);
+}
+
+.kb-dot.kb-turbo {
+  background: var(--kb-turbo);
+}
+
+.kb-dot.kb-sys {
+  background: var(--kb-sys);
+}
+
+/* ---------- 居中面板页（大厅 / 受邀加入） ---------- */
+
+.sheetpage {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 20px 16px;
+}
+
+.sheetpage .card,
+.sheetpage .join-card {
+  width: min(560px, 100%);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-md);
+}
+
+.lobby-rom {
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.lobby-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lobby-head h2 .count {
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+@media (width <= 720px) {
+  .home {
+    padding: 10px 14px 32px;
+  }
+
+  .home-hero {
+    padding-top: 16px;
+  }
+
+  .app-bar {
+    top: 8px;
+  }
+
+  .stage {
+    padding: 8px 8px 10px;
+  }
+
+  .stage-hint span:nth-child(n + 3) {
+    display: none;
+  }
+
+  /* 手机上顶栏按钮必须收窄，否则一行放不下会把画面挤没 */
+  .stage-bar-top .btn-ghost,
+  .stage-bar-top .btn-go,
+  .stage-bar-top .btn-quiet {
+    height: 30px;
+    padding: 0 11px;
+    font-size: 11.5px;
+  }
+
+  .stage-title strong {
+    max-width: 34vw;
+  }
+
+  /* 「重置」是低频操作，窄屏隐藏（仍可从开发版/桌面使用） */
+  .act-secondary {
+    display: none;
+  }
+
+  .quickstart-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .quickstart-actions {
+    justify-content: flex-end;
+  }
+}
+
+/* 首页：已有 ROM 时的形态 —— 列表居中、拖拽区降级为次要入口 */
+.home-list {
+  display: grid;
+  gap: 18px;
+  width: min(620px, 100%);
+  margin: clamp(16px, 5vh, 56px) auto 0;
+}
+
+.home-list .dropzone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-style: dashed;
+  border-radius: var(--r-lg);
+  text-align: left;
+}
+
+.home-list .dropzone-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  font-size: 14px;
+}
+
+.home-list .dropzone-text {
+  justify-items: start;
+  flex: 1;
+  min-width: 0;
+}
+
+.home-list .dropzone-text strong {
+  font-size: 12.5px;
+}
+
+.home-list .dropzone-text span {
+  font-size: 11px;
+}
+
+.home-list .dropzone-actions {
+  flex: none;
+}
+
+.home-list .btn-play {
+  height: 30px;
+  padding: 0 13px;
+  font-size: 12px;
+}
+
+.home-swap {
+  display: grid;
+  gap: 6px;
+}
+
+.home-swap-label {
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

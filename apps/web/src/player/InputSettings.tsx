@@ -19,6 +19,7 @@ import {
   turboConfigFromHz,
   unbindKey,
 } from '@erg/input'
+import { KeyboardMap } from '../ui/KeyboardMap.tsx'
 
 export interface InputSettingsProps {
   open: boolean
@@ -194,9 +195,15 @@ export function InputSettings(props: InputSettingsProps) {
             </p>
           </section>
 
+          {/* 键位图：先看图，再改键（比"上=W 下=S"的列表直观） */}
+          <section className="settings-section">
+            <h3>当前键位</h3>
+            <KeyboardMap profile={profile} />
+          </section>
+
           {/* 逐键绑定 */}
           <section className="settings-section">
-            <h3>键盘绑定</h3>
+            <h3>逐键修改</h3>
             <ul className="bindings" data-testid="keyboard-bindings">
               {listBindings(profile)
                 .filter((binding) => LISTED_BUTTONS.includes(binding.button))

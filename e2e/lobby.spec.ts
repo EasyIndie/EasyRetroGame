@@ -45,3 +45,12 @@ test('@smoke 邀请页拒绝不匹配的 ROM（并给出两个指纹）', async 
   await expect(page.getByTestId('rom-error')).toContainText('0123456789ab')
   await expect(page.getByTestId('lobby')).toHaveCount(0)
 })
+
+/**
+ * 环境标识：开发版必须在页面上标明自己是开发版。
+ * 正式版没有这个标签，由 `prod-ui` 门禁（packages/testkit/tools/check-prod-ui.mjs）断言。
+ */
+test('@smoke 开发版显示「开发」标签', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await expect(page.getByTestId('dev-badge')).toHaveText('开发')
+})

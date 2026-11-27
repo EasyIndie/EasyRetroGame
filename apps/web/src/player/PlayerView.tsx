@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { InputProfile, KeyboardPort, PlayerCount } from '@erg/input'
 import { usePlayer } from './usePlayer.ts'
 import { Hud } from './Hud.tsx'
-import { describeBinding } from './InputSettings.tsx'
+import { DevBadge } from '../ui/DevBadge.tsx'
+import { SHOW_METRICS, SHOW_TEST_TOOLS } from '../dev/env.ts'
 
 export interface PlayerViewProps {
   coreId: string
@@ -20,13 +21,22 @@ export interface PlayerViewProps {
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
+/**
+ * 单人游戏界面。
+ *
+ * 结构（对齐"游戏机"而不是"网页应用"）：
+ *   - 顶部一条悬浮栏：标题 + 环境标签 + 次要操作
+ *   - 中间画面独占，四周留白压缩到最小
+ *   - 底部一条悬浮坞：主操作（暂停/继续）+ 设置 + 退出
+ * 运行指标与内核信息只在开发版出现（正式版玩家不需要，也不应该看到）。
+ */
 export function PlayerView(props: PlayerViewProps) {
-  const { coreId, rom, romName, onExit, onOpenSettings, profile } = props
+  const { coreId, rom, romName, onExit, onOpenSettings } = props
   const player = usePlayer({
     coreId,
     rom,
     romName,
-    profile,
+    profile: props.profile,
     players: props.players,
     keyboardPort: props.keyboardPort,
     turboHz: props.turboHz,
@@ -34,97 +44,132 @@ export function PlayerView(props: PlayerViewProps) {
   })
 
   const [hudExpanded, setHudExpanded] = useState(false)
-  const hint = `移动 ${describeBinding(profile, 'up') === '未绑定' ? '?' : '方向'} · 射击 ${describeBinding(profile, 'b')} · 跳跃 ${describeBinding(profile, 'a')} · 开始 ${describeBinding(profile, 'start')}`
+  const playing = player.status === 'playing'
+  const paused = player.status === 'paused'
 
   return (
-    <div className="player" data-testid="player">
-      <div className="player-topbar">
-        <div className="player-title">
-          <span className={`badge ${player.status === 'playing' ? 'live' : ''}`}>
-            {player.status === 'playing' ? 'LIVE' : 'READY'}
-          </span>
+    <div className="stage" data-testid="player">
+      <div className="stage-bar stage-bar-top">
+        <div className="stage-title">
+          <span className={`status-dot ${playing ? 'on' : ''}`} aria-hidden="true" />
           <strong title={romName}>{romName}</strong>
         </div>
-        <div className="controls-group">
-          {player.status === 'playing' ? (
-            <button type="button" onClick={player.pause} data-testid="pause">
-              暂停
-            </button>
-          ) : player.status === 'paused' ? (
-            <button type="button" className="primary" onClick={player.resume} data-testid="resume-top">
+        <div className="stage-actions">
+          {paused ? (
+            <button type="button" className="btn-go" onClick={player.resume} data-testid="resume-top">
               继续
             </button>
-          ) : null}
-          <button type="button" onClick={onOpenSettings} data-testid="open-settings">
-            按键说明
+          ) : (
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={player.pause}
+              disabled={!playing}
+              data-testid="pause"
+            >
+              暂停
+            </button>
+          )}
+          <button type="button" className="btn-ghost" onClick={onOpenSettings} data-testid="open-settings">
+            按键设置
           </button>
-          <button type="button" onClick={player.reset} data-testid="reset">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => player.setMuted(!player.muted)}
+            data-testid="mute"
+          >
+            {player.muted ? '开声音' : '静音'}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost act-secondary"
+            onClick={player.reset}
+            data-testid="reset"
+          >
             重置
           </button>
-          <button type="button" onClick={() => player.setMuted(!player.muted)} data-testid="mute">
-            {player.muted ? '开启声音' : '静音'}
-          </button>
-          <button type="button" onClick={onExit} data-testid="exit">
+          <button type="button" className="btn-quiet" onClick={onExit} data-testid="exit">
             退出
           </button>
         </div>
       </div>
 
-      <div className="screen">
-        <div className="screen-inner">
-          <canvas ref={player.canvasRef} className="player-canvas" data-testid="player-canvas" />
-          {player.status !== 'playing' && (
-            <div className="screen-overlay">
-              {player.status === 'error' ? (
-                <>
-                  <h2>无法启动</h2>
-                  <p className="error-text">{player.error}</p>
-                </>
-              ) : player.status === 'loading' ? (
-                <h2>加载内核…</h2>
-              ) : player.status === 'paused' ? (
-                <>
-                  <h2>已暂停</h2>
-                  <button type="button" className="primary" onClick={player.resume} data-testid="resume">
-                    继续游戏
-                  </button>
-                </>
-              ) : (
-                <>
-                  <h2>{romName}</h2>
-                  <p>{hint}</p>
-                  <button type="button" className="primary" onClick={player.start} data-testid="start">
-                    开始游戏
-                  </button>
-                  <p className="kbd-hint">
-                    按 <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd> <kbd>Shift</kbd> <kbd>R</kbd> 可强制刷新以加载新版本
-                  </p>
-                </>
-              )}
-            </div>
+      <div className="stage-screen">
+        <div className="stage-fit">
+          <canvas ref={player.canvasRef} className="stage-canvas" data-testid="player-canvas" />
+        </div>
+        {player.status !== 'playing' && (
+          <div className="stage-overlay">
+            {player.status === 'error' ? (
+              <>
+                <h2>无法启动</h2>
+                <p className="error-text">{player.error}</p>
+                <button type="button" className="btn-ghost" onClick={onExit}>
+                  返回
+                </button>
+              </>
+            ) : player.status === 'loading' ? (
+              <h2>加载中…</h2>
+            ) : paused ? (
+              <>
+                <h2>已暂停</h2>
+                <button type="button" className="btn-play" onClick={player.resume} data-testid="resume">
+                  继续游戏
+                </button>
+              </>
+            ) : (
+              <>
+                <h2>{romName}</h2>
+                <button type="button" className="btn-play" onClick={player.start} data-testid="start">
+                  开始游戏
+                </button>
+                <p className="kbd-hint">
+                  按 <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd> <kbd>Shift</kbd> <kbd>R</kbd> 可强制刷新
+                </p>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="stage-bar stage-bar-bottom">
+        <div className="stage-hint">
+          <span>
+            <kbd>W</kbd>
+            <kbd>A</kbd>
+            <kbd>S</kbd>
+            <kbd>D</kbd> 移动
+          </span>
+          <span>
+            <kbd>J</kbd> 射击 <kbd>K</kbd> 跳跃
+          </span>
+          <span>
+            <kbd>L</kbd>
+            <kbd>;</kbd> 连发
+          </span>
+        </div>
+        <div className="stage-meta">
+          {SHOW_METRICS && (
+            <>
+              <span className="chip">{props.players === 1 ? '单人' : '双人'}</span>
+              <span className="chip">连发 {props.turboHz}Hz</span>
+              {SHOW_TEST_TOOLS && <DevBadge />}
+              <button
+                type="button"
+                className="btn-quiet"
+                onClick={() => setHudExpanded((value) => !value)}
+                data-testid="hud-toggle"
+                aria-expanded={hudExpanded}
+              >
+                {hudExpanded ? '收起指标' : '指标'}
+              </button>
+            </>
           )}
         </div>
       </div>
 
-      <div className="controls-bar">
-        <div className="kbd-hint">{hint}</div>
-        <div className="controls-group">
-          <span className="badge">{props.players === 1 ? '单人' : '双人'}</span>
-          <span className="badge">连发 {props.turboHz}Hz</span>
-          <span className="badge">{coreId}</span>
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => setHudExpanded((value) => !value)}
-            data-testid="hud-toggle"
-            aria-expanded={hudExpanded}
-          >
-            {hudExpanded ? '收起指标' : '详细指标'}
-          </button>
-        </div>
-      </div>
-
-      <Hud hud={player.hud} status={player.status} expanded={hudExpanded} />
+      {SHOW_METRICS && <Hud hud={player.hud} status={player.status} expanded={hudExpanded} />}
     </div>
   )
 }

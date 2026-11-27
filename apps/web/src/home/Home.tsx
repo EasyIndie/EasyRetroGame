@@ -1,0 +1,201 @@
+import { useState } from 'react'
+import type { StoredRomMeta } from '@erg/rom'
+import { SHOW_TEST_TOOLS } from '../dev/env.ts'
+import { LoadingTestRom } from '../dev/LoadingTestRom.tsx'
+import { DevBadge } from '../ui/DevBadge.tsx'
+
+export interface HomeProps {
+  library: StoredRomMeta[]
+  /** 邀请链接里要求的 ROM 指纹（受邀方进来时用于标注） */
+  expectedSha1: string
+  busy: boolean
+  error: string | null
+  /** 内核标识（仅开发版展示） */
+  coreId: string
+  onPick(file: File): void
+  onPlay(meta: StoredRomMeta): void
+  onNetplay(meta: StoredRomMeta): void
+  onOpenSettings(): void
+}
+
+/**
+ * 首页：只做两件事 —— 拖入 ROM / 直接开一局。
+ *
+ * 两种形态（按"手上有没有 ROM"切换），共同点是**只保留一个主要动作**：
+ *   1. 首次使用：大标题 + 拖拽区（唯一要做的事）
+ *   2. 已有 ROM：把「继续玩」提到第一屏，一行一个「立即游玩」，拖拽区降级为「换一个」
+ *
+ * 上一版把"怎么玩""清空缓存""内核信息"都摆在首屏，学习成本高、路径长；
+ * 这些信息现在要么进设置，要么只在开发版出现。
+ */
+export function Home(props: HomeProps) {
+  const [dragging, setDragging] = useState(false)
+  const hasLibrary = props.library.length > 0
+
+  const dropzone = (
+    <div
+      className={`dropzone${dragging ? ' is-dragging' : ''}${hasLibrary ? ' compact' : ''}`}
+      data-testid="rom-dropzone"
+      aria-label="ROM 拖拽区"
+      onDragOver={(event) => {
+        event.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(event) => {
+        event.preventDefault()
+        setDragging(false)
+        const file = event.dataTransfer.files[0]
+        if (file) props.onPick(file)
+      }}
+      onPaste={(event) => {
+        const files = (event.nativeEvent as ClipboardEvent).clipboardData?.files
+        const file = files?.[0]
+        if (file) {
+          event.preventDefault()
+          props.onPick(file)
+        }
+      }}
+      tabIndex={0}
+    >
+      <span className="dropzone-icon" aria-hidden="true">
+        ⤓
+      </span>
+      <div className="dropzone-text">
+        <strong>把 .nes 文件拖到这里</strong>
+        <span>也可以复制文件后按 ⌘/Ctrl + V 粘贴</span>
+      </div>
+      <div className="dropzone-actions">
+        <label className="btn-play">
+          选择 ROM 文件
+          <input
+            type="file"
+            accept=".nes"
+            data-testid="rom-input"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              if (file) props.onPick(file)
+            }}
+          />
+        </label>
+      </div>
+    </div>
+  )
+
+  return (
+    <main className="home" data-testid="home">
+      <header className="app-bar">
+        <div className="app-bar-brand">
+          <span className="brand-mark" aria-hidden="true">
+            ▚
+          </span>
+          <strong>EasyRetroGame</strong>
+          <DevBadge />
+        </div>
+        <div className="app-bar-actions">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={props.onOpenSettings}
+            data-testid="open-settings-landing"
+          >
+            按键设置
+          </button>
+        </div>
+      </header>
+
+      {hasLibrary ? (
+        <section className="home-list">
+          <div className="quickstart" data-testid="library">
+            <div className="quickstart-head">
+              <h2>继续玩</h2>
+              <span className="count">{props.library.length}</span>
+            </div>
+            <ul>
+              {[...props.library]
+                .sort((left, right) =>
+                  left.sha1 === props.expectedSha1 ? -1 : right.sha1 === props.expectedSha1 ? 1 : 0,
+                )
+                .map((meta, index) => (
+                  <li
+                    className={`quickstart-row${meta.sha1 === props.expectedSha1 ? ' needed' : ''}`}
+                    key={meta.sha1}
+                  >
+                    <span className="quickstart-info">
+                      <strong>{meta.name}</strong>
+                      <span>
+                        mapper {meta.header.mapper} · {(meta.bytes / 1024).toFixed(0)}KB
+                        {meta.sha1 === props.expectedSha1 && (
+                          <em className="needed-badge" data-testid="library-needed">
+                            邀请所需
+                          </em>
+                        )}
+                      </span>
+                    </span>
+                    <span className="quickstart-actions">
+                      <button
+                        type="button"
+                        className="btn-go"
+                        onClick={() => props.onPlay(meta)}
+                        data-testid={`play-${meta.sha1.slice(0, 8)}`}
+                      >
+                        立即游玩
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => props.onNetplay(meta)}
+                        // 第一条同时作为"联机开一局"的稳定入口（e2e 与快捷流程依赖它）
+                        data-testid={index === 0 ? 'landing-netplay' : `netplay-${meta.sha1.slice(0, 8)}`}
+                      >
+                        邀请联机
+                      </button>
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          </div>
+
+          <div className="home-swap">
+            <span className="home-swap-label">换一个 ROM</span>
+            {dropzone}
+          </div>
+        </section>
+      ) : (
+        <section className="home-hero">
+          <p className="eyebrow">NES · 浏览器内运行 · 无需安装</p>
+          <h1>
+            拖入你的 ROM，
+            <br />
+            <em>一局就开</em>。
+          </h1>
+          <p className="lede">
+            游戏文件只在你的浏览器里解析，<strong>永不上传</strong>。支持单人与邀请联机。
+          </p>
+          {dropzone}
+        </section>
+      )}
+
+      {props.busy && <p className="hint">处理中…</p>}
+      {props.error && (
+        <p className="alert" role="alert" data-testid="rom-error">
+          {props.error}
+        </p>
+      )}
+
+      {SHOW_TEST_TOOLS && (
+        <div className="dev-tools">
+          <span className="dev-tools-label">开发</span>
+          <LoadingTestRom disabled={props.busy} onLoad={(file) => props.onPick(file)} />
+          <span className="dev-tools-meta" data-testid="build-meta">
+            内核 {props.coreId}
+          </span>
+        </div>
+      )}
+
+      <footer className="home-foot">
+        <span>ROM 不出设备 · 无账号 · 无上传接口</span>
+      </footer>
+    </main>
+  )
+}

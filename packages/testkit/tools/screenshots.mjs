@@ -34,7 +34,7 @@ for (const viewport of VIEWPORTS) {
   const page = await browser.newPage({ viewport })
   const tag = viewport.name
 
-  // 1. 落地页
+  // 1. 首页（首次使用：只有一个动作）
   await page.goto(`${BASE}/?core=mock`)
   await page.waitForTimeout(500)
   const landing = join(OUT, `${tag}-01-landing.png`)
@@ -53,6 +53,14 @@ for (const viewport of VIEWPORTS) {
   const settings2 = join(OUT, `${tag}-03-settings-2p.png`)
   await page.screenshot({ path: settings2 })
   written.push(settings2)
+  await page.getByTestId('input-settings-close').click()
+
+  // 2.5 键位图（视觉化改键界面）
+  await page.getByTestId('open-settings-landing').click()
+  await page.waitForTimeout(200)
+  const kbmap = join(OUT, `${tag}-02b-keymap.png`)
+  await page.getByTestId('keyboard-map').screenshot({ path: kbmap })
+  written.push(kbmap)
   await page.getByTestId('input-settings-close').click()
 
   // 3. 播放中
@@ -80,6 +88,25 @@ for (const viewport of VIEWPORTS) {
   const paused = join(OUT, `${tag}-06-paused.png`)
   await page.screenshot({ path: paused })
   written.push(paused)
+
+  // 7. 首页（已有 ROM：一行一个「立即游玩」）
+  await page.getByTestId('exit').click()
+  await page.waitForTimeout(300)
+  const homeLibrary = join(OUT, `${tag}-07-home-library.png`)
+  await page.screenshot({ path: homeLibrary, fullPage: true })
+  written.push(homeLibrary)
+
+  // 8. 联机大厅（建房后）
+  await page.getByTestId('landing-netplay').click()
+  await page.waitForTimeout(200)
+  const lobbyIdle = join(OUT, `${tag}-08-lobby-idle.png`)
+  await page.screenshot({ path: lobbyIdle })
+  written.push(lobbyIdle)
+  await page.getByTestId('lobby-create').click()
+  await page.waitForTimeout(600)
+  const lobby = join(OUT, `${tag}-09-lobby.png`)
+  await page.screenshot({ path: lobby })
+  written.push(lobby)
 
   await page.close()
 }

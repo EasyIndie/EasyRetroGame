@@ -1,7 +1,10 @@
 import { useState } from 'react'
 import type { LobbyState } from './useLobby.ts'
+import { DevBadge } from '../ui/DevBadge.tsx'
 
 export interface LobbyProps {
+  /** 本次要联机的 ROM 名称（让用户确认"我邀请的是哪个游戏"） */
+  romName?: string
   lobby: LobbyState & {
     createRoom(): void
     joinRoom(code: string): void
@@ -12,7 +15,7 @@ export interface LobbyProps {
 }
 
 /** 房间大厅：房间码、邀请链接、玩家列表、就绪与开局。 */
-export function Lobby({ lobby, onBack }: LobbyProps) {
+export function Lobby({ lobby, onBack, romName }: LobbyProps) {
   const [copied, setCopied] = useState(false)
   const [codeInput, setCodeInput] = useState('')
 
@@ -52,109 +55,123 @@ export function Lobby({ lobby, onBack }: LobbyProps) {
 
   if (lobby.phase === 'idle') {
     return (
-      <div className="card lobby">
-        <h2>联机</h2>
-        <p className="note">创建房间并把链接发给朋友，或输入对方的房间码加入。</p>
-        <div className="lobby-actions">
-          <button type="button" className="primary" onClick={lobby.createRoom} data-testid="lobby-create">
-            创建房间
-          </button>
-          <div className="lobby-join">
-            <input
-              value={codeInput}
-              onChange={(event) => setCodeInput(event.target.value.toUpperCase().slice(0, 6))}
-              placeholder="房间码"
-              aria-label="房间码"
-              data-testid="lobby-code-input"
-            />
-            <button
-              type="button"
-              disabled={codeInput.length !== 6}
-              onClick={() => lobby.joinRoom(codeInput)}
-              data-testid="lobby-join"
-            >
-              加入
+      <div className="sheetpage">
+        <div className="card lobby">
+          <h2>邀请联机</h2>
+          {romName && <p className="lobby-rom">游戏：{romName}</p>}
+          <p className="note">创建房间 → 把链接发给朋友 → 两人各点一次「准备」，即可开局。</p>
+          <div className="lobby-actions">
+            <button type="button" className="btn-play" onClick={lobby.createRoom} data-testid="lobby-create">
+              创建房间
+            </button>
+            <div className="lobby-join">
+              <input
+                value={codeInput}
+                onChange={(event) => setCodeInput(event.target.value.toUpperCase().slice(0, 6))}
+                placeholder="输入房间码"
+                aria-label="房间码"
+                data-testid="lobby-code-input"
+              />
+              <button
+                type="button"
+                className="btn-ghost"
+                disabled={codeInput.length !== 6}
+                onClick={() => lobby.joinRoom(codeInput)}
+                data-testid="lobby-join"
+              >
+                加入
+              </button>
+            </div>
+          </div>
+          <p className="note">双方必须使用同一份 ROM（只比对指纹，不传输内容）。</p>
+          <div className="card-actions">
+            <button type="button" className="btn-ghost" onClick={onBack}>
+              返回
             </button>
           </div>
-        </div>
-        <p className="note">联机要求双方使用**同一份 ROM**（会比对指纹，不传输内容）。</p>
-        <div className="card-actions">
-          <button type="button" className="ghost" onClick={onBack}>
-            返回
-          </button>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="card lobby" data-testid="lobby">
-      <h2>
-        房间 <span className="count">{lobby.roomCode}</span>
-      </h2>
+    <div className="sheetpage" data-testid="lobby">
+      <div className="card lobby">
+        <div className="lobby-head">
+          <h2>
+            房间 <span className="count">{lobby.roomCode}</span>
+          </h2>
+          <DevBadge />
+        </div>
 
-      <div className="lobby-invite">
-        <input readOnly value={lobby.inviteUrl} aria-label="邀请链接" data-testid="lobby-invite" />
-        <button type="button" onClick={() => void copyInvite()} data-testid="lobby-copy">
-          {copied ? '已复制' : '复制邀请链接'}
-        </button>
-      </div>
+        <div className="lobby-invite">
+          <input readOnly value={lobby.inviteUrl} aria-label="邀请链接" data-testid="lobby-invite" />
+          <button
+            type="button"
+            className="btn-play"
+            onClick={() => void copyInvite()}
+            data-testid="lobby-copy"
+          >
+            {copied ? '已复制' : '复制邀请链接'}
+          </button>
+        </div>
 
-      <ul className="lobby-peers">
-        {lobby.peers.map((peer) => {
-          const isSelf = peer.peerId === lobby.peerId
-          const slot = lobby.slots?.[peer.peerId]
-          const ready = Boolean(lobby.ready[peer.peerId])
-          return (
-            <li key={peer.peerId} className={isSelf ? 'self' : ''}>
-              <span className="peer-slot">P{(slot ?? (isSelf ? 0 : 1)) + 1}</span>
-              <span className="peer-name">
-                {peer.displayName}
-                {isSelf ? '（你）' : ''}
-                {isSelf && lobby.isHost ? <span className="peer-host">房主</span> : null}
-              </span>
-              <span
-                className={ready ? 'peer-ready on' : 'peer-ready'}
-                data-testid={`peer-ready-${peer.peerId === lobby.peerId ? 'self' : 'peer'}`}
-              >
-                {ready ? '已准备' : '未准备'}
-              </span>
+        <ul className="lobby-peers">
+          {lobby.peers.map((peer) => {
+            const isSelf = peer.peerId === lobby.peerId
+            const slot = lobby.slots?.[peer.peerId]
+            const ready = Boolean(lobby.ready[peer.peerId])
+            return (
+              <li key={peer.peerId} className={isSelf ? 'self' : ''}>
+                <span className="peer-slot">P{(slot ?? (isSelf ? 0 : 1)) + 1}</span>
+                <span className="peer-name">
+                  {peer.displayName}
+                  {isSelf ? '（你）' : ''}
+                  {isSelf && lobby.isHost ? <span className="peer-host">房主</span> : null}
+                </span>
+                <span
+                  className={ready ? 'peer-ready on' : 'peer-ready'}
+                  data-testid={`peer-ready-${peer.peerId === lobby.peerId ? 'self' : 'peer'}`}
+                >
+                  {ready ? '已准备' : '未准备'}
+                </span>
+              </li>
+            )
+          })}
+          {lobby.peers.length < 2 && (
+            <li className="empty">
+              <span className="peer-slot">P2</span>
+              <span className="peer-name">等待对方加入…</span>
+              <span className="peer-ready">未加入</span>
             </li>
-          )
-        })}
-        {lobby.peers.length < 2 && (
-          <li className="empty">
-            <span className="peer-slot">P2</span>
-            <span className="peer-name">等待对方加入…</span>
-            <span className="peer-ready">未加入</span>
-          </li>
-        )}
-      </ul>
+          )}
+        </ul>
 
-      {/* 下一步提示：大厅最常见的困惑是"我现在该点吗" */}
-      <p className={hint.tone} data-testid="lobby-hint">
-        {hint.text}
-      </p>
-
-      {lobby.message && (
-        <p className="warn" data-testid="lobby-message">
-          {lobby.message}
+        {/* 下一步提示：大厅最常见的困惑是"我现在该点吗" */}
+        <p className={hint.tone} data-testid="lobby-hint">
+          {hint.text}
         </p>
-      )}
 
-      <div className="lobby-actions">
-        <button
-          type="button"
-          className={lobby.selfReady ? 'ready-on' : 'primary'}
-          disabled={lobby.peers.length < 2 || blocked}
-          onClick={() => lobby.setReady(!lobby.selfReady)}
-          data-testid="lobby-ready"
-        >
-          {lobby.selfReady ? '取消准备' : '准备开始'}
-        </button>
-        <button type="button" onClick={lobby.leave} data-testid="lobby-leave">
-          离开房间
-        </button>
+        {lobby.message && (
+          <p className="warn" data-testid="lobby-message">
+            {lobby.message}
+          </p>
+        )}
+
+        <div className="lobby-actions">
+          <button
+            type="button"
+            className={lobby.selfReady ? 'btn-ghost ready-on' : 'btn-play'}
+            disabled={lobby.peers.length < 2 || blocked}
+            onClick={() => lobby.setReady(!lobby.selfReady)}
+            data-testid="lobby-ready"
+          >
+            {lobby.selfReady ? '取消准备' : '准备开始'}
+          </button>
+          <button type="button" className="btn-quiet" onClick={lobby.leave} data-testid="lobby-leave">
+            离开房间
+          </button>
+        </div>
       </div>
     </div>
   )

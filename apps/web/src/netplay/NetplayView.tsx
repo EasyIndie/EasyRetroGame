@@ -23,6 +23,8 @@ import { createRelayTransport, createWebRtcTransport, parseIceServers } from '@e
 import { createBroadcastTransport } from '@erg/transport-broadcast'
 import { loadEmulator } from '../player/loadCore.ts'
 import { Lobby } from './Lobby.tsx'
+import { DevBadge } from '../ui/DevBadge.tsx'
+import { SHOW_METRICS } from '../dev/env.ts'
 import { useLobby } from './useLobby.ts'
 
 export interface NetplayViewProps {
@@ -339,56 +341,71 @@ export function NetplayView(props: NetplayViewProps) {
     }
   }, [])
 
-  if (!lobby.start) return <Lobby lobby={lobby} onBack={props.onExit} />
+  if (!lobby.start) return <Lobby lobby={lobby} onBack={props.onExit} romName={props.rom.name} />
+
+  // 正式版只显示"能不能玩"（同步正常 / 不同步 / 连接中）；帧号、卡顿率、RTT、
+  // 传输类型这些是排障用的，收进开发版。
+  const statusText = live
+    ? describeSession({ ...live, resends: 0, hashesSent: 0, hashesReceived: 0 })
+    : '正在连接…'
 
   return (
-    <div className="player" data-testid="netplay-view">
-      <div className="player-topbar">
-        <div className="player-title">
-          <span className={`badge ${live ? 'live' : ''}`}>{live ? 'LIVE' : 'SYNC'}</span>
+    <div className="stage" data-testid="netplay-view">
+      <div className="stage-bar stage-bar-top">
+        <div className="stage-title">
+          <span className={`status-dot ${live && live.desyncs === 0 ? 'on' : ''}`} aria-hidden="true" />
           <strong>{props.rom.name}</strong>
+          <span className="chip chip-quiet">联机</span>
         </div>
-        <div className="controls-group">
-          <button type="button" onClick={props.onOpenSettings} data-testid="netplay-settings">
+        <div className="stage-actions">
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={props.onOpenSettings}
+            data-testid="netplay-settings"
+          >
             按键设置
           </button>
-          <button type="button" onClick={props.onExit} data-testid="netplay-leave">
+          <button type="button" className="btn-quiet" onClick={props.onExit} data-testid="netplay-leave">
             离开对局
           </button>
         </div>
       </div>
 
-      <div className="screen">
-        <div className="screen-inner">
-          <canvas ref={canvasRef} className="player-canvas" data-testid="netplay-canvas" />
+      <div className="stage-screen">
+        <div className="stage-fit">
+          <canvas ref={canvasRef} className="stage-canvas" data-testid="netplay-canvas" />
         </div>
       </div>
 
-      <div className="sync-bar" data-testid="netplay-sync">
-        <span className={live && live.desyncs === 0 ? 'ok' : 'bad'}>
-          {live
-            ? describeSession({ ...live, resends: 0, hashesSent: 0, hashesReceived: 0 })
-            : '正在建立连接…'}
-        </span>
-        <span>帧 {live?.frame ?? 0}</span>
-        <span>输入延迟 {live?.inputDelay ?? lobby.start.inputDelay} 帧</span>
-        <span>RTT {Math.round(live?.rttMs ?? 0)}ms</span>
-        <span className={live && live.stallRatio > 0.2 ? 'bad' : ''}>
-          卡顿 {Math.round((live?.stallRatio ?? 0) * 100)}%
-        </span>
-        <span className={live && live.desyncs > 0 ? 'bad' : 'ok'}>desync {live?.desyncs ?? 0}</span>
-        <span data-testid="netplay-transport">传输 {runtime.current.transportLabel}</span>
+      <div className="stage-bar stage-bar-bottom stage-sync" data-testid="netplay-sync">
+        <span className={live && live.desyncs === 0 ? 'sync-ok' : 'sync-bad'}>{statusText}</span>
+        {SHOW_METRICS && (
+          <>
+            <span>帧 {live?.frame ?? 0}</span>
+            <span>输入延迟 {live?.inputDelay ?? lobby.start.inputDelay} 帧</span>
+            <span>RTT {Math.round(live?.rttMs ?? 0)}ms</span>
+            <span className={live && live.stallRatio > 0.2 ? 'sync-bad' : ''}>
+              卡顿 {Math.round((live?.stallRatio ?? 0) * 100)}%
+            </span>
+            <span className={live && live.desyncs > 0 ? 'sync-bad' : 'sync-ok'}>
+              desync {live?.desyncs ?? 0}
+            </span>
+            <span data-testid="netplay-transport">传输 {runtime.current.transportLabel}</span>
+            <DevBadge />
+          </>
+        )}
       </div>
 
       {notice && (
-        <p className="hint" data-testid="netplay-notice">
+        <p className="hint stage-note" data-testid="netplay-notice">
           {notice}
         </p>
       )}
 
-      {starting && <p className="hint">正在建立 P2P 连接…</p>}
+      {starting && <p className="hint stage-note">正在连接…</p>}
       {error && (
-        <p className="alert" data-testid="netplay-error">
+        <p className="alert stage-note" data-testid="netplay-error">
           {error}
         </p>
       )}

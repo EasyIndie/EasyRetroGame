@@ -69,6 +69,12 @@ export const steps = [
     command: ['playwright', 'test', '--grep', '@smoke'],
   },
   {
+    id: 'prod-ui',
+    status: 'ready',
+    description: '正式版界面门禁（无「开发」标签 / 无测试入口 / 无运行指标）',
+    command: ['node', 'packages/testkit/tools/check-prod-ui.mjs'],
+  },
+  {
     id: 'perf-budget',
     status: 'pending',
     step: 23,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { computeRomSha1, createRomStore, shortFingerprint, validateRom } from '@erg/rom'
+import { computeRomSha1, createRomStore, validateRom } from '@erg/rom'
 import type { StoredRomMeta } from '@erg/rom'
 import {
   type InputProfile,
@@ -18,7 +18,8 @@ import { InputSettings } from './player/InputSettings.tsx'
 import { NetplayView } from './netplay/NetplayView.tsx'
 import { JoinRoom } from './netplay/JoinRoom.tsx'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
-import { LoadingTestRom } from './dev/LoadingTestRom.tsx'
+import { Home } from './home/Home.tsx'
+import { IS_DEV } from './dev/env.ts'
 
 interface LoadedRom {
   name: string
@@ -49,7 +50,6 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [library, setLibrary] = useState<StoredRomMeta[]>([])
   const [busy, setBusy] = useState(false)
-  const [dragging, setDragging] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [profile, setProfile] = useState<InputProfile>(() => loadProfile())
   const [players, setPlayers] = useState<PlayerCount>(() => loadPlayerCount())
@@ -85,7 +85,11 @@ export function App() {
     setKeyboardPort(port)
     saveKeyboardPort(port)
   }, [])
-  const coreId = useMemo(() => requestedCore(), [])
+  // `?core=mock` 仅供开发/e2e；正式版一律使用真实内核（避免发布版出现伪造画面）
+  const coreId = useMemo(() => {
+    const requested = requestedCore()
+    return requested === 'mock' && !IS_DEV ? 'quicknes' : requested
+  }, [])
   const coreBuildId = useMemo(() => {
     if (coreId === 'mock') return 'mock'
     try {
@@ -269,220 +273,22 @@ export function App() {
   }
 
   return (
-    <main className="landing">
-      <header className="hero">
-        <span className="hero-eyebrow">NES · 浏览器内运行 · 无需插件</span>
-        {roomFromUrl && (
-          <p className="join-banner" data-testid="join-banner">
-            正在加入房间 <strong>{roomFromUrl}</strong>
-            {expectedRomSha1 ? (
-              <>
-                {' '}
-                · 需要 ROM 指纹 <strong>{expectedRomSha1.slice(0, 12)}…</strong>
-                {library.some((meta) => meta.sha1 === expectedRomSha1)
-                  ? '（本机已有，正在进入大厅…）'
-                  : '（本机没有这份 ROM，请拖入同一个文件）'}
-                {!library.some((meta) => meta.sha1 === expectedRomSha1) && (
-                  <span className="join-banner-tip">
-                    把这个 .nes 文件从你的另一台设备传过来即可（隔空投送 / 微信文件传输 / U 盘）——
-                    文件只在你自己的设备之间移动，不经过我们的服务。
-                  </span>
-                )}
-              </>
-            ) : (
-              ' —— 先选择你的 ROM 文件即可进入大厅。'
-            )}
-          </p>
-        )}
-        <h1>
-          拖入你的 ROM，<em>开一局</em>。
-        </h1>
-        <p className="hero-lede">
-          <strong>游戏文件只在你的浏览器里解析，永不上传。</strong>
-          支持单人与邀请联机，内核以 WebAssembly 运行，跨平台行为一致。
-        </p>
-      </header>
-
-      <div className="landing-grid">
-        <section className="card">
-          <h2>游戏库</h2>
-          <section
-            className={`dropzone${dragging ? ' is-dragging' : ''}`}
-            data-testid="rom-dropzone"
-            aria-label="ROM 拖拽区"
-            onDragOver={(event) => {
-              event.preventDefault()
-              setDragging(true)
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event) => {
-              event.preventDefault()
-              setDragging(false)
-              const file = event.dataTransfer.files[0]
-              if (file) void openRom(file)
-            }}
-          >
-            <div className="dropzone-icon" aria-hidden="true">
-              ⤓
-            </div>
-            <strong>把 .nes 文件拖到这里</strong>
-            <span className="dropzone-note">文件不会离开这台设备 · 仅在本地解析与缓存</span>
-            <div className="dropzone-actions">
-              <label className="pick">
-                <span>选择文件</span>
-                <input
-                  type="file"
-                  accept=".nes"
-                  data-testid="rom-input"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0]
-                    if (file) void openRom(file)
-                  }}
-                />
-              </label>
-              <LoadingTestRom disabled={busy} onLoad={(bytes) => void openRom(bytes)} />
-            </div>
-          </section>
-
-          {busy && <p className="hint">处理中…</p>}
-          {error && (
-            <p className="alert" role="alert" data-testid="rom-error">
-              {error}
-            </p>
-          )}
-
-          {library.length > 0 && (
-            <div className="library-list" data-testid="library" style={{ marginTop: 16 }}>
-              <h2>
-                本机 ROM <span className="count">{library.length}</span>
-              </h2>
-              {/* 受邀方：把"邀请要求的这一份"排在最前并标注，避免在库里挑错文件 */}
-              {[...library]
-                .sort((a, b) => (a.sha1 === expectedRomSha1 ? -1 : b.sha1 === expectedRomSha1 ? 1 : 0))
-                .map((meta) => (
-                  <div
-                    className={`library-item${meta.sha1 === expectedRomSha1 ? ' needed' : ''}`}
-                    key={meta.sha1}
-                  >
-                    <button type="button" className="library-play" onClick={() => void openStored(meta)}>
-                      {meta.name}
-                      {meta.sha1 === expectedRomSha1 && (
-                        <span className="needed-badge" data-testid="library-needed">
-                          邀请所需
-                        </span>
-                      )}
-                      <span className="library-meta">
-                        mapper {meta.header.mapper} · {shortFingerprint(meta.sha1)} ·{' '}
-                        {(meta.bytes / 1024).toFixed(0)}KB
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="ghost"
-                      onClick={async () => {
-                        await store?.remove(meta.sha1)
-                        await refreshLibrary()
-                      }}
-                    >
-                      删除
-                    </button>
-                  </div>
-                ))}
-              <div className="library-foot">
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={async () => {
-                    await store?.clear()
-                    await refreshLibrary()
-                  }}
-                >
-                  清空本机缓存
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-
-        <section className="card">
-          <h2>怎么玩</h2>
-          <ul className="controls-list" data-testid="quickhelp">
-            <li className="control-row">
-              <span className="control-label">移动</span>
-              <span className="control-keys">
-                <kbd>W</kbd>
-                <kbd>A</kbd>
-                <kbd>S</kbd>
-                <kbd>D</kbd>
-              </span>
-            </li>
-            <li className="control-row">
-              <span className="control-label">射击 / 跳跃</span>
-              <span className="control-keys">
-                <kbd>J</kbd>
-                <kbd>K</kbd>
-              </span>
-            </li>
-            <li className="control-row">
-              <span className="control-label">连发</span>
-              <span className="control-keys">
-                <kbd>L</kbd>
-                <span className="sep">/</span>
-                <kbd>;</kbd>
-              </span>
-            </li>
-            <li className="control-row">
-              <span className="control-label">开始 / 选择</span>
-              <span className="control-keys">
-                <kbd>I</kbd>
-                <kbd>U</kbd>
-              </span>
-            </li>
-            <li className="control-row">
-              <span className="control-label">手柄</span>
-              <span className="control-keys">
-                <kbd>十字键</kbd>
-                <kbd>A/B</kbd>
-                <kbd>X/Y 连发</kbd>
-                <kbd>Start</kbd>
-              </span>
-            </li>
-          </ul>
-
-          <ul className="tips">
-            <li>习惯右手方向键？设置里可切到「方向键 + Z/X」布局，也可以逐键自定义。</li>
-            <li>双人时另一人请用手柄（同一块键盘只属于一位玩家）。</li>
-            <li>连发频率在设置里可调（10 / 15 / 20 / 30 Hz）。</li>
-          </ul>
-
-          <div className="card-actions">
-            <button type="button" onClick={() => setSettingsOpen(true)} data-testid="open-settings-landing">
-              按键说明与设置
-            </button>
-            <button
-              type="button"
-              disabled={library.length === 0}
-              title={library.length === 0 ? '先拖入一个 ROM' : '创建房间并邀请好友'}
-              onClick={() => {
-                const first = library[0]
-                if (!first) return
-                setNetplayRoom('')
-                void openStored(first)
-              }}
-              data-testid="landing-netplay"
-            >
-              联机开一局
-            </button>
-          </div>
-        </section>
-      </div>
-
+    <>
+      <Home
+        library={library}
+        expectedSha1={expectedRomSha1}
+        busy={busy}
+        error={error}
+        coreId={coreId}
+        onPick={(file) => void openRom(file)}
+        onPlay={(meta) => void openStored(meta)}
+        onNetplay={(meta) => {
+          setNetplayRoom('')
+          void openStored(meta)
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
       {settings}
-
-      <footer className="site-foot" data-testid="build-meta">
-        <span>内核 {coreId} · 帧率以内核上报为准</span>
-        <span>ROM 不出设备 · 无账号 · 无上传接口</span>
-      </footer>
-    </main>
+    </>
   )
 }
