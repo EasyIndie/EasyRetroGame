@@ -19,6 +19,22 @@ pnpm verify     # 单命令全量校验
 局域网必须用 HTTPS：Web Crypto（ROM 指纹）与 AudioWorklet 都要求安全上下文，
 `http://192.168.x.x` 会导致"ROM 校验失败 / 没有声音"。首次访问需在浏览器里信任自签证书。
 
+## 联机（MVP）
+
+```bash
+pnpm --filter @erg/server dev   # 信令服务 :8787（房间 + 信令转发，不接触 ROM/画面）
+pnpm dev:lan                    # 页面 https://<本机IP>:5173
+# 或一条命令起两个：
+pnpm dev:all
+```
+
+流程：房主「联机开一局」→ 创建房间 → 复制邀请链接 → 好友打开链接（**各自提供同一份 ROM**）
+→ 双方「准备开始」→ 开局。HUD 会显示帧号、输入延迟、RTT、卡顿比例与 desync 次数。
+
+- 联机只交换**按键与状态摘要**，不传 ROM、不传画面（服务端也拒绝二进制帧）。
+- 双端 ROM 指纹（SHA-1）与内核构建（`coreBuildId`）必须一致，大厅会直接提示不一致的原因。
+- 本机双标签验收（不需要 WebRTC）：在链接后加 `&transport=broadcast`。
+
 ## 文档
 
 | 文档                         | 内容                                     |

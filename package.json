@@ -29,7 +29,8 @@
     "audio:sim": "node packages/testkit/tools/audio-sim.mjs",
     "audio:tune": "node packages/testkit/tools/audio-sim.mjs --tune",
     "bench:turbo": "node --expose-gc packages/testkit/tools/bench-turbo.mjs",
-    "shots": "node packages/testkit/tools/screenshots.mjs"
+    "shots": "node packages/testkit/tools/screenshots.mjs",
+    "dev:all": "pnpm --parallel --filter @erg/server --filter @erg/web dev:lan"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

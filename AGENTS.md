@@ -12,7 +12,10 @@ packages/emulator-core  libretro core 的 wasm 封装（帧步进/输入/存档/
 packages/av         帧调度、渲染、音频参数基线
 packages/input      手柄位编码（RetroArch 位序，不可改）
 packages/rom        iNES 解析、mapper 白名单、本地存储（不出设备）
-packages/netplay    延迟锁步引擎、时钟同步、desync 检测
+packages/netplay    延迟锁步引擎、会话层、desync 检测
+packages/protocol   消息定义 + 校验（版本化；改动需人类审批）
+packages/hash       可移植同步 SHA-256（前端禁止引 node:crypto）
+packages/transport-webrtc / transport-broadcast  传输实现（同一 Transport 接口）
 packages/transport-webrtc / transport-loopback  传输实现（可互换）
 packages/gamedb     游戏配置知识库（不含 ROM 内容与哈希）
 packages/testkit    headless 运行器、输入脚本、网络仿真（禁止进生产 bundle）
@@ -32,6 +35,9 @@ pnpm verify      # format + lint + typecheck + unit + e2e-smoke(chromium)
 pnpm verify --strict   # M3 之后使用：pending 也算失败
 ERG_E2E_NO_WEBKIT=1 pnpm e2e  # 某台机器未装 webkit 时临时降级
 pnpm dev:lan                  # 局域网调试（HTTPS + 0.0.0.0，勿用于 e2e）
+pnpm --filter @erg/server dev # 信令服务（联机必需，:8787）
+pnpm dev:all                  # 同时起信令 + 局域网页面
+ERG_NETPLAY=1 pnpm e2e        # 含联机用例（需信令服务在跑）
 ```
 
 Playwright 固定 **1.55.0**（1.56 起不支持 macOS 13，见 ADR 0005）。chromium 跑完整浏览器二进制（`channel: 'chromium'`），不需要额外的 headless-shell 下载。
