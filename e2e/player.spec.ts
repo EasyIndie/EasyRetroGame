@@ -238,3 +238,60 @@ test('@smoke 连发频率提高后触发更频繁（按帧计数验证）', asyn
   expect(onRatio).toBeGreaterThan(0.15)
   expect(onRatio).toBeLessThan(0.9)
 })
+
+test('@smoke 改键立即生效，不需要重开游戏', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('load-test-rom').click()
+  await page.getByTestId('start').click()
+
+  // 默认键位：J = B（bit0）
+  await page.keyboard.down('KeyJ')
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () => (globalThis as never as { __ergInput?: { applied: number[] } }).__ergInput?.applied[0] ?? 0,
+      ),
+    )
+    .toBeGreaterThan(0)
+  await page.keyboard.up('KeyJ')
+
+  const framesBefore = await page.evaluate(
+    () => (globalThis as never as { __ergInput?: { frame: number } }).__ergInput?.frame ?? 0,
+  )
+
+  // 把 B 从 J 改到 U（不刷新页面）
+  await page.getByTestId('open-settings').click()
+  await page.getByTestId('rebind-b').click()
+  await page.keyboard.press('KeyU')
+  await page.getByTestId('input-settings-close').click()
+
+  // 键位已经换了：U 生效、J 不再生效
+  await page.keyboard.down('KeyU')
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () => (globalThis as never as { __ergInput?: { applied: number[] } }).__ergInput?.applied[0] ?? 0,
+      ),
+    )
+    .toBeGreaterThan(0)
+  await page.keyboard.up('KeyU')
+  await page.waitForTimeout(120)
+  const afterRelease = await page.evaluate(
+    () => (globalThis as never as { __ergInput?: { applied: number[] } }).__ergInput?.applied[0] ?? 0,
+  )
+  expect(afterRelease).toBe(0)
+
+  await page.keyboard.down('KeyJ')
+  await page.waitForTimeout(120)
+  const withOldKey = await page.evaluate(
+    () => (globalThis as never as { __ergInput?: { applied: number[] } }).__ergInput?.applied[0] ?? 0,
+  )
+  expect(withOldKey).toBe(0)
+  await page.keyboard.up('KeyJ')
+
+  // 帧号继续增长 = 内核没有被重建/重载 ROM
+  const framesAfter = await page.evaluate(
+    () => (globalThis as never as { __ergInput?: { frame: number } }).__ergInput?.frame ?? 0,
+  )
+  expect(framesAfter).toBeGreaterThan(framesBefore)
+})

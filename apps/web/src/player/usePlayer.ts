@@ -42,6 +42,8 @@ export interface UsePlayerOptions {
   keyboardPort: KeyboardPort
   /** 连发频率（Hz）；由 turboConfigFromHz 换算成帧节奏 */
   turboHz: number
+  /** 设置面板是否打开：打开时不要让游戏同时吃掉按键（改键时会被自己按的键带跑） */
+  settingsOpen?: boolean
   /** 联机会话（存在时由它驱动帧推进与输入） */
   netplay?: {
     pump(): boolean
@@ -190,7 +192,9 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         state.clock = new FrameClock({ fps: av.fps || 60 })
         state.samplesPerFrame = (av.sampleRate || 48_000) / (av.fps || 60)
         state.keyboard = new KeyboardState(options.profile)
-        state.detach = attachKeyboard(state.keyboard, globalThis as unknown as never)
+        state.detach = attachKeyboard(state.keyboard, globalThis as unknown as never, {
+          enabled: () => !settingsOpenRef.current,
+        })
         state.fpsCounter = { frames: 0, since: performance.now() }
         setStatus('ready')
       } catch (bootError) {
@@ -227,12 +231,36 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         audioError: undefined,
       }
     }
-  }, [options.coreId, options.rom, options.profile])
+    // 注意：这里**不能**把 options.profile 放进依赖。
+    // 否则在设置面板里改一个键位就会重建内核、重载 ROM —— 表现为"改键后必须重开游戏"。
+  }, [options.coreId, options.rom])
+
+  // 改键只换绑定，不重建内核（键盘是"某个玩家的设备"，换的是映射表）
+  useEffect(() => {
+    runtime.current.keyboard?.setProfile(options.profile)
+  }, [options.profile])
 
   // 连发频率变化只需换配置对象，不需要重建内核
   useEffect(() => {
     runtime.current.turboOptions = turboConfigFromHz(options.turboHz)
   }, [options.turboHz])
+
+  const settingsOpenRef = useRef(options.settingsOpen ?? false)
+  useEffect(() => {
+    settingsOpenRef.current = options.settingsOpen ?? false
+    if (settingsOpenRef.current) runtime.current.keyboard?.reset()
+  }, [options.settingsOpen])
+
+  // 人数与键盘端口同样走 ref：tick 是长生命周期的闭包，
+  // 直接读 props 会一直用初始值（改了设置没反应，必须重开才生效）。
+  const playersRef = useRef(options.players)
+  const keyboardPortRef = useRef(options.keyboardPort)
+  useEffect(() => {
+    playersRef.current = options.players
+  }, [options.players])
+  useEffect(() => {
+    keyboardPortRef.current = options.keyboardPort
+  }, [options.keyboardPort])
 
   const tick = () => {
     const state = runtime.current
@@ -320,8 +348,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       const [port0, port1] = resolveInput({
         keyboard: state.keyboard?.bits() ?? 0,
         gamepads: pollGamepads(() => navigator.getGamepads?.() ?? []),
-        players: options.players,
-        keyboardPort: options.keyboardPort,
+        players: playersRef.current,
+        keyboardPort: keyboardPortRef.current,
       })
       // 连发在输入层展开成普通按键脉冲（与内核无关，跨内核行为一致）
       // 预计算的 config 对象：每帧复用，避免在热路径上分配对象

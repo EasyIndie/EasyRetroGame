@@ -12,6 +12,8 @@ export interface PlayerViewProps {
   players: PlayerCount
   keyboardPort: KeyboardPort
   turboHz: number
+  /** 设置面板是否打开（打开时游戏不接管按键） */
+  settingsOpen?: boolean
   onExit(): void
   onOpenSettings(): void
 }
@@ -28,6 +30,7 @@ export function PlayerView(props: PlayerViewProps) {
     players: props.players,
     keyboardPort: props.keyboardPort,
     turboHz: props.turboHz,
+    settingsOpen: props.settingsOpen ?? false,
   })
 
   const [hudExpanded, setHudExpanded] = useState(false)

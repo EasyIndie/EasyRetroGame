@@ -220,6 +220,7 @@ export function App() {
     return (
       <>
         <PlayerView
+          settingsOpen={settingsOpen}
           coreId={coreId}
           rom={loaded.bytes}
           romName={loaded.name}
