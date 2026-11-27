@@ -4,7 +4,7 @@
  * 设计原因见 `audio-buffer.ts` 顶部注释：所有可能出 bug 的数学都在可测试的纯函数里，
  * worklet 里只有几十行"搬运"代码。
  */
-import { AudioRingBuffer, StreamResampler, int16ToFloat32 } from './audio-buffer.ts'
+import { AudioRingBuffer, StreamResampler, int16ToFloat32, padWithSilence } from './audio-buffer.ts'
 
 export interface AudioPlayerStats {
   level: number
@@ -57,6 +57,8 @@ export interface AudioPlayer {
   push(chunk: Int16Array): void
   /** 每个视频帧调用一次；framesEmulated 表示本次实际跑了多少帧模拟 */
   pump(framesEmulated?: number): void
+  /** 一次性把 worklet 队列修剪回目标水位（切换节拍模式时用，避免历史积压残留） */
+  trimToTarget(): void
   /** 立刻静音：暂停时调用，避免缓冲里剩余的声音继续播完 */
   pause(): void
   /** 从暂停恢复：清空状态并重新预填水位 */
@@ -139,6 +141,9 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
    * 现在按 videoFps / 实测fps 精确重采样，把"多产出的"直接从采样数上压掉。
    */
   let measuredFps = videoFps
+  /** 按墙钟累积"应推送但还没推"的输出帧数 */
+  let framesDue = 0
+  let lastPumpMs = 0
   /**
    * 帧率测量用**固定窗口（1 秒）**，而不是逐帧 EMA。
    * rAF 的单帧间隔抖动很大（14~20ms），逐帧 EMA 会让 measuredFps 在 59~62 之间乱跳，
@@ -190,14 +195,9 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
     pump(framesEmulated = 1) {
       stats.pumpCalls += 1
       const nowMs = performance.now()
-
-      // ── 内容驱动：推多少完全由"内核产出了多少音频"决定 ──
-      // 历史教训（三种做法都试过，只有这个正确）：
-      //   a) 按"模拟帧数"推   → 模拟帧率抖动直接变成产出速率抖动，队列随机游走；
-      //   b) 按"墙钟"推满量   → 模拟慢于 60fps 时每秒约 7% 是补的静音，听感沙沙/断续；
-      //   c) 按"worklet 上报"推 → 上报有延迟，导致反复误丢帧。
-      // 现在：内容驱动 + 音频驱动节拍（framesFromAudioClock）保证产出/消费速率匹配。
-      // 环形缓冲只做两件事：吸收突发、以及在真的积压时丢掉最旧的。
+      if (lastPumpMs === 0) lastPumpMs = nowMs
+      const dtMs = Math.min(Math.max(nowMs - lastPumpMs, 0), 250)
+      lastPumpMs = nowMs
 
       if (windowStartMs === 0) windowStartMs = nowMs
       windowFrames += framesEmulated
@@ -225,39 +225,58 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       stats.queueLatencyMs = (queuedEstimate / options.sampleRate) * 1000
       stats.totalLatencyMs = stats.queueLatencyMs + stats.outputLatencyMs
 
-      // ── 推送"内核真实产出的音频"，**不补静音、不按墙钟凑量** ──
-      // 反面教训：之前为了"让队列水位恒定"而按墙钟推满 due 帧、不足补静音。
-      // 但模拟实际只有 56fps 时，内核每秒只产出 44,800 采样，硬推 48,000 就意味着
-      // 每秒约 7% 是插入的静音 → 听感是持续的沙沙声/断续（用户实测反馈"声音异常"）。
-      // 正确做法：推多少完全由内核产出决定；产出与消费的速率匹配交给**音频驱动节拍**
-      // （framesFromAudioClock：模拟帧数跟着设备已播放量走），从而天然平衡。
+      // ── 核心：把"内核产出的采样率"重采样到"设备采样率"，并按墙钟定量推送 ──
+      //
+      // 为什么必须这样做（三版都踩过）：
+      //   · 内核每帧固定产出 sampleRate/videoFps 个采样，但真实模拟帧率是 60~68fps 之间抖动，
+      //     于是内容速率 ≈ 48,000~54,000/s，而设备恒定消费 48,000/s。
+      //   · 直接推内容 → 队列一路涨到上限 → 每帧丢一点 → 沙沙声。
+      //   · 按墙钟推但不足补静音 → 模拟偏慢时每秒 7% 是静音 → 断续声。
+      // 正确解：ratio = 内容速率 / 设备速率 的倒数，即 videoFps / 实测fps。
+      //   每个 tick 只为"墙钟经过的时间"产出 48,000×dt 个输出采样，
+      //   为此消费 inputFrames = 输出量 / ratio 个输入采样（重采样器负责插值，音调微变但连续）。
+      //   这样输出速率严格等于消费速率 → 队列恒定；内容不丢不补 → 没有沙沙/断续。
+      framesDue += (options.sampleRate * dtMs) / 1000
+      const due = Math.floor(framesDue)
+      if (due <= 0) return
+      framesDue -= due
+
+      const ratio = Math.min(1.1, Math.max(0.9, videoFps / (measuredFps || videoFps)))
+      stats.rate = ratio
+      stats.sampleRateRatio = ratio
+      const inputNeeded = Math.max(1, Math.round(due / ratio))
+
       const available = ring.level
-      if (available === 0) {
-        stats.shortages += 1
-        stats.underruns = workletUnderruns
-        stats.contextState = context.state
-        return
-      }
-      // 一次最多取 4 帧的量，避免偶尔的大突发把队列顶高
-      const want = Math.min(available, Math.round((options.sampleRate / videoFps) * 4))
-      if (scratch.length < want * 2) scratch = new Int16Array(want * 2)
-      const got = ring.read(scratch, want)
-      if (got === 0) return
+      const take = Math.min(inputNeeded, available)
+      if (take < inputNeeded) stats.shortages += 1 // 内核产出跟不上（机器太慢），会补一小段静音
 
-      const input = got === want ? scratch : scratch.subarray(0, got * 2)
-      const output = resampler.process(input, 1)
-      if (output.length === 0) return
+      if (scratch.length < Math.max(take, 1) * 2) scratch = new Int16Array(Math.max(take, 1) * 2)
+      const got = take > 0 ? ring.read(scratch, take) : 0
+      const input: Int16Array = got === take && got > 0 ? scratch : scratch.subarray(0, Math.max(0, got * 2))
+      const resampled: Float32Array | Int16Array =
+        got > 0 ? resampler.process(input, ratio) : new Int16Array(0)
+      const converted =
+        resampled instanceof Float32Array ? resampled : int16ToFloat32(resampled, floatScratch)
+      // 严格补齐/裁剪到 due：输出速率恒等于设备消费速率是"队列不漂"的唯一保证
+      const floats = padWithSilence(converted, due)
+      if (floatScratch.length < due * 2) floatScratch = new Float32Array(due * 2)
 
-      if (floatScratch.length < output.length) floatScratch = new Float32Array(output.length)
-      const floats = int16ToFloat32(output, floatScratch)
-      // 不 transfer：postMessage 自行拷贝，避免把内部 scratch detach（会导致静音）
       node.port.postMessage({ type: 'push', samples: floats })
       stats.chunksSent += 1
-      stats.producedFrames += output.length / 2
-      stats.rate = 1
-      stats.sampleRateRatio = 1
+      stats.producedFrames += due
       stats.underruns = workletUnderruns
       stats.contextState = context.state
+    },
+
+    trimToTarget() {
+      const excess = Math.max(0, workletQueuedFrames - targetLevelFrames)
+      if (excess > 0) {
+        node.port.postMessage({ type: 'skip', frames: excess })
+        stats.droppedFrames += excess
+        stats.resyncs += 1
+        workletQueuedFrames = targetLevelFrames
+      }
+      ring.clear()
     },
 
     pause() {

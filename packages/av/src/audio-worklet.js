@@ -16,7 +16,7 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
     this.callbacks = 0
     this.played = 0
     this.paused = false
-    this.maxQueuedFrames = 96000
+    this.maxQueuedFrames = 24000
     this.port.onmessage = (event) => {
       const data = event.data
       if (data?.type === 'push' && data.samples instanceof Float32Array) {
@@ -25,7 +25,7 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
         this.received += data.samples.length / 2
         // 兜底：队列上限（默认 2 秒）。若音频线程因设备问题长时间不消费，
         // 这里主动丢最旧的，避免内存无限增长（headless 环境下实测会涨到几秒）。
-        const maxQueued = this.maxQueuedFrames || 96000
+        const maxQueued = this.maxQueuedFrames || 24000
         let queued = this.available()
         if (queued > maxQueued) this.skip(queued - maxQueued)
       } else if (data?.type === 'reset') {
@@ -42,7 +42,7 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
         this.offset = 0
       } else if (data?.type === 'resume') {
         this.paused = false
-        this.maxQueuedFrames = 96000
+        this.maxQueuedFrames = 24000
       }
     }
   }

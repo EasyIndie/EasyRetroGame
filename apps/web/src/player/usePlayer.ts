@@ -105,9 +105,10 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioDrivenFrames: number
     samplesPerFrame: number
     pacing: 'audio' | 'clock'
-    /** 音频时钟守卫：上次采样的 played 值与时间，用于判断时钟是否实时 */
-    lastPlayed: number
-    lastPlayedAt: number
+    /** 音频时钟守卫：窗口累计的 played 增量与耗时（窗口太小会被上报锯齿骗到） */
+    guardPlayedBase: number
+    guardStartedAt: number
+    clockTrusted: boolean
     stage: { emulate: number[]; render: number[]; audio: number[] }
     detach?: () => void
     raf: number | undefined
@@ -122,8 +123,9 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioDrivenFrames: 0,
     samplesPerFrame: 0,
     pacing: 'clock',
-    lastPlayed: 0,
-    lastPlayedAt: 0,
+    guardPlayedBase: -1,
+    guardStartedAt: 0,
+    clockTrusted: true,
     running: false,
     lastFrameMs: [],
     fpsCounter: { frames: 0, since: 0 },
@@ -190,8 +192,9 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         audioDrivenFrames: 0,
         samplesPerFrame: 0,
         pacing: 'clock',
-        lastPlayed: 0,
-        lastPlayedAt: 0,
+        guardPlayedBase: -1,
+        guardStartedAt: 0,
+        clockTrusted: true,
         running: false,
         lastFrameMs: [],
         fpsCounter: { frames: 0, since: 0 },
@@ -211,22 +214,31 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     let frames: number
     // 音频时钟守卫：headless / 虚拟音频驱动下 played 可能不按实时增长，
     // 用假时钟驱动模拟会让 FPS 暴涨、队列失控，此时必须回落墙钟。
-    let clockTrusted = true
+    // 守卫必须用**窗口测量**：worklet 每约 21ms 才上报一次 played，
+    // 若每个 rAF（16ms）都比较一次，相邻两次可能读到同一个值（比值 0）或跳两个值（比值 2）
+    // → 判定随机失败 → 永久回落墙钟 → 多产 1.2% 音频 → 顶到上限后持续丢弃（沙沙声）。
+    let clockTrusted = state.clockTrusted
     if (audio) {
-      if (state.lastPlayedAt > 0) {
-        clockTrusted = isAudioClockTrustworthy({
-          playedDelta: audio.stats.playedFrames - state.lastPlayed,
-          elapsedMs: now - state.lastPlayedAt,
+      const played = audio.stats.playedFrames
+      if (state.guardPlayedBase < 0) {
+        state.guardPlayedBase = played
+        state.guardStartedAt = now
+      } else if (now - state.guardStartedAt >= 800) {
+        // 迟滞（hysteresis）：进入可信要求 ±15%，掉出可信要求 ±30%。
+        // 单阈值会让节拍模式在边界反复横跳，每次切换都要重新对齐 → 画面/声音一顿一顿的。
+        const trusted = isAudioClockTrustworthy({
+          playedDelta: played - state.guardPlayedBase,
+          elapsedMs: now - state.guardStartedAt,
           sampleRate: audio.stats.sampleRate ?? 48_000,
-          // 收紧到 ±5%：真实声卡与标称采样率的偏差远小于 1%，
-          // 而在 headless/虚拟音频驱动里 worklet 可能快/慢 5%~30% 地跑。
-          // 放宽会让假时钟驱动模拟 → FPS 虚高、队列失控（实测就是如此）。
-          tolerance: 0.05,
+          tolerance: state.clockTrusted ? 0.3 : 0.15,
         })
+        if (trusted !== state.clockTrusted) state.clockTrusted = trusted
+        clockTrusted = state.clockTrusted
+        state.guardPlayedBase = played
+        state.guardStartedAt = now
       }
-      state.lastPlayed = audio.stats.playedFrames
-      state.lastPlayedAt = now
     }
+    const wasAudioPacing = state.pacing === 'audio'
     const useAudioPacing =
       audio !== undefined &&
       clockTrusted &&
@@ -235,6 +247,14 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         samplesPerFrame: state.samplesPerFrame,
       })
     state.pacing = useAudioPacing ? 'audio' : 'clock'
+    if (useAudioPacing && !wasAudioPacing) {
+      // 从墙钟切到音频驱动：把历史积压一次性修剪回目标水位，之后靠节拍自动平衡
+      audio?.trimToTarget()
+      state.audioDrivenFrames = initialFramesDone(
+        audio?.stats.playedFrames ?? 0,
+        state.samplesPerFrame || 800,
+      )
+    }
     if (audio && useAudioPacing) {
       // ── 音频驱动节拍（audio-driven pacing）──
       // 设备已消费 playedFrames 个采样，那么"此刻应该模拟到第 playedFrames/samplesPerFrame 帧"。
@@ -406,8 +426,15 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     state.running = false
     if (state.raf) cancelAnimationFrame(state.raf)
     state.raf = undefined
-    // 必须通知音频立刻停声，否则缓冲里剩余的 33ms 音频会继续播完（"暂停了还在响"）
+    // 必须通知音频立刻停声，否则缓冲里剩余的音频会继续播完（"暂停了还在响"）
     state.audio?.pause()
+    state.audio?.trimToTarget()
+    state.turboFrame = 0
+    // 暂停期间把音频时钟的守卫窗口作废，恢复后重新建立，避免用"暂停期间的空档"误判
+    state.guardPlayedBase = -1
+    state.guardStartedAt = 0
+    // 暂停期间不再 pump，把延迟读数归零，避免 HUD 停在一个旧数字上误导排查
+    setHud((previous) => ({ ...previous, audioLatencyMs: 0, audioQueueMs: 0 }))
     setStatus('paused')
   }
 
@@ -416,7 +443,17 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     if (state.running) return
     state.clock?.reset()
     state.running = true
-    void state.audio?.resume()
+    // 先让音频就绪并预填，再开始推进，避免"恢复瞬间帧已在跑而音频还没填满"
+    void state.audio?.resume().then(() => {
+      const audio = runtime.current.audio
+      if (audio) {
+        runtime.current.audioDrivenFrames = initialFramesDone(
+          audio.stats.playedFrames,
+          runtime.current.samplesPerFrame || 800,
+        )
+      }
+    })
+    runtime.current.clock?.reset(performance.now())
     setStatus('playing')
     state.raf = requestAnimationFrame(tick)
   }
