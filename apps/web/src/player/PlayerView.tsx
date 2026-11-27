@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { InputProfile, KeyboardPort, PlayerCount } from '@erg/input'
 import { usePlayer } from './usePlayer.ts'
 import { Hud } from './Hud.tsx'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
+import { FullscreenToggle } from '../ui/FullscreenToggle.tsx'
 import { SHOW_METRICS, SHOW_TEST_TOOLS } from '../dev/env.ts'
 
 export interface PlayerViewProps {
@@ -45,18 +46,20 @@ export function PlayerView(props: PlayerViewProps) {
     settingsOpen: props.settingsOpen ?? false,
   })
 
+  const stageRef = useRef<HTMLDivElement | null>(null)
   const [hudExpanded, setHudExpanded] = useState(false)
   const playing = player.status === 'playing'
   const paused = player.status === 'paused'
 
   return (
-    <div className="stage" data-testid="player">
+    <div className="stage" data-testid="player" ref={stageRef}>
       <div className="stage-bar stage-bar-top">
         <div className="stage-title">
           <span className={`status-dot ${playing ? 'on' : ''}`} aria-hidden="true" />
           <strong title={romName}>{romName}</strong>
         </div>
         <div className="stage-actions">
+          <FullscreenToggle getTarget={() => stageRef.current} shortcut={!props.settingsOpen} />
           <ThemeToggle />
           {paused ? (
             <button

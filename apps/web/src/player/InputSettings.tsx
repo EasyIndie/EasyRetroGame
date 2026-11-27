@@ -295,37 +295,55 @@ export function InputSettings(props: InputSettingsProps) {
             </p>
           </section>
 
-          {/* 手柄 */}
+          {/* 手柄：一行一个功能，避免"A B Y X"糊在一起看不出对应关系 */}
           <section className="settings-section">
             <h3>手柄（免配置）</h3>
-            <ul className="bindings">
+            <ul className="bindings" data-testid="gamepad-map">
               <li>
                 <span className="binding-name">方向</span>
                 <span className="binding-keys">
                   <kbd>十字键</kbd>
+                  <em>或</em>
                   <kbd>左摇杆</kbd>
                 </span>
               </li>
               <li>
-                <span className="binding-name">跳跃 / 射击</span>
+                <span className="binding-name">射击</span>
                 <span className="binding-keys">
-                  <kbd>A</kbd>
                   <kbd>B</kbd>
-                  <kbd>Y</kbd>
+                  <em>或</em>
                   <kbd>X</kbd>
                 </span>
               </li>
               <li>
-                <span className="binding-name">开始 / 选择</span>
+                <span className="binding-name">跳跃</span>
+                <span className="binding-keys">
+                  <kbd>A</kbd>
+                  <em>或</em>
+                  <kbd>Y</kbd>
+                </span>
+              </li>
+              <li>
+                <span className="binding-name">连射</span>
+                <span className="binding-keys">
+                  <kbd>X</kbd>
+                  <em>（按住即连发）</em>
+                </span>
+              </li>
+              <li>
+                <span className="binding-name">开始</span>
                 <span className="binding-keys">
                   <kbd>Start</kbd>
+                </span>
+              </li>
+              <li>
+                <span className="binding-name">选择</span>
+                <span className="binding-keys">
                   <kbd>Back</kbd>
                 </span>
               </li>
             </ul>
-            <p className="note">
-              手柄按插入顺序分配：第一支 = 玩家 1，第二支 = 玩家 2。双人请用两支手柄，而不是两个人挤一块键盘。
-            </p>
+            <p className="note">双人请用两支手柄（同一块键盘只归一位玩家）。</p>
           </section>
         </div>
 

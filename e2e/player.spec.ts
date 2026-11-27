@@ -271,6 +271,29 @@ test('@smoke 连发频率提高后触发更频繁（按帧计数验证）', asyn
   expect(onRatio).toBeLessThan(0.85)
 })
 
+/**
+ * 回归：键位提示必须是"一个功能一组"。
+ * 曾经把连发(x/y)和开始/选择合并成一组，渲染成 `L ; 连发`、`I U 开始`，
+ * 两组键共用一个标签，用户看不出哪个键对应哪个功能。
+ */
+test('@smoke 键位提示按功能分组，不把多个功能挤进一个标签', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await startWithTestRom(page)
+  await page.getByTestId('start').click()
+
+  const hint = page.getByTestId('key-hints')
+  await expect(hint.getByTestId('hint-移动')).toContainText('W')
+  await expect(hint.getByTestId('hint-射击')).toContainText('J')
+  await expect(hint.getByTestId('hint-跳跃')).toContainText('K')
+  // 连射 / 连跳 是两个功能，必须各自成组
+  await expect(hint.getByTestId('hint-连射')).toContainText('L')
+  await expect(hint.getByTestId('hint-连跳')).toContainText(';')
+  // 开始 / 选择 同理（以前合并成"开始"，且 U 被塞进同组）
+  await expect(hint.getByTestId('hint-开始')).toContainText('I')
+  await expect(hint.getByTestId('hint-开始')).not.toContainText('U')
+  await expect(hint.getByTestId('hint-选择')).toContainText('U')
+})
+
 test('@smoke 改键立即生效，不需要重开游戏', async ({ page }) => {
   await page.goto('/?core=mock')
   await startWithTestRom(page)
@@ -452,4 +475,42 @@ test('@smoke 选中亮色后，首帧之前就应用主题（无暗色闪烁）'
 
   const theme = await page.evaluate(() => document.documentElement.dataset.theme)
   expect(theme).toBe('light')
+})
+
+test('@smoke 全屏：可进入/退出，栏位仍可见（不会进得去出不来）', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await startWithTestRom(page)
+  await page.getByTestId('start').click()
+  await expect(page.getByTestId('hud-status')).toHaveText('playing')
+
+  const toggle = page.getByTestId('fullscreen-toggle')
+  await expect(toggle).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-label', '全屏')
+
+  await toggle.click()
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBe('stage')
+  // 全屏后仍然能暂停/退出：按钮不能跟着消失
+  await expect(toggle).toHaveAttribute('aria-label', '退出全屏')
+  await expect(page.getByTestId('pause')).toBeVisible()
+  await expect(page.getByTestId('exit')).toBeVisible()
+
+  await toggle.click()
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBeNull()
+})
+
+test('@smoke 全屏快捷键 F 生效，但设置面板打开时不触发', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await startWithTestRom(page)
+  await page.getByTestId('start').click()
+
+  await page.getByTestId('open-settings').click()
+  await page.keyboard.press('KeyF')
+  await page.waitForTimeout(200)
+  expect(await page.evaluate(() => document.fullscreenElement)).toBeNull()
+
+  await page.getByTestId('input-settings-close').click()
+  await page.keyboard.press('KeyF')
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBe('stage')
+  await page.keyboard.press('KeyF')
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBeNull()
 })

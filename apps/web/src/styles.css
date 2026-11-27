@@ -2127,8 +2127,8 @@ input[type='file'] {
     padding: 8px 8px 10px;
   }
 
-  /* 手机底栏放不下五组：保留移动/射击/跳跃，隐藏连发与开始 */
-  .stage-hint span:nth-child(n + 4) {
+  /* 手机底栏放不下七组：保留移动/射击/跳跃，其余隐藏（设置里可看全） */
+  .stage-hint > .hint-group:nth-child(n + 4) {
     display: none;
   }
 
@@ -2625,3 +2625,114 @@ button:disabled,
     justify-self: stretch;
   }
 }
+
+/* ---------- 键位提示：每个功能独立一组，组间用分隔符 ---------- */
+
+.hint-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.hint-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.hint-label {
+  color: var(--muted);
+}
+
+/* 组与组之间加一条淡分隔：否则 "L ; 连射  I 开始" 会糊成一片 */
+.stage-hint .hint-group + .hint-group::before,
+.kb-summary .hint-group + .hint-group::before {
+  content: '';
+  width: 1px;
+  height: 12px;
+  margin-right: 4px;
+  background: var(--border-strong);
+  opacity: 0.8;
+}
+
+.stage-hint .hint-group {
+  gap: 4px;
+}
+
+.stage-hint .hint-off em,
+.kb-summary .hint-off em {
+  color: var(--muted);
+  font-style: normal;
+  opacity: 0.75;
+  font-size: 10.5px;
+}
+
+/* 设置里的手柄映射：一行一个功能，"或" 用弱化文字 */
+.bindings .binding-keys em {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-style: normal;
+}
+
+/* 状态条相邻指标之间加分隔点：
+   "帧 2007 输入延迟 2 帧 RTT 14ms" 连读会分不清哪个数字属于哪一项。 */
+.stage-sync > span + span::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--border-strong);
+}
+
+.stage-sync > span {
+  white-space: nowrap;
+}
+
+/* 顶/底栏默认 space-between，状态条里那样会把每个指标摊得老远、分隔点看着像孤立符号 */
+.stage-sync {
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+.stage-sync > span + span {
+  margin-left: 8px;
+}
+
+.stage-sync > .dev-badge {
+  margin-left: auto;
+}
+
+/* ---------- 全屏 ---------- */
+
+/* 整块 .stage 进入全屏：栏位保留（否则玩家找不到退出），画面吃掉多余空间 */
+.stage:fullscreen {
+  padding: 0;
+  gap: 0;
+  background: var(--bg);
+}
+
+.stage:fullscreen .stage-bar-top {
+  border-radius: 0;
+  border-width: 0 0 1px;
+  background: var(--bar-bg);
+}
+
+.stage:fullscreen .stage-bar-bottom {
+  border-radius: 0;
+  border-width: 1px 0 0;
+}
+
+.stage:fullscreen .stage-screen {
+  border-radius: 0;
+  border-width: 0;
+}
+
+.stage:fullscreen .stage-fit {
+  inset: 0;
+}
+
+/* 开发版指标面板在全屏下收起，避免挤压画面（需要时先退出全屏） */
+.stage:fullscreen .hud {
+  display: none;
+}
+
+/* 全屏下键位提示保留：正打着的时候最需要它；空间不够时由窄屏规则自己收敛 */

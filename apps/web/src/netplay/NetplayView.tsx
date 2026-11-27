@@ -26,6 +26,7 @@ import { Lobby } from './Lobby.tsx'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
+import { FullscreenToggle } from '../ui/FullscreenToggle.tsx'
 import { SHOW_METRICS } from '../dev/env.ts'
 import { useLobby } from './useLobby.ts'
 
@@ -70,6 +71,7 @@ export function NetplayView(props: NetplayViewProps) {
   })
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
   // 连发与"设置面板是否打开"都用 ref 读取最新值：
   // 放进主 effect 的依赖里会导致改一个键位就 dispose 整个对局（联机中途崩局）。
   const turboRef = useRef(turboConfigFromHz(props.turboHz))
@@ -352,7 +354,7 @@ export function NetplayView(props: NetplayViewProps) {
     : '正在连接…'
 
   return (
-    <div className="stage" data-testid="netplay-view">
+    <div className="stage" data-testid="netplay-view" ref={stageRef}>
       <div className="stage-bar stage-bar-top">
         <div className="stage-title">
           <span className={`status-dot ${live && live.desyncs === 0 ? 'on' : ''}`} aria-hidden="true" />
@@ -360,6 +362,7 @@ export function NetplayView(props: NetplayViewProps) {
           <span className="chip chip-quiet">联机</span>
         </div>
         <div className="stage-actions">
+          <FullscreenToggle getTarget={() => stageRef.current} shortcut={!props.settingsOpen} />
           <ThemeToggle />
           <button
             type="button"
@@ -409,7 +412,7 @@ export function NetplayView(props: NetplayViewProps) {
               卡顿 {Math.round((live?.stallRatio ?? 0) * 100)}%
             </span>
             <span className={live && live.desyncs > 0 ? 'sync-bad' : 'sync-ok'}>
-              desync {live?.desyncs ?? 0}
+              不同步 {live?.desyncs ?? 0}
             </span>
             <span data-testid="netplay-transport">传输 {runtime.current.transportLabel}</span>
             <DevBadge />
