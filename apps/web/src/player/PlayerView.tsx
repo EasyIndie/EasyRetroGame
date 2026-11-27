@@ -59,8 +59,17 @@ export function PlayerView(props: PlayerViewProps) {
         <div className="stage-actions">
           <ThemeToggle />
           {paused ? (
-            <button type="button" className="btn-go" onClick={player.resume} data-testid="resume-top">
-              继续
+            <button
+              type="button"
+              className="btn-go"
+              onClick={player.resume}
+              data-testid="resume-top"
+              aria-label="继续"
+            >
+              <span className="btn-icon" aria-hidden="true">
+                ▶
+              </span>
+              <span className="btn-label">继续</span>
             </button>
           ) : (
             <button
@@ -69,31 +78,55 @@ export function PlayerView(props: PlayerViewProps) {
               onClick={player.pause}
               disabled={!playing}
               data-testid="pause"
+              aria-label="暂停"
             >
-              暂停
+              <span className="btn-icon" aria-hidden="true">
+                ⏸
+              </span>
+              <span className="btn-label">暂停</span>
             </button>
           )}
-          <button type="button" className="btn-ghost" onClick={onOpenSettings} data-testid="open-settings">
-            按键设置
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={onOpenSettings}
+            data-testid="open-settings"
+            aria-label="按键设置"
+          >
+            <span className="btn-icon" aria-hidden="true">
+              ⌨
+            </span>
+            <span className="btn-label">按键设置</span>
           </button>
           <button
             type="button"
             className="btn-ghost"
             onClick={() => player.setMuted(!player.muted)}
             data-testid="mute"
+            aria-label={player.muted ? '开声音' : '静音'}
           >
-            {player.muted ? '开声音' : '静音'}
+            <span className="btn-icon" aria-hidden="true">
+              {player.muted ? '🔇' : '🔊'}
+            </span>
+            <span className="btn-label">{player.muted ? '开声音' : '静音'}</span>
           </button>
           <button
             type="button"
             className="btn-ghost act-secondary"
             onClick={player.reset}
             data-testid="reset"
+            aria-label="重置"
           >
-            重置
+            <span className="btn-icon" aria-hidden="true">
+              ⟲
+            </span>
+            <span className="btn-label">重置</span>
           </button>
-          <button type="button" className="btn-quiet" onClick={onExit} data-testid="exit">
-            退出
+          <button type="button" className="btn-quiet" onClick={onExit} data-testid="exit" aria-label="退出">
+            <span className="btn-icon" aria-hidden="true">
+              ✕
+            </span>
+            <span className="btn-label">退出</span>
           </button>
         </div>
       </div>

@@ -1052,3 +1052,34 @@ v2 重排首页时把「删除 / 清空」弄丢了，用户直接指出。现�
 
 - 每行「移除」+ 列表头「清空本机缓存」，均为**两次点击确认**（第二次变红）。
 - 删除的是浏览器本地缓存，不触碰用户磁盘上的原文件（按钮 title 里写明）。
+
+## 移动端适配（2026-11）
+
+用户反馈：*"移动端响应时布局适配"*。
+
+### 改了什么
+
+| 位置 | 问题 | 处理 |
+| --- | --- | --- |
+| 播放器顶栏 | 6 个按钮换行成两排，把画面挤小 | 图标化（`⏸ ⌨ 🔊 ✕`）+ 标题 `flex:1` 省略号 |
+| 键位图 | 390px / 14 列 = 每键 26px，字被截断（`Caps`→`Caps`、`BracketLeft`→`cketLe`） | 窄屏隐藏键盘图，改为「键位摘要」卡片 |
+| 逐键修改 | grid 的 `1fr` 把 `auto` 轨道挤成 0 → 按钮掉到第二行 | 窄屏改 flex 单行 |
+| 本机 ROM 行 | 按钮组居中、宽度不齐 | 主按钮 `flex:1`，其余 `flex:none` |
+| 拖拽区 | 文字换行 + 按钮挤压 | 上下堆叠、按钮 100% |
+| 画面高度 | 开发版 HUD 把画面压到 `×0.3`（360×640 实测） | `.stage-screen` 加 `min-height`（窄屏 34vh） |
+| 禁用按钮 | 橙色 CTA 禁用后变"脏棕" | 统一为中性灰 |
+
+### 测试
+
+`e2e/player.spec.ts` 新增「移动端布局不横向溢出，且关键操作可点」：
+390×844 下依次校验首页/设置/播放器**无水平溢出**、键盘图隐藏而摘要可见、
+顶栏高度 ≤64px（证明没换行）、图标按钮仍有 `aria-label`。
+
+### 顺带修掉的 flaky 用例
+
+`连发频率提高后触发更频繁` 用 20 个采样点、35ms 间隔，和 2/2 的连发节奏混叠，
+webkit 上偶发出现"正好 3/20 = 0.15"卡在阈值。改为 40 点 / 30ms、阈值 0.2~0.85。
+"""
+open(p,'w').write(s)
+PY
+pnpm exec prettier --write docs >/dev/null 2>&1; git add -A && git -c user.name="EasyRetroGame" -c user.email="dev@easyretrogame.local" commit -q -m "feat(ui): mobile responsive layout (icon bars, key summary, stacked dropzone, canvas min-height)" && git log --oneline -1

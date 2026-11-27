@@ -20,6 +20,7 @@ import {
   unbindKey,
 } from '@erg/input'
 import { KeyboardMap } from '../ui/KeyboardMap.tsx'
+import { KeyHints } from '../ui/KeyHints.tsx'
 
 export interface InputSettingsProps {
   open: boolean
@@ -195,10 +196,14 @@ export function InputSettings(props: InputSettingsProps) {
             </p>
           </section>
 
-          {/* 键位图：先看图，再改键（比"上=W 下=S"的列表直观） */}
-          <section className="settings-section">
+          {/* 键位图：先看图，再改键（比"上=W 下=S"的列表直观；窄屏下由 CSS 隐藏） */}
+          <section className="settings-section" data-section="keymap">
             <h3>当前键位</h3>
             <KeyboardMap profile={profile} />
+            {/* 窄屏替代方案：一张卡片一句话看完所有键位（键盘图在 390px 下看不清） */}
+            <div className="kb-summary" data-testid="key-summary">
+              <KeyHints profile={profile} />
+            </div>
           </section>
 
           {/* 逐键绑定 */}

@@ -366,11 +366,24 @@ export function NetplayView(props: NetplayViewProps) {
             className="btn-ghost"
             onClick={props.onOpenSettings}
             data-testid="netplay-settings"
+            aria-label="按键设置"
           >
-            按键设置
+            <span className="btn-icon" aria-hidden="true">
+              ⌨
+            </span>
+            <span className="btn-label">按键设置</span>
           </button>
-          <button type="button" className="btn-quiet" onClick={props.onExit} data-testid="netplay-leave">
-            离开对局
+          <button
+            type="button"
+            className="btn-quiet"
+            onClick={props.onExit}
+            data-testid="netplay-leave"
+            aria-label="离开对局"
+          >
+            <span className="btn-icon" aria-hidden="true">
+              ✕
+            </span>
+            <span className="btn-label">离开对局</span>
           </button>
         </div>
       </div>

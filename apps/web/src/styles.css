@@ -1728,8 +1728,13 @@ input[type='file'] {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1 1 0;
   min-width: 0;
   font-size: 13px;
+}
+
+.stage-bar .stage-actions {
+  flex: none;
 }
 
 .stage-title strong {
@@ -1756,7 +1761,8 @@ input[type='file'] {
   flex: 1;
   display: grid;
   place-items: center;
-  min-height: 0;
+  /* 不能是 0：开发版底部的指标面板很高，小屏上会把画面挤成一条缝（实测 360×640 缩到 ×0.3） */
+  min-height: 200px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--screen-bg);
@@ -2135,8 +2141,11 @@ input[type='file'] {
     font-size: 11.5px;
   }
 
+  /* 标题吃掉剩余空间并省略：以前给的是 max-width，一旦按钮多就换行 */
   .stage-title strong {
-    max-width: 34vw;
+    max-width: none;
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   /* 「重置」是低频操作，窄屏隐藏（仍可从开发版/桌面使用） */
@@ -2257,5 +2266,216 @@ button.confirm:hover:not(:disabled) {
 
   .quickstart-clear {
     font-size: 10.5px;
+  }
+}
+
+/* ==========================================================================
+   移动端适配
+   --------------------------------------------------------------------------
+   原则：不是"把桌面版缩小"，而是按"手指 + 窄屏"重排：
+     1. 顶栏按钮只留图标（图标 + 文字在 390px 下会把画面挤没）
+     2. 视觉键盘图在手机上装不下 14 列 —— 直接改用下面的"逐键修改"列表
+     3. 列表行改成"信息一行 + 操作一行"，主按钮拉满宽度
+     4. 高度用 dvh，避免移动浏览器地址栏把底部按钮顶出屏幕
+   ========================================================================== */
+
+.home,
+.stage,
+.sheetpage,
+.join-screen {
+  min-height: 100dvh;
+}
+
+/* 图标按钮：桌面显示"图标 + 文字"，窄屏只显示图标 */
+.btn-icon {
+  display: none;
+  font-size: 13px;
+  line-height: 1;
+}
+
+@media (width <= 720px) {
+  .stage-bar-top .btn-icon,
+  .app-bar .btn-icon {
+    display: inline-flex;
+    justify-content: center;
+  }
+
+  .stage-bar-top .btn-label {
+    display: none;
+  }
+
+  /* 只留图标后按钮变圆，点按区域仍 ≥ 34px */
+  .stage-bar-top .btn-ghost,
+  .stage-bar-top .btn-go,
+  .stage-bar-top .btn-quiet {
+    min-width: 36px;
+    padding: 0;
+  }
+
+  /* 视觉键盘图：390px / 14 列 = 每键 26px，字看不清；改用下方逐键列表 */
+  .kbmap {
+    display: none;
+  }
+
+  /* 首页：拖拽区改上下排，按钮拉满 */
+  .home-list .dropzone,
+  .home-hero .dropzone {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+  }
+
+  .home-list .dropzone-text {
+    justify-items: center;
+    text-align: center;
+  }
+
+  .home-list .dropzone-actions,
+  .home-hero .dropzone-actions {
+    width: 100%;
+  }
+
+  .home-list .dropzone-actions .btn-play,
+  .home-hero .dropzone-actions .btn-play {
+    width: 100%;
+  }
+
+  /* 本机 ROM 行：主按钮吃掉剩余宽度，其余保持胶囊 */
+  .quickstart-actions {
+    display: flex;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .quickstart-actions .btn-go {
+    flex: 1;
+  }
+
+  .quickstart-actions .btn-ghost {
+    flex: none;
+  }
+
+  /* 手机竖屏：给画面一个下限高度，剩下的让页面滚动 */
+  .stage-screen {
+    min-height: 34vh;
+  }
+
+  /* 联机状态条：指标在窄屏上换行即可，不要横向溢出 */
+  .stage-sync {
+    gap: 8px;
+    font-size: 10.5px;
+  }
+}
+
+/* 极窄屏（<=380px）：进一步压缩内边距与字号 */
+@media (width <= 380px) {
+  .home {
+    padding: 8px 10px 28px;
+  }
+
+  .app-bar {
+    padding: 6px 8px;
+  }
+
+  .app-bar-brand strong {
+    font-size: 12.5px;
+  }
+
+  .quickstart-row {
+    padding: 8px 10px;
+  }
+
+  .quickstart-info strong {
+    font-size: 12.5px;
+  }
+}
+
+/* 禁用态：统一成中性灰（此前橙色按钮 disabled 会变成脏棕色） */
+button:disabled,
+.btn-play:disabled,
+.btn-go:disabled {
+  border-color: var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+  box-shadow: none;
+  filter: none;
+  opacity: 1;
+}
+
+/* 触屏：取消 hover 的"抬起"错觉，加大点击反馈 */
+@media (hover: none) {
+  .quickstart-row:hover {
+    border-color: var(--border);
+  }
+
+  button:active:not(:disabled) {
+    filter: brightness(0.94);
+  }
+}
+
+/* 窄屏键位摘要：桌面隐藏（有键盘图），手机显示 */
+.kb-summary {
+  display: none;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.kb-summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (width <= 720px) {
+  .kb-summary {
+    display: flex;
+  }
+
+  /* 逐键修改：手机上把"改键/添加"压到一行右侧，避免每行两行高 */
+  /* 手机上改用 flex 而不是 grid：grid 的 1fr 会把 auto 轨道挤成 0，
+     "改键/添加" 就会被推到下一行（试过 minmax/max-content 都不稳定）。 */
+  .bindings li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+  }
+
+  .binding-name {
+    flex: none;
+    width: 34px;
+  }
+
+  .binding-keys {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .binding-name {
+    font-size: 12px;
+  }
+
+  .binding-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .binding-actions {
+    display: flex;
+    gap: 4px;
+  }
+
+  .binding-actions button {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 11px;
+    white-space: nowrap;
   }
 }

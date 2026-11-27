@@ -221,9 +221,13 @@ test('@smoke 连发频率提高后触发更频繁（按帧计数验证）', asyn
 
   // 采样内核实际收到的 B 位（由连发键 L 合成）
   await page.keyboard.down('KeyL')
+  /**
+   * 采样点数必须够多：35ms 采样一次、画面 16.7ms 一帧，2/2 的开关节奏会和采样周期
+   * 产生混叠。20 个点曾出现"正好 3/20 = 0.15"卡在阈值上的偶发失败（webkit 尤甚）。
+   */
   const samples: number[] = []
-  for (let index = 0; index < 20; index += 1) {
-    await page.waitForTimeout(35)
+  for (let index = 0; index < 40; index += 1) {
+    await page.waitForTimeout(30)
     const applied = await page.evaluate(
       () =>
         (globalThis as unknown as { __ergInput?: { applied: [number, number] } }).__ergInput?.applied[0] ??
@@ -235,8 +239,8 @@ test('@smoke 连发频率提高后触发更频繁（按帧计数验证）', asyn
 
   const onRatio = samples.filter((value) => value === 1).length / samples.length
   // 15Hz 下占空比约 50%；太低说明连发没生效，太高说明变成了常按
-  expect(onRatio).toBeGreaterThan(0.15)
-  expect(onRatio).toBeLessThan(0.9)
+  expect(onRatio).toBeGreaterThan(0.2)
+  expect(onRatio).toBeLessThan(0.85)
 })
 
 test('@smoke 改键立即生效，不需要重开游戏', async ({ page }) => {
@@ -367,4 +371,45 @@ test('@smoke 本机 ROM 可以移除（两次点击确认），也能清空缓�
   await expect(page.getByTestId('library')).toBeVisible()
   await page.getByTestId('clear-library').click()
   await expect(page.getByTestId('library')).toHaveCount(0)
+})
+
+/**
+ * 移动端适配：390×844（iPhone 14 逻辑分辨率）。
+ * 判据用"水平方向没有溢出"这种可机检的规则，而不是靠肉眼看截图。
+ */
+test('@smoke 移动端布局不横向溢出，且关键操作可点', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?core=mock')
+
+  const overflow = async (): Promise<number> =>
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+
+  await expect(page.getByTestId('home')).toBeVisible()
+  expect(await overflow()).toBeLessThanOrEqual(1)
+
+  // 首页：拖拽区按钮可点、顶栏图标按钮可用
+  await expect(page.getByTestId('rom-dropzone')).toBeVisible()
+  await expect(page.getByTestId('theme-toggle')).toBeVisible()
+
+  // 设置：窄屏隐藏视觉键盘图，改显示键位摘要
+  await page.getByTestId('open-settings-landing').click()
+  await expect(page.getByTestId('keyboard-map')).toBeHidden()
+  await expect(page.getByTestId('key-summary')).toBeVisible()
+  expect(await overflow()).toBeLessThanOrEqual(1)
+  await page.getByTestId('input-settings-close').click()
+
+  // 播放器：顶栏按钮收成一个图标行，标题不换行
+  await page.getByTestId('load-test-rom').click()
+  await expect(page.getByTestId('player')).toBeVisible()
+  await page.getByTestId('start').click()
+  await expect(page.getByTestId('key-hints')).toBeVisible()
+  expect(await overflow()).toBeLessThanOrEqual(1)
+
+  const barHeight = await page.evaluate(
+    () => (document.querySelector('.stage-bar-top') as HTMLElement).getBoundingClientRect().height,
+  )
+  expect(barHeight).toBeLessThanOrEqual(64)
+
+  // 暂停按钮在图标模式下仍然可点（aria-label 保证可访问名）
+  await expect(page.getByTestId('pause')).toHaveAttribute('aria-label', '暂停')
 })

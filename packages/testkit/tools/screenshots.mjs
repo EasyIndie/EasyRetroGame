@@ -55,11 +55,12 @@ for (const viewport of VIEWPORTS) {
   written.push(settings2)
   await page.getByTestId('input-settings-close').click()
 
-  // 2.5 键位图（视觉化改键界面）
+  // 2.5 键位图（视觉化改键界面）；窄屏下键盘图被隐藏，改截"键位摘要"
   await page.getByTestId('open-settings-landing').click()
   await page.waitForTimeout(200)
   const kbmap = join(OUT, `${tag}-02b-keymap.png`)
-  await page.getByTestId('keyboard-map').screenshot({ path: kbmap })
+  const kbTarget = viewport.width <= 720 ? page.getByTestId('key-summary') : page.getByTestId('keyboard-map')
+  await kbTarget.screenshot({ path: kbmap })
   written.push(kbmap)
   await page.getByTestId('input-settings-close').click()
 
