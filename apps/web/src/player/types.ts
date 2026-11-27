@@ -13,8 +13,16 @@ export interface HudSnapshot {
   audioChunks: number
   /** AudioContext 状态（running / suspended / 空表示未创建） */
   audioContext: string
-  /** 音频缓冲延迟（ms）——音画偏差的主要来源 */
+  /** 估计的音频总延迟（ms）= 队列 + 输出链路 */
   audioLatencyMs: number
+  /** 队列延迟（ms） */
+  audioQueueMs: number
+  /** 浏览器输出链路延迟（ms） */
+  audioOutputMs: number
+  /** 因超出上限而重同步的次数 */
+  audioResyncs: number
+  /** 因超限丢弃的音频帧数 */
+  audioDropped: number
   /** 音频线程已消费帧数（确认真的在播） */
   audioPlayedFrames: number
   /** 分段耗时 p95（ms） */

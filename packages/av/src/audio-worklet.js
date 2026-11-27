@@ -26,6 +26,9 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
         this.chunks = []
         this.offset = 0
         this.received = 0
+      } else if (data?.type === 'skip' && typeof data.frames === 'number') {
+        // 延迟过大时只丢弃最旧的若干帧，避免整体 reset 造成的爆音/静音空洞
+        this.skip(data.frames)
       } else if (data?.type === 'pause') {
         // 暂停：清空队列并停止计数，避免"暂停期间 underrun 一路飙升"
         this.paused = true
@@ -33,6 +36,22 @@ class ErgAudioProcessor extends AudioWorkletProcessor {
         this.offset = 0
       } else if (data?.type === 'resume') {
         this.paused = false
+      }
+    }
+  }
+
+  skip(frames) {
+    let remaining = Math.max(0, Math.floor(frames))
+    while (remaining > 0 && this.chunks.length > 0) {
+      const chunk = this.chunks[0]
+      const available = (chunk.length - this.offset) / 2
+      if (available <= remaining) {
+        remaining -= available
+        this.chunks.shift()
+        this.offset = 0
+      } else {
+        this.offset += remaining * 2
+        remaining = 0
       }
     }
   }

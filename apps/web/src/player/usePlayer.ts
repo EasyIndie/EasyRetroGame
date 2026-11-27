@@ -69,6 +69,10 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioChunks: 0,
     audioContext: '',
     audioLatencyMs: 0,
+    audioQueueMs: 0,
+    audioOutputMs: 0,
+    audioResyncs: 0,
+    audioDropped: 0,
     audioPlayedFrames: 0,
     stageEmulateMs: 0,
     stageRenderMs: 0,
@@ -209,7 +213,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       const renderMs = performance.now() - renderStarted
 
       const audioStarted = performance.now()
-      if (state.audio) state.audio.pump()
+      if (state.audio) state.audio.pump(frames)
       else state.audioRing?.clear()
       const audioMs = performance.now() - audioStarted
 
@@ -243,7 +247,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         underruns: audio?.underruns ?? 0,
         audioChunks: audio?.chunksSent ?? 0,
         audioContext: audio?.contextState ?? '',
-        audioLatencyMs: audio?.latencyMs ?? 0,
+        audioLatencyMs: audio?.totalLatencyMs ?? 0,
+        audioQueueMs: audio?.queueLatencyMs ?? 0,
+        audioOutputMs: audio?.outputLatencyMs ?? 0,
+        audioResyncs: audio?.resyncs ?? 0,
+        audioDropped: audio?.droppedFrames ?? 0,
         audioPlayedFrames: audio?.playedFrames ?? 0,
         stageEmulateMs: stageP95(state.stage.emulate),
         stageRenderMs: stageP95(state.stage.render),

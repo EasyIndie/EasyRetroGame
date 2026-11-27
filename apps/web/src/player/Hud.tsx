@@ -64,7 +64,23 @@ export function Hud({ hud, status }: HudProps) {
       </div>
       <div>
         <dt>音频延迟</dt>
-        <dd data-testid="hud-audio-latency">{hud.audioLatencyMs.toFixed(0)} ms</dd>
+        <dd data-testid="hud-audio-latency">
+          {hud.audioLatencyMs.toFixed(0)} ms{' '}
+          <small>
+            (队列 {hud.audioQueueMs.toFixed(0)} + 输出 {hud.audioOutputMs.toFixed(0)})
+          </small>
+        </dd>
+      </div>
+      <div>
+        <dt>音频重同步</dt>
+        <dd data-testid="hud-audio-resync">
+          {hud.audioResyncs} <small>丢 {hud.audioDropped} 帧</small>
+          {hud.audioResyncs > 40 ? (
+            <small className="warn-inline" title="音频设备消费速度慢于模拟产出，可能影响音画同步">
+              设备跟不上
+            </small>
+          ) : null}
+        </dd>
       </div>
       <div>
         <dt>状态</dt>

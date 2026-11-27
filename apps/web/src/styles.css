@@ -430,3 +430,12 @@ kbd {
   display: flex;
   justify-content: flex-end;
 }
+
+.warn-inline {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #fbbf24;
+  background: rgb(251 191 36 / 12%);
+}
