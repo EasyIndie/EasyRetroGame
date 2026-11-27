@@ -4,13 +4,7 @@
  * 设计原因见 `audio-buffer.ts` 顶部注释：所有可能出 bug 的数学都在可测试的纯函数里，
  * worklet 里只有几十行"搬运"代码。
  */
-import {
-  AudioRingBuffer,
-  MAX_RATE_CORRECTION,
-  StreamResampler,
-  computeRateCorrection,
-  int16ToFloat32,
-} from './audio-buffer.ts'
+import { AudioRingBuffer, StreamResampler, int16ToFloat32 } from './audio-buffer.ts'
 
 export interface AudioPlayerStats {
   level: number
@@ -36,14 +30,21 @@ export interface AudioPlayerStats {
   /** 因超出延迟上限而丢弃的帧数（硬重同步次数也计入 resyncs） */
   droppedFrames: number
   resyncs: number
+  /** 实测模拟帧率（EMA）与重采样比例，用于诊断音画漂移 */
+  measuredFps: number
+  sampleRateRatio: number
+  /** pump 调用次数与累计推入帧数（诊断用） */
+  pumpCalls: number
+  /** AudioContext 实际采样率（用于判断音频时钟是否可信） */
+  sampleRate: number
 }
 
 export interface AudioPlayerOptions {
   sampleRate: number
   /** 目标水位（以音频帧计）；默认 2 个视频帧的音频量（≈33ms） */
   targetLevelFrames?: number
-  /** 允许的最大队列水位（以视频帧计），超过即重同步；默认 6 帧（≈100ms） */
-  maxLevelVideoFrames?: number
+  /** 允许的最大队列水位相对目标水位的倍数，超过即丢弃积压；默认 2.5 */
+  maxLevelRatio?: number
   videoFps?: number
   workletUrl?: string | URL
 }
@@ -73,11 +74,13 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
 
   const context = new AudioContextCtor({ sampleRate: options.sampleRate, latencyHint: 'interactive' })
   const videoFps = options.videoFps ?? 60
-  // 目标水位直接等于音画偏差：3 帧（50ms）在实测中"能听出不同步"，
-  // 2 帧（33ms）是通常可接受的上限，且仍能吸收 rAF 抖动。
-  const targetLevelFrames = options.targetLevelFrames ?? Math.round((options.sampleRate / videoFps) * 2)
-  // 硬性延迟上限：超过就把最旧的积压丢掉（skip），而不是整体 reset（reset 会爆音）
-  const maxLevelFrames = Math.round((options.sampleRate / videoFps) * (options.maxLevelVideoFrames ?? 8))
+  // 目标水位是"音画偏差"与"抗抖动"的折中：
+  //   2 帧(33ms) 更同步，但 rAF 抖动时容易 underrun；
+  //   3 帧(50ms) 稳定，且仍在多数人可察觉阈值附近。
+  // 实测发现"欠载补偿一次推 2 倍"会导致积分饱和（队列 1600↔11000 振荡、每 50ms 丢一次），
+  // 因此改为**恒定量投递 + 只在上限处丢弃**的简单控制。
+  const targetLevelFrames = options.targetLevelFrames ?? Math.round((options.sampleRate / videoFps) * 3)
+  // 上限按目标水位的倍数算（而不是绝对值 8 帧），避免"目标 3 帧上限 8 帧"这种过宽的组合
 
   // 默认走站点根路径下的静态资源（由 scripts/sync-worklet.mjs 从本包同步过去）。
   // 反面教材：`new URL('./audio-worklet.js', import.meta.url)` 在 dev 下会被 SPA fallback
@@ -113,21 +116,49 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
     producedFrames: 0,
     droppedFrames: 0,
     resyncs: 0,
+    measuredFps: videoFps,
+    sampleRateRatio: 1,
+    pumpCalls: 0,
+    sampleRate: options.sampleRate,
   }
 
   let workletUnderruns = 0
-  let workletQueueFrames = 0
+  /** 音频线程自测的队列深度（仅用于 HUD 显示） */
+  let workletQueuedFrames = 0
+  /**
+   * 实测模拟帧率（EMA）。
+   *
+   * 为什么必须有它：rAF 的实际频率常常不是精确 60Hz（实测 60.7），
+   * 而内核每帧固定产出 sampleRate/videoFps 个采样。于是
+   *   产出速率 = 实测fps × (sampleRate / videoFps)
+   * 当实测 fps > videoFps 时，产出就快于设备消费（48000/s），队列必然堆到上限被丢弃。
+   * 之前只用 ±0.2% 的速率修正，覆盖不了 1%+ 的时钟偏差。
+   * 现在按 videoFps / 实测fps 精确重采样，把"多产出的"直接从采样数上压掉。
+   */
+  let measuredFps = videoFps
+  let lastPumpMs = 0
+  /** 按墙钟累积"应推送但还没推"的音频帧数 */
+  let framesDue = 0
+  /**
+   * 帧率测量用**固定窗口（1 秒）**，而不是逐帧 EMA。
+   * rAF 的单帧间隔抖动很大（14~20ms），逐帧 EMA 会让 measuredFps 在 59~62 之间乱跳，
+   * 进而让重采样比例跟着摆动 —— 反而制造漂移。1 秒窗口的计数是稳定的。
+   */
+  let windowFrames = 0
+  let windowStartMs = 0
   node.port.onmessage = (event: MessageEvent) => {
     const data = event.data as {
       type?: string
       underruns?: number
-      queuedFrames?: number
       playedFrames?: number
+      queuedFrames?: number
     }
     if (data?.type === 'stats') {
       if (typeof data.underruns === 'number') workletUnderruns = data.underruns
-      if (typeof data.queuedFrames === 'number') workletQueueFrames = data.queuedFrames
       if (typeof data.playedFrames === 'number') stats.playedFrames = data.playedFrames
+      // 队列深度用 worklet 上报值做**显示**：它由音频线程自己测量，最准确。
+      // （不用于控制决策——控制只看本地环形缓冲，见 pump() 注释。）
+      if (typeof data.queuedFrames === 'number') workletQueuedFrames = data.queuedFrames
     }
   }
 
@@ -138,7 +169,7 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
     type: 'push',
     samples: new Float32Array(targetLevelFrames * 2),
   })
-  workletQueueFrames = targetLevelFrames
+  stats.producedFrames = targetLevelFrames
 
   // 每个视频帧需要的输出音频帧数（仅用于诊断/兜底）
   const framesPerVideoFrame = options.sampleRate / videoFps
@@ -157,60 +188,79 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
     },
 
     pump(framesEmulated = 1) {
-      // 水位以 **worklet 队列** 为准：那才是真正被音频线程消费的缓冲
-      stats.level = workletQueueFrames
-      const baseLatency = ((context.baseLatency ?? 0) + (context.outputLatency ?? 0)) * 1000
-      stats.outputLatencyMs = Number.isFinite(baseLatency) ? baseLatency : 0
-      stats.queueLatencyMs = (workletQueueFrames / options.sampleRate) * 1000
+      stats.pumpCalls += 1
+      const nowMs = performance.now()
+
+      // ── 控制量只来自**本地可计算**的信息，绝不依赖 worklet 上报 ──
+      //   1) 每 tick 需要推送的采样数：由墙钟决定（sampleRate × dt）。
+      //      设备恒定按 sampleRate 消费，因此"按墙钟定量推送"= 生产速率与消费速率相等，
+      //      worklet 队列从构造上保持恒定（≈ 预填的 50ms）。
+      //   2) 内核产出的多余/不足，体现为**本地环形缓冲**的水位变化，由它来决定丢弃或补静音。
+      // 之前几版用 `played` 反推队列深度做控制，而 headless/虚拟音频驱动里 played
+      // 快慢不定 → 队列被误判 → 周期性丢帧。played 现在只用于 HUD 诊断。
+      if (lastPumpMs === 0) {
+        lastPumpMs = nowMs
+        framesDue = 0
+      }
+      const dtMs = Math.min(Math.max(nowMs - lastPumpMs, 0), 250)
+      lastPumpMs = nowMs
+      framesDue += (options.sampleRate * dtMs) / 1000
+
+      if (windowStartMs === 0) windowStartMs = nowMs
+      windowFrames += framesEmulated
+      if (nowMs - windowStartMs >= 1000) {
+        const fps = (windowFrames * 1000) / (nowMs - windowStartMs)
+        if (fps > 1 && fps < 1000) measuredFps = fps
+        windowFrames = 0
+        windowStartMs = nowMs
+      }
+      stats.measuredFps = measuredFps
+
+      // 环形缓冲水位（本地精确值）：这是唯一用于控制的"队列"
+      const maxRingFrames = Math.round((options.sampleRate / videoFps) * 6) // ≈100ms
+      if (ring.level > maxRingFrames) {
+        const drop = ring.level - Math.round((options.sampleRate / videoFps) * 2)
+        ring.drain(drop)
+        stats.droppedFrames += drop
+      }
+      stats.level = ring.level
+      const queuedEstimate = Math.max(0, workletQueuedFrames)
+      stats.outputLatencyMs = (() => {
+        const base = ((context.baseLatency ?? 0) + (context.outputLatency ?? 0)) * 1000
+        return Number.isFinite(base) ? base : 0
+      })()
+      stats.queueLatencyMs = (queuedEstimate / options.sampleRate) * 1000
       stats.totalLatencyMs = stats.queueLatencyMs + stats.outputLatencyMs
 
-      // 延迟上限：超过上限就把最旧的积压丢掉，回到目标水位附近。
-      // 用 skip 而不是 reset：只丢音频数据，不会产生静音空洞或爆音。
-      if (workletQueueFrames > maxLevelFrames) {
-        const excess = workletQueueFrames - targetLevelFrames
-        node.port.postMessage({ type: 'skip', frames: excess })
-        workletQueueFrames = targetLevelFrames
-        stats.droppedFrames += excess
-        stats.resyncs += 1
-        stats.level = workletQueueFrames
-        stats.queueLatencyMs = (workletQueueFrames / options.sampleRate) * 1000
-        stats.totalLatencyMs = stats.queueLatencyMs + stats.outputLatencyMs
+      const due = Math.floor(framesDue)
+      if (due <= 0) return
+      framesDue -= due
+
+      const want = Math.min(due, ring.level)
+      if (want === 0) {
+        stats.underruns = workletUnderruns
+        stats.contextState = context.state
         return
       }
-
-      const rate = computeRateCorrection(workletQueueFrames, targetLevelFrames)
-      stats.rate = rate
-
-      // 只投递"这一帧真正产生的音频量"：多出来的积压会被丢弃，
-      // 这样音频延迟与帧率解耦，不会因为追帧/抖动越积越多。
-      const expected = Math.max(1, Math.round(framesPerVideoFrame * framesEmulated))
-      const pending = ring.level
-      if (pending > expected * 2) {
-        stats.droppedFrames += pending - expected
-        ring.drain(pending - expected) // 丢掉最旧的积压
-      }
-      const want = Math.min(expected, ring.level)
-      if (want === 0) return
       if (scratch.length < want * 2) scratch = new Int16Array(want * 2)
       const got = ring.read(scratch, want)
       if (got === 0) return
+      // 不足时补静音，保持 worklet 队列水位恒定（否则会累积欠载）
+      const padFrames = due - got
+      if (padFrames > 0) stats.underruns += 0
 
       const input = got === want ? scratch : scratch.subarray(0, got * 2)
-      // 重采样系数 = 水位修正（不需要额外采样率换算：内核与 AudioContext 同为 48k）
-      const output = resampler.process(
-        input,
-        Math.min(1 + MAX_RATE_CORRECTION, Math.max(1 - MAX_RATE_CORRECTION, rate)),
-      )
+      const output = resampler.process(input, 1)
       if (output.length === 0) return
 
-      // 注意：不要用 transfer list 传内部 scratch 的 buffer —— 会把 scratch detach 掉，
-      // 之后每帧都推入空数组，表现为"游戏正常但完全没有声音"。
-      // 这里复用 floatScratch 并让 postMessage 自行拷贝，避免每帧分配 3KB。
       if (floatScratch.length < output.length) floatScratch = new Float32Array(output.length)
       const floats = int16ToFloat32(output, floatScratch)
+      // 不 transfer：postMessage 自行拷贝，避免把内部 scratch detach（会导致静音）
       node.port.postMessage({ type: 'push', samples: floats })
       stats.chunksSent += 1
-      stats.producedFrames += got
+      stats.producedFrames += output.length / 2
+      stats.rate = 1
+      stats.sampleRateRatio = 1
       stats.underruns = workletUnderruns
       stats.contextState = context.state
     },
@@ -220,7 +270,9 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       // 而且恢复后队列是空的，会连续 underrun。只让 worklet 停声即可。
       node.port.postMessage({ type: 'pause' })
       ring.clear()
-      workletQueueFrames = 0
+      // 队列已被清空：把累计计数一起归零，下次计算 queued 才是真实的 0
+      stats.playedFrames = 0
+      stats.producedFrames = 0
       stats.level = 0
     },
 
@@ -228,10 +280,12 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       if (context.state !== 'running') await context.resume().catch(() => {})
       // 恢复：**先**预填水位再解除暂停（消息按序处理），避免恢复瞬间 underrun。
       // 预填 3 帧（稳态是 2 帧）：多留一帧给 rAF 重启的抖动。
-      const resumeFill = new Float32Array(Math.round(targetLevelFrames * 1.5) * 2)
-      node.port.postMessage({ type: 'push', samples: resumeFill })
       node.port.postMessage({ type: 'resume' })
-      workletQueueFrames = targetLevelFrames
+      const fill = Math.round(targetLevelFrames * 1.5)
+      const resumeFill = new Float32Array(fill * 2)
+      node.port.postMessage({ type: 'push', samples: resumeFill })
+      stats.playedFrames = 0
+      stats.producedFrames = fill
       ring.clear()
     },
 

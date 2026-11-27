@@ -84,15 +84,28 @@ export class AudioRingBuffer {
 }
 
 /**
- * 水位 → 播放速率修正系数。
- * 水位偏低（快空了）→ 稍微加速播放以追上生产速度；偏高 → 稍微减速。
- * 结果限制在 ±0.2%，超出这个范围人耳可感知音高变化。
+ * 队列水位 → **重采样比例**（输出帧数 / 输入帧数）。
+ *
+ * 方向很关键：队列偏高时必须**少产出**（ratio < 1），队列偏低时才多产出（ratio > 1）。
+ * 早期版本把符号写反了（队列越高推得越多），结果队列爬到上限后每 50ms 丢一次音频，
+ * 听感就是"声音一顿一顿地落后"。这个方向由 `audio-buffer.test.ts` 锁死。
  */
 export function computeRateCorrection(levelFrames: number, targetFrames: number): number {
   if (!(targetFrames > 0)) throw new RangeError('targetFrames 必须 > 0')
   const error = (levelFrames - targetFrames) / targetFrames
   const clamped = Math.max(-1, Math.min(1, error))
-  return 1 + clamped * MAX_RATE_CORRECTION
+  return 1 - clamped * MAX_RATE_CORRECTION
+}
+
+/**
+ * 队列控制用的比例系数：队列高 → 明显减产，队列低 → 明显增产。
+ * 用于替代"硬丢弃"，让延迟平滑收敛而不是周期性丢帧。
+ */
+export function queueControlRatio(levelFrames: number, targetFrames: number, maxRatio = 0.01): number {
+  if (!(targetFrames > 0)) throw new RangeError('targetFrames 必须 > 0')
+  const error = (levelFrames - targetFrames) / targetFrames
+  const clamped = Math.max(-1, Math.min(1, error))
+  return 1 - clamped * maxRatio
 }
 
 /**

@@ -21,6 +21,8 @@ export interface HudSnapshot {
   audioOutputMs: number
   /** 因超出上限而重同步的次数 */
   audioResyncs: number
+  /** 当前节拍来源：audio=音频驱动（音画同步）、clock=墙钟（无音频设备时的回落） */
+  pacing: 'audio' | 'clock'
   /** 因超限丢弃的音频帧数 */
   audioDropped: number
   /** 音频线程已消费帧数（确认真的在播） */

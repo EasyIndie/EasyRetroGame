@@ -7,7 +7,15 @@
  * 调度逻辑已抽在 `@erg/av` 的 FrameClock 里，v0.2 迁到 Worker 是机械改动。
  */
 import { useEffect, useRef, useState } from 'react'
-import { FrameClock, createAudioPlayer, createRenderer } from '@erg/av'
+import {
+  FrameClock,
+  createAudioPlayer,
+  createRenderer,
+  framesFromAudioClock,
+  initialFramesDone,
+  isAudioClockTrustworthy,
+  shouldUseAudioPacing,
+} from '@erg/av'
 import type { AudioPlayer } from '@erg/av'
 import { AudioRingBuffer } from '@erg/av'
 import type { Emulator } from '@erg/emulator-core'
@@ -73,6 +81,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioOutputMs: 0,
     audioResyncs: 0,
     audioDropped: 0,
+    pacing: 'clock',
     audioPlayedFrames: 0,
     stageEmulateMs: 0,
     stageRenderMs: 0,
@@ -91,6 +100,13 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     keyboard?: KeyboardState
     /** 连发用的单调帧号（只增不减，回放/联机可复现） */
     turboFrame: number
+    /** 音频驱动的帧计数：已模拟帧数 & 每帧采样数 */
+    audioDrivenFrames: number
+    samplesPerFrame: number
+    pacing: 'audio' | 'clock'
+    /** 音频时钟守卫：上次采样的 played 值与时间，用于判断时钟是否实时 */
+    lastPlayed: number
+    lastPlayedAt: number
     stage: { emulate: number[]; render: number[]; audio: number[] }
     detach?: () => void
     raf: number | undefined
@@ -102,6 +118,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
   }>({
     stage: { emulate: [], render: [], audio: [] },
     turboFrame: 0,
+    audioDrivenFrames: 0,
+    samplesPerFrame: 0,
+    pacing: 'clock',
+    lastPlayed: 0,
+    lastPlayedAt: 0,
     running: false,
     lastFrameMs: [],
     fpsCounter: { frames: 0, since: 0 },
@@ -141,6 +162,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         state.renderer = renderer
         state.audioRing = audioRing
         state.clock = new FrameClock({ fps: av.fps || 60 })
+        state.samplesPerFrame = (av.sampleRate || 48_000) / (av.fps || 60)
         state.keyboard = new KeyboardState(options.profile)
         state.detach = attachKeyboard(state.keyboard, globalThis as unknown as never)
         state.fpsCounter = { frames: 0, since: performance.now() }
@@ -164,6 +186,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       runtime.current = {
         stage: { emulate: [], render: [], audio: [] },
         turboFrame: 0,
+        audioDrivenFrames: 0,
+        samplesPerFrame: 0,
+        pacing: 'clock',
+        lastPlayed: 0,
+        lastPlayedAt: 0,
         running: false,
         lastFrameMs: [],
         fpsCounter: { frames: 0, since: 0 },
@@ -179,7 +206,51 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     if (!state.running || !state.emulator || !state.renderer || !state.clock) return
 
     const now = performance.now()
-    const frames = state.clock.advance(now)
+    const audio = state.audio
+    let frames: number
+    // 音频时钟守卫：headless / 虚拟音频驱动下 played 可能不按实时增长，
+    // 用假时钟驱动模拟会让 FPS 暴涨、队列失控，此时必须回落墙钟。
+    let clockTrusted = true
+    if (audio) {
+      if (state.lastPlayedAt > 0) {
+        clockTrusted = isAudioClockTrustworthy({
+          playedDelta: audio.stats.playedFrames - state.lastPlayed,
+          elapsedMs: now - state.lastPlayedAt,
+          sampleRate: audio.stats.sampleRate ?? 48_000,
+          // 收紧到 ±5%：真实声卡与标称采样率的偏差远小于 1%，
+          // 而在 headless/虚拟音频驱动里 worklet 可能快/慢 5%~30% 地跑。
+          // 放宽会让假时钟驱动模拟 → FPS 虚高、队列失控（实测就是如此）。
+          tolerance: 0.05,
+        })
+      }
+      state.lastPlayed = audio.stats.playedFrames
+      state.lastPlayedAt = now
+    }
+    const useAudioPacing =
+      audio !== undefined &&
+      clockTrusted &&
+      shouldUseAudioPacing({
+        contextState: audio.stats.contextState,
+        samplesPerFrame: state.samplesPerFrame,
+      })
+    state.pacing = useAudioPacing ? 'audio' : 'clock'
+    if (audio && useAudioPacing) {
+      // ── 音频驱动节拍（audio-driven pacing）──
+      // 设备已消费 playedFrames 个采样，那么"此刻应该模拟到第 playedFrames/samplesPerFrame 帧"。
+      // 这样音频产出与消费从构造上平衡，队列恒定、音画天然同步，
+      // 不再需要"按墙钟推音频 + 猜队列 + 丢帧"这一套启发式。
+      // 代价：机器慢时会掉视频帧（画面卡一下），但声音永远不断、不滞后 —— 这是正确取舍。
+      frames = framesFromAudioClock({
+        playedFrames: audio.stats.playedFrames,
+        samplesPerFrame: state.samplesPerFrame,
+        framesDone: state.audioDrivenFrames,
+      })
+      state.audioDrivenFrames += frames
+      state.clock.reset(now)
+    } else {
+      frames = state.clock.advance(now)
+      state.audioDrivenFrames += frames
+    }
     const frameStarted = performance.now()
 
     if (frames > 0) {
@@ -213,8 +284,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       const renderMs = performance.now() - renderStarted
 
       const audioStarted = performance.now()
-      if (state.audio) state.audio.pump(frames)
-      else state.audioRing?.clear()
+      if (state.audio) {
+        state.audio.pump(frames)
+        // 诊断钩子：HUD 之外的量化数据（e2e 与用户自查都可读）
+        ;(globalThis as unknown as { __ergAudio?: unknown }).__ergAudio = state.audio.stats
+      } else state.audioRing?.clear()
       const audioMs = performance.now() - audioStarted
 
       pushSample(state.stage.emulate, emulateMs)
@@ -242,7 +316,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         fps: (state.fpsCounter.frames * 1000) / elapsed,
         frameTimeMs: p95,
         droppedFrames: state.clock.droppedFrames,
-        audioLevel: state.audioRing?.level ?? 0,
+        audioLevel: audio?.level ?? state.audioRing?.level ?? 0,
         audioTarget: audio?.targetLevel ?? 0,
         underruns: audio?.underruns ?? 0,
         audioChunks: audio?.chunksSent ?? 0,
@@ -251,6 +325,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         audioQueueMs: audio?.queueLatencyMs ?? 0,
         audioOutputMs: audio?.outputLatencyMs ?? 0,
         audioResyncs: audio?.resyncs ?? 0,
+        pacing: state.pacing,
         audioDropped: audio?.droppedFrames ?? 0,
         audioPlayedFrames: audio?.playedFrames ?? 0,
         stageEmulateMs: stageP95(state.stage.emulate),
@@ -299,6 +374,12 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
             return
           }
           runtime.current.audio = audio
+          // 关键：把帧计数**对齐到音频已播放量**，否则 behind = target - 0 会很大，
+          // 接下来每个 tick 都跑满 4 帧去"追赶" → 反而超产音频、队列上涨、触发丢弃。
+          runtime.current.audioDrivenFrames = initialFramesDone(
+            audio.stats.playedFrames,
+            runtime.current.samplesPerFrame || 800,
+          )
           // 把音频初始化期间积压的数据转交给播放器（否则永远只有"启动后的新数据"）
           const backlog =
             runtime.current.audioRing?.drain(runtime.current.audioRing.level) ?? new Int16Array(0)

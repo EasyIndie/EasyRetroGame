@@ -5,6 +5,7 @@ import {
   StreamResampler,
   computeRateCorrection,
   int16ToFloat32,
+  queueControlRatio,
 } from '../src/audio-buffer.ts'
 
 function ramp(frames: number): Int16Array {
@@ -76,10 +77,18 @@ describe('computeRateCorrection', () => {
     expect(computeRateCorrection(1000, 1000)).toBe(1)
   })
 
-  it('水位偏低时加速，偏高时减速，且都限制在 ±0.2%', () => {
-    expect(computeRateCorrection(0, 1000)).toBeCloseTo(1 - MAX_RATE_CORRECTION, 9)
-    expect(computeRateCorrection(2000, 1000)).toBeCloseTo(1 + MAX_RATE_CORRECTION, 9)
-    expect(computeRateCorrection(-500, 1000)).toBeCloseTo(1 - MAX_RATE_CORRECTION, 9)
+  it('队列偏高时减产（ratio < 1），偏低时增产（ratio > 1），幅度限制在 ±0.2%', () => {
+    // 方向错误会导致队列越堆越高、周期性丢帧（v0.1 实际踩过的坑）
+    expect(computeRateCorrection(2000, 1000)).toBeCloseTo(1 - MAX_RATE_CORRECTION, 9)
+    expect(computeRateCorrection(0, 1000)).toBeCloseTo(1 + MAX_RATE_CORRECTION, 9)
+    expect(computeRateCorrection(-500, 1000)).toBeCloseTo(1 + MAX_RATE_CORRECTION, 9)
+  })
+
+  it('queueControlRatio 在目标水位处为 1，偏离时单调收敛', () => {
+    expect(queueControlRatio(1000, 1000)).toBe(1)
+    expect(queueControlRatio(2000, 1000)).toBeLessThan(1)
+    expect(queueControlRatio(500, 1000)).toBeGreaterThan(1)
+    expect(queueControlRatio(999999, 1000)).toBeCloseTo(0.99, 9)
   })
 
   it('非法目标水位直接拒绝', () => {

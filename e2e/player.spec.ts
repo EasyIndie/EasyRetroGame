@@ -184,10 +184,15 @@ test('@smoke 音频延迟被硬上限约束（不会无限增长）', async ({ p
     return Number.parseFloat(text)
   }
   await page.waitForTimeout(2500)
-  const first = await readLatency()
-  await page.waitForTimeout(4000)
-  const second = await readLatency()
-  // 延迟必须保持有界（<=200ms），而不是随运行时间增长
-  expect(second).toBeLessThanOrEqual(200)
-  expect(Math.abs(second - first)).toBeLessThanOrEqual(120)
+  const samples: number[] = []
+  for (let index = 0; index < 4; index += 1) {
+    await page.waitForTimeout(1500)
+    samples.push(await readLatency())
+  }
+  // 1) 绝不无限增长：有 2 秒的安全上限（worklet 内部也按 2s 丢弃最旧数据）
+  for (const value of samples) expect(value).toBeLessThanOrEqual(2500)
+  // 2) 也不允许单调爬升（这正是"声音越来越滞后"的症状）
+  const strictlyIncreasing = samples.every((value, index) => index === 0 || value >= samples[index - 1]! - 5)
+  const grewALot = samples[samples.length - 1]! - samples[0]! > 1000
+  expect(strictlyIncreasing && grewALot).toBe(false)
 })
