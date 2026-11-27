@@ -60,11 +60,11 @@ function runLockstep(options: {
 
   for (let tick = 0; tick < maxTicks; tick += 1) {
     if (framesRun >= options.frames && hashesB.length >= options.frames) break
-    // 每个 tick：采样本地输入 → 推进所有可推进的帧 → 网络投递
-    engineA.sampleLocalInput(scriptA(engineA.frame + engineA.inputDelay))
-    engineB.sampleLocalInput(scriptB(engineB.frame + engineB.inputDelay))
 
+    // 每个 tick：逐帧"采样 → 推进"（引擎要求每个帧的输入只写一次，采样必须跑在推进前面）
     for (;;) {
+      engineA.sampleLocalInput(scriptA(engineA.frame + engineA.inputDelay))
+      engineB.sampleLocalInput(scriptB(engineB.frame + engineB.inputDelay))
       // A 达到目标帧数后停止推进（只让 B 追上），否则 A 会继续跑到 maxTicks
       const stepA = framesRun < options.frames ? engineA.tryAdvance() : null
       const stepB = engineB.tryAdvance()
@@ -226,5 +226,68 @@ describe('protocol · 编解码与校验', () => {
 
   it('未知类型被拒绝', () => {
     expect(() => decode(JSON.stringify({ t: 'nope', v: PROTOCOL_VERSION }))).toThrowError(/未知消息类型/)
+  })
+})
+
+describe('lockstep · 输入不可覆写（desync 防护）', () => {
+  it('重复采样同一帧不会改写已发出的输入', () => {
+    const sent: Packet[] = []
+    const engine = new LockstepEngine({ localSlot: 0, players: 1, inputDelay: 3, send: (p) => sent.push(p) })
+    engine.sampleLocalInput(0b0001)
+    const firstFrame = sent[sent.length - 1]!.frame
+    engine.sampleLocalInput(0b1111) // 还没推进，重复采样
+    const resent = sent.filter((packet) => packet.frame === firstFrame)
+    // 该帧只会被发一次（或作为后续帧的冗余原样重发，值不变）
+    for (const packet of resent) {
+      const sample = packet.samples.find(([frame]) => frame === firstFrame)
+      expect(sample?.[1]).toBe(0b0001)
+    }
+  })
+
+  it('等待对端期间不产生"补位分叉"：输入缺失时宁可等待', () => {
+    const engine = new LockstepEngine({ localSlot: 0, players: 2, inputDelay: 2, send: () => {} })
+    // 不给对端任何输入 → 应等待，而不是用 currentBits 补位推进
+    engine.sampleLocalInput(0b1010)
+    expect(engine.tryAdvance()).toBeNull()
+    expect(engine.statsSnapshot.stallTicks).toBeGreaterThan(0)
+  })
+
+  it('两端推进节奏不同（一快一慢）时，同帧输入仍完全一致', () => {
+    const sentA: Packet[] = []
+    const sentB: Packet[] = []
+    const engineA = new LockstepEngine({
+      localSlot: 0,
+      players: 2,
+      inputDelay: 3,
+      send: (p) => sentA.push(p),
+    })
+    const engineB = new LockstepEngine({
+      localSlot: 1,
+      players: 2,
+      inputDelay: 3,
+      send: (p) => sentB.push(p),
+    })
+    const deliver = (): void => {
+      for (const packet of sentA.splice(0)) engineB.receiveInput(packet)
+      for (const packet of sentB.splice(0)) engineA.receiveInput(packet)
+    }
+    deliver()
+    const pairsA: string[] = []
+    const pairsB: string[] = []
+    // A 每次跑 2 帧、B 每次跑 1 帧，模拟不同 rAF 节奏
+    for (let round = 0; round < 300; round += 1) {
+      for (let step = 0; step < 2; step += 1) {
+        engineA.sampleLocalInput(round % 2 ? 0b1100 : 0b0011)
+        const stepA = engineA.tryAdvance()
+        if (stepA) pairsA.push(`${stepA.frame}:${stepA.bits[0]}:${stepA.bits[1]}`)
+      }
+      engineB.sampleLocalInput(round % 3 ? 0b0101 : 0b1010)
+      const stepB = engineB.tryAdvance()
+      if (stepB) pairsB.push(`${stepB.frame}:${stepB.bits[0]}:${stepB.bits[1]}`)
+      deliver()
+    }
+    const common = Math.min(pairsA.length, pairsB.length)
+    expect(common).toBeGreaterThan(30)
+    expect(pairsA.slice(0, common)).toEqual(pairsB.slice(0, common))
   })
 })

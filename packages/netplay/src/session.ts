@@ -153,8 +153,10 @@ export class NetplaySession {
         this.transport.send(encode({ t: 'pong', v: PROTOCOL_VERSION, id: message.id, at: message.at }))
         return
       case 'delay':
-        // 房主决定的延迟，双方在同帧号切换（不能只改本地，否则输入生效时刻不一致 → desync）
-        this.engine.setInputDelay(message.inputDelay)
+        // 只在"该帧还没有被任何一方采样/消费"时才接受切换；否则忽略（宁可不改，也不能分叉）
+        if (this.engine.canChangeDelayAt(message.frame)) {
+          this.engine.setInputDelay(message.inputDelay)
+        }
         return
       case 'pause':
         // MVP：对端暂停时本地也停（避免一方独自推进导致 desync）
@@ -253,19 +255,11 @@ export class NetplaySession {
       this.transport.send(encode({ t: 'ping', v: PROTOCOL_VERSION, id: 1, at: now }))
     }
 
-    if (!this.isHost) return
-    if (now - this.lastDelayAdjustAt < 2000 || this.rttSamples.length < 3) return
-    this.lastDelayAdjustAt = now
-
-    const recommended = recommendInputDelay({ rttMs: this.rttMs })
-    const current = this.engine.inputDelay
-    // 迟滞：变化 ≥2 帧才调整，避免每 2 秒抖一下（每次调整会让输入生效时刻平移）
-    if (Math.abs(recommended - current) < 2) return
-
-    this.engine.setInputDelay(recommended)
-    this.transport.send(
-      encode({ t: 'delay', v: PROTOCOL_VERSION, frame: this.engine.frame, inputDelay: recommended }),
-    )
+    // 输入延迟在开局时确定，**中途不改**。
+    // 原因：改变延迟会改变"下一帧输入排到哪一帧"，两侧若不在同一帧切换就会 desync
+    // （真机实测第 1979 帧开始连续不同步，根因之一就是这个）。
+    // RTT 仍然实时测量并展示；自适应留到 v0.2 用"同帧号协调切换"实现。
+    void this.lastDelayAdjustAt
   }
 
   /** 处理来自信令层的对端信令（WebRTC 需要）；loopback 实现里为空 */

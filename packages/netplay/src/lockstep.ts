@@ -58,6 +58,15 @@ export class LockstepEngine {
 
   private nextFrame: number
   private readonly ownInputs = new Map<number, number>()
+  /**
+   * 下一个"尚未采样"的帧号。
+   *
+   * 关键不变量：**每个帧的本地输入只能写一次，绝不覆写**。
+   * 早期实现允许在等待对端时反复采样同一个未来帧并覆盖，
+   * 而那段输入可能已经发给对端、甚至已被对端消费 → 两边用不同输入跑同一帧 → desync
+   * （真机实测第 1979 帧开始连续不同步）。
+   */
+  private nextSampleFrame: number
   private readonly remoteInputs = new Map<number, number>()
   private readonly redundancy: number
   private readonly sendFn: LockstepOptions['send']
@@ -86,6 +95,7 @@ export class LockstepEngine {
     this.inputDelay = options.inputDelay
     this.nextFrame = options.startFrame ?? 0
     this.redundancy = options.redundancy ?? 3
+    this.nextSampleFrame = this.nextFrame + this.inputDelay
     this.sendFn = options.send
     this.stats = {
       simulatedFrames: 0,
@@ -110,6 +120,8 @@ export class LockstepEngine {
       this.ownInputs.set(frame, 0)
       samples.push([frame, 0])
     }
+    // 预填已覆盖 [start, start+delay)，后续从 start+delay 开始采样
+    this.nextSampleFrame = this.nextFrame + this.inputDelay
     this.sendFn({ frame: samples[samples.length - 1]?.[0] ?? this.nextFrame, slot: this.localSlot, samples })
   }
 
@@ -133,16 +145,21 @@ export class LockstepEngine {
   sampleLocalInput(bits: number): void {
     this.currentBits = bits >>> 0
     const target = this.nextFrame + this.inputDelay
-    // 同一帧重复采样时以最后一次为准（追帧时可能出现）
-    this.ownInputs.set(target, bits >>> 0)
+    // 已经预取到 target 及以后：说明本轮没有新帧要采样（重复调用），直接返回。
+    // 这保证"每帧输入只写一次"，不会出现"先发出去、随后又被改写"的分叉。
+    if (this.nextSampleFrame > target) return
+
+    const frame = this.nextSampleFrame
+    this.ownInputs.set(frame, this.currentBits)
+    this.nextSampleFrame += 1
 
     const samples: Array<[number, number]> = []
     for (let offset = Math.max(0, this.redundancy - 1); offset >= 0; offset -= 1) {
-      const frame = target - offset
-      const value = this.ownInputs.get(frame)
-      if (value !== undefined) samples.push([frame, value])
+      const candidate = frame - offset
+      const value = this.ownInputs.get(candidate)
+      if (value !== undefined) samples.push([candidate, value])
     }
-    this.sendFn({ frame: target, slot: this.localSlot, samples })
+    this.sendFn({ frame, slot: this.localSlot, samples })
   }
 
   /** 收到对端输入包（已解码）。冗余帧会被逐条吸收，过期帧忽略。 */
@@ -173,10 +190,14 @@ export class LockstepEngine {
     // 没被单独采样过，若直接判定"缺输入"就会永久卡死 —— 这里用最近一次采样值补位。
     // 真实设备上每个模拟帧都会读取一次键盘状态，所以补位与真实行为一致。
     if (!this.ownInputs.has(frame)) {
-      // 补位的同时必须把这一帧发出去，否则对端永远等不到它（曾经因此死锁在起跑后第 3 帧）
-      this.ownInputs.set(frame, this.currentBits)
-      this.autoFilled += 1
-      this.sendFn({ frame, slot: this.localSlot, samples: [[frame, this.currentBits]] })
+      // 正常情况下不会发生（采样总是跑在推进前面）。
+      // 若发生，**不能用 currentBits 补位**：那会让本帧输入在发出后被改写，
+      // 对端可能已用旧值跑过 → desync。宁可等一帧。
+      this.stallStreak += 1
+      this.stats.stallTicks += 1
+      this.stats.maxStallMs = Math.max(this.stats.maxStallMs, (this.stallStreak * 1000) / 60)
+      this.resendWindow()
+      return null
     }
     if (!this.hasAllInputs(frame)) {
       this.stallStreak += 1
@@ -237,12 +258,24 @@ export class LockstepEngine {
     return max - this.nextFrame
   }
 
-  /** 运行时调整延迟（RTT 变化时由上层调用；下一帧生效） */
+  /**
+   * 运行时调整延迟。
+   *
+   * ⚠️ MVP 禁用：改变延迟会改变"下一帧输入排到哪一帧"，两侧若不在同一帧切换，
+   * 就会出现"某帧没有输入/输入被改写"→ desync（真机实测过）。
+   * 需要自适应时，必须走"双方在同一帧号切换"的协调协议（v0.2）。
+   */
   setInputDelay(delay: number): void {
     const clamped = Math.max(MIN_INPUT_DELAY, Math.min(MAX_INPUT_DELAY, Math.round(delay)))
+    if (clamped === this.inputDelay) return
     this.inputDelay = clamped
     this.stats.inputDelay = clamped
     this.stats.oneWayFrames = Math.ceil(clamped / 2)
+  }
+
+  /** 延迟只能在本帧尚未被任何一方消费时切换（协调切换用） */
+  canChangeDelayAt(frame: number): boolean {
+    return frame >= this.nextSampleFrame
   }
 }
 
