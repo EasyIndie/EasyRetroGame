@@ -218,3 +218,40 @@ describe('padWithSilence', () => {
     expect(padWithSilence(new Float32Array([0.1, 0.2]), 0).length).toBe(0)
   })
 })
+
+describe('重采样比例稳定性（防止"有时变调"）', () => {
+  /** 模拟 audio-player 里的比例更新：长期平均帧率 + ±2% 钳制 + 每次最多变化 0.2% */
+  function nextRatio(current: number, avgFps: number, videoFps: number): number {
+    const target = Math.min(1.02, Math.max(0.98, videoFps / avgFps))
+    const delta = Math.min(0.002, Math.max(-0.002, target - current))
+    return Math.min(1.02, Math.max(0.98, current + delta))
+  }
+
+  it('帧率在大范围内抖动时，比例每步变化不超过 0.2%（避免可闻的音调跳变）', () => {
+    let ratio = 1
+    const fpsSamples = [60.7, 56.2, 64.0, 59.0, 63.8, 58.4, 61.9, 55.1]
+    for (const fps of fpsSamples) {
+      const next = nextRatio(ratio, fps, 60)
+      expect(Math.abs(next - ratio)).toBeLessThanOrEqual(0.002 + 1e-9)
+      ratio = next
+    }
+  })
+
+  it('真实偏差（60.7fps）最终收敛到约 0.988，且不超过 ±2%', () => {
+    let ratio = 1
+    for (let index = 0; index < 40; index += 1) ratio = nextRatio(ratio, 60.7, 60)
+    expect(ratio).toBeCloseTo(60 / 60.7, 2)
+    expect(ratio).toBeGreaterThanOrEqual(0.98)
+    expect(ratio).toBeLessThanOrEqual(1.02)
+  })
+
+  it('极端帧率也不会让比例超出 ±2%', () => {
+    let ratio = 1
+    // 帧率极低（模拟落后）→ target 大于 1，比例上升但被钳制在 1.02
+    for (let index = 0; index < 100; index += 1) ratio = nextRatio(ratio, 30, 60)
+    expect(ratio).toBe(1.02)
+    // 帧率极高（模拟超前）→ target 小于 1，比例下降但被钳制在 0.98
+    for (let index = 0; index < 100; index += 1) ratio = nextRatio(ratio, 120, 60)
+    expect(ratio).toBe(0.98)
+  })
+})

@@ -83,6 +83,12 @@ export function Hud({ hud, status }: HudProps) {
         </dd>
       </div>
       <div>
+        <dt>音调比</dt>
+        <dd data-testid="hud-audio-ratio" title="重采样比。偏离 1.000 越多，音调偏移越大；数值跳动=变调">
+          {hud.audioRatio.toFixed(3)}
+        </dd>
+      </div>
+      <div>
         <dt>补静音</dt>
         <dd data-testid="hud-audio-shortage">{hud.audioShortages}</dd>
       </div>

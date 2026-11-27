@@ -23,6 +23,8 @@ export interface HudSnapshot {
   audioResyncs: number
   /** 内核产出不足、补过静音的 tick 数（声音断续的直接指标） */
   audioShortages: number
+  /** 当前重采样比（音调变化直接由此决定，应稳定且接近 1.000） */
+  audioRatio: number
   /** 当前节拍来源：audio=音频驱动（音画同步）、clock=墙钟（无音频设备时的回落） */
   pacing: 'audio' | 'clock'
   /** 因超限丢弃的音频帧数 */

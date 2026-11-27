@@ -141,6 +141,17 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
    * 现在按 videoFps / 实测fps 精确重采样，把"多产出的"直接从采样数上压掉。
    */
   let measuredFps = videoFps
+  /**
+   * 重采样比例（输出/输入）。**必须稳定**：
+   * 人耳对 5% 的音调变化极其敏感，"有时变调"就是 ratio 在 1.07↔0.94 之间摆动造成的。
+   * 因此这里用"长期平均帧率"（自播放开始累计），并钳制在 ±2%、每 2 秒最多更新一次。
+   * 真实偏差只来自 rAF 频率略偏离标称帧率（实测 60.7 vs 60，约 1.2%），所以 ±2% 足够。
+   */
+  let ratio = 1
+  let ratioUpdatedAt = 0
+  let totalFramesEmulated = 0
+  let totalElapsedMs = 0
+  let playbackStartedAt = 0
   /** 按墙钟累积"应推送但还没推"的输出帧数 */
   let framesDue = 0
   let lastPumpMs = 0
@@ -199,6 +210,23 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       const dtMs = Math.min(Math.max(nowMs - lastPumpMs, 0), 250)
       lastPumpMs = nowMs
 
+      if (playbackStartedAt === 0) playbackStartedAt = nowMs
+      totalFramesEmulated += framesEmulated
+      totalElapsedMs = nowMs - playbackStartedAt
+      // 每 2 秒重算一次，且钳制在 ±2%：避免比例抖动被听成"变调"
+      if (nowMs - ratioUpdatedAt >= 2000 && totalElapsedMs > 1500) {
+        const avgFps = (totalFramesEmulated * 1000) / totalElapsedMs
+        if (avgFps > 1 && avgFps < 1000) {
+          measuredFps = avgFps
+          const target = Math.min(1.02, Math.max(0.98, videoFps / avgFps))
+          // 每次更新最多变化 0.2%（≈每秒 0.1%）：这样音调是"极缓慢地滑"而不是"跳"，
+          // 人耳对缓慢的 0.1%/s 完全无感，对 1% 的突变很敏感。
+          const delta = Math.min(0.002, Math.max(-0.002, target - ratio))
+          ratio = Math.min(1.02, Math.max(0.98, ratio + delta))
+        }
+        ratioUpdatedAt = nowMs
+      }
+
       if (windowStartMs === 0) windowStartMs = nowMs
       windowFrames += framesEmulated
       if (nowMs - windowStartMs >= 1000) {
@@ -210,9 +238,11 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       stats.measuredFps = measuredFps
 
       // 环形缓冲水位（本地精确值）：这是唯一用于控制的"队列"
-      const maxRingFrames = Math.round((options.sampleRate / videoFps) * 6) // ≈100ms
-      if (ring.level > maxRingFrames) {
-        const drop = ring.level - Math.round((options.sampleRate / videoFps) * 2)
+      // 小步丢弃：阈值 10 帧（≈167ms），每次只丢回到 8 帧（≈33ms 一小口）。
+      // 一次丢几百毫秒会听成"抽一下"，小步多丢几次则几乎无感。
+      const frameSamples = Math.round(options.sampleRate / videoFps)
+      if (ring.level > frameSamples * 10) {
+        const drop = ring.level - frameSamples * 8
         ring.drain(drop)
         stats.droppedFrames += drop
       }
@@ -241,7 +271,6 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       if (due <= 0) return
       framesDue -= due
 
-      const ratio = Math.min(1.1, Math.max(0.9, videoFps / (measuredFps || videoFps)))
       stats.rate = ratio
       stats.sampleRateRatio = ratio
       const inputNeeded = Math.max(1, Math.round(due / ratio))
