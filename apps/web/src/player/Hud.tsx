@@ -83,6 +83,10 @@ export function Hud({ hud, status }: HudProps) {
         </dd>
       </div>
       <div>
+        <dt>补静音</dt>
+        <dd data-testid="hud-audio-shortage">{hud.audioShortages}</dd>
+      </div>
+      <div>
         <dt>节拍</dt>
         <dd data-testid="hud-pacing">{hud.pacing === 'audio' ? '音频驱动' : '墙钟驱动'}</dd>
       </div>

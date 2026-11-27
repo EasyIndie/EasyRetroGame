@@ -37,6 +37,8 @@ export interface AudioPlayerStats {
   pumpCalls: number
   /** AudioContext 实际采样率（用于判断音频时钟是否可信） */
   sampleRate: number
+  /** 内核产出不足、需要补静音的 tick 数 */
+  shortages: number
 }
 
 export interface AudioPlayerOptions {
@@ -120,6 +122,7 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
     sampleRateRatio: 1,
     pumpCalls: 0,
     sampleRate: options.sampleRate,
+    shortages: 0,
   }
 
   let workletUnderruns = 0
@@ -136,9 +139,6 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
    * 现在按 videoFps / 实测fps 精确重采样，把"多产出的"直接从采样数上压掉。
    */
   let measuredFps = videoFps
-  let lastPumpMs = 0
-  /** 按墙钟累积"应推送但还没推"的音频帧数 */
-  let framesDue = 0
   /**
    * 帧率测量用**固定窗口（1 秒）**，而不是逐帧 EMA。
    * rAF 的单帧间隔抖动很大（14~20ms），逐帧 EMA 会让 measuredFps 在 59~62 之间乱跳，
@@ -191,20 +191,13 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       stats.pumpCalls += 1
       const nowMs = performance.now()
 
-      // ── 控制量只来自**本地可计算**的信息，绝不依赖 worklet 上报 ──
-      //   1) 每 tick 需要推送的采样数：由墙钟决定（sampleRate × dt）。
-      //      设备恒定按 sampleRate 消费，因此"按墙钟定量推送"= 生产速率与消费速率相等，
-      //      worklet 队列从构造上保持恒定（≈ 预填的 50ms）。
-      //   2) 内核产出的多余/不足，体现为**本地环形缓冲**的水位变化，由它来决定丢弃或补静音。
-      // 之前几版用 `played` 反推队列深度做控制，而 headless/虚拟音频驱动里 played
-      // 快慢不定 → 队列被误判 → 周期性丢帧。played 现在只用于 HUD 诊断。
-      if (lastPumpMs === 0) {
-        lastPumpMs = nowMs
-        framesDue = 0
-      }
-      const dtMs = Math.min(Math.max(nowMs - lastPumpMs, 0), 250)
-      lastPumpMs = nowMs
-      framesDue += (options.sampleRate * dtMs) / 1000
+      // ── 内容驱动：推多少完全由"内核产出了多少音频"决定 ──
+      // 历史教训（三种做法都试过，只有这个正确）：
+      //   a) 按"模拟帧数"推   → 模拟帧率抖动直接变成产出速率抖动，队列随机游走；
+      //   b) 按"墙钟"推满量   → 模拟慢于 60fps 时每秒约 7% 是补的静音，听感沙沙/断续；
+      //   c) 按"worklet 上报"推 → 上报有延迟，导致反复误丢帧。
+      // 现在：内容驱动 + 音频驱动节拍（framesFromAudioClock）保证产出/消费速率匹配。
+      // 环形缓冲只做两件事：吸收突发、以及在真的积压时丢掉最旧的。
 
       if (windowStartMs === 0) windowStartMs = nowMs
       windowFrames += framesEmulated
@@ -232,22 +225,24 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       stats.queueLatencyMs = (queuedEstimate / options.sampleRate) * 1000
       stats.totalLatencyMs = stats.queueLatencyMs + stats.outputLatencyMs
 
-      const due = Math.floor(framesDue)
-      if (due <= 0) return
-      framesDue -= due
-
-      const want = Math.min(due, ring.level)
-      if (want === 0) {
+      // ── 推送"内核真实产出的音频"，**不补静音、不按墙钟凑量** ──
+      // 反面教训：之前为了"让队列水位恒定"而按墙钟推满 due 帧、不足补静音。
+      // 但模拟实际只有 56fps 时，内核每秒只产出 44,800 采样，硬推 48,000 就意味着
+      // 每秒约 7% 是插入的静音 → 听感是持续的沙沙声/断续（用户实测反馈"声音异常"）。
+      // 正确做法：推多少完全由内核产出决定；产出与消费的速率匹配交给**音频驱动节拍**
+      // （framesFromAudioClock：模拟帧数跟着设备已播放量走），从而天然平衡。
+      const available = ring.level
+      if (available === 0) {
+        stats.shortages += 1
         stats.underruns = workletUnderruns
         stats.contextState = context.state
         return
       }
+      // 一次最多取 4 帧的量，避免偶尔的大突发把队列顶高
+      const want = Math.min(available, Math.round((options.sampleRate / videoFps) * 4))
       if (scratch.length < want * 2) scratch = new Int16Array(want * 2)
       const got = ring.read(scratch, want)
       if (got === 0) return
-      // 不足时补静音，保持 worklet 队列水位恒定（否则会累积欠载）
-      const padFrames = due - got
-      if (padFrames > 0) stats.underruns += 0
 
       const input = got === want ? scratch : scratch.subarray(0, got * 2)
       const output = resampler.process(input, 1)

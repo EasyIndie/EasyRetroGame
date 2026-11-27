@@ -5,6 +5,7 @@ import {
   StreamResampler,
   computeRateCorrection,
   int16ToFloat32,
+  padWithSilence,
   queueControlRatio,
 } from '../src/audio-buffer.ts'
 
@@ -192,5 +193,28 @@ describe('int16ToFloat32（复用缓冲）', () => {
   it('目标缓冲太小时退回新分配', () => {
     const out = int16ToFloat32(new Int16Array([1, 2, 3, 4]), new Float32Array(2))
     expect(out.length).toBe(4)
+  })
+})
+
+describe('padWithSilence', () => {
+  it('长度不足时补零到目标帧数', () => {
+    const out = padWithSilence(new Float32Array([0.5, -0.5]), 3)
+    expect(out.length).toBe(6)
+    expect(Array.from(out)).toEqual([0.5, -0.5, 0, 0, 0, 0])
+  })
+
+  it('长度超出时裁剪到目标帧数（避免多推导致水位上涨）', () => {
+    const out = padWithSilence(new Float32Array([0.5, -0.5, 0.3, 0.4]), 1)
+    expect(out.length).toBe(2)
+    expect(Array.from(out)).toEqual([0.5, -0.5])
+  })
+
+  it('长度正好时原样返回', () => {
+    const input = new Float32Array([0.5, -0.5])
+    expect(padWithSilence(input, 1)).toBe(input)
+  })
+
+  it('目标为 0 时返回空', () => {
+    expect(padWithSilence(new Float32Array([0.1, 0.2]), 0).length).toBe(0)
   })
 })

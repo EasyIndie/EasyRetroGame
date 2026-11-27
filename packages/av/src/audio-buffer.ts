@@ -185,3 +185,19 @@ export function int16ToFloat32(samples: Int16Array, into?: Float32Array): Float3
   }
   return out
 }
+
+/**
+ * 把重采样结果补齐到目标长度（不足补静音）。
+ *
+ * 为什么必须补：worklet 队列的水位只有在"每次推送量 == 设备消费量"时才恒定。
+ * 内核产出的音频短于墙钟所需时（模拟变慢/追帧不均），如果不补静音，
+ * 推送量就会持续小于消费量 → 队列一路下滑 → 连续欠载（听感是"咔哒/断续"）。
+ */
+export function padWithSilence(samples: Float32Array, targetFrames: number): Float32Array {
+  const targetSamples = Math.max(0, Math.floor(targetFrames) * 2)
+  if (samples.length >= targetSamples)
+    return samples.length === targetSamples ? samples : samples.subarray(0, targetSamples)
+  const padded = new Float32Array(targetSamples)
+  padded.set(samples, 0)
+  return padded
+}
