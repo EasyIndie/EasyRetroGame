@@ -1101,6 +1101,21 @@ button.ghost:hover:not(:disabled) {
   color: var(--muted);
 }
 
+.library-item.needed {
+  border-color: rgb(110 231 135 / 40%);
+  background: var(--accent-soft);
+}
+
+.needed-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #07240f;
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .peer-meta {
   color: var(--muted);
   font-family: var(--font-mono);

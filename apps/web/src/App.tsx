@@ -323,27 +323,38 @@ export function App() {
               <h2>
                 本机 ROM <span className="count">{library.length}</span>
               </h2>
-              {library.map((meta) => (
-                <div className="library-item" key={meta.sha1}>
-                  <button type="button" className="library-play" onClick={() => void openStored(meta)}>
-                    {meta.name}
-                    <span className="library-meta">
-                      mapper {meta.header.mapper} · {shortFingerprint(meta.sha1)} ·{' '}
-                      {(meta.bytes / 1024).toFixed(0)}KB
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={async () => {
-                      await store?.remove(meta.sha1)
-                      await refreshLibrary()
-                    }}
+              {/* 受邀方：把"邀请要求的这一份"排在最前并标注，避免在库里挑错文件 */}
+              {[...library]
+                .sort((a, b) => (a.sha1 === expectedRomSha1 ? -1 : b.sha1 === expectedRomSha1 ? 1 : 0))
+                .map((meta) => (
+                  <div
+                    className={`library-item${meta.sha1 === expectedRomSha1 ? ' needed' : ''}`}
+                    key={meta.sha1}
                   >
-                    删除
-                  </button>
-                </div>
-              ))}
+                    <button type="button" className="library-play" onClick={() => void openStored(meta)}>
+                      {meta.name}
+                      {meta.sha1 === expectedRomSha1 && (
+                        <span className="needed-badge" data-testid="library-needed">
+                          邀请所需
+                        </span>
+                      )}
+                      <span className="library-meta">
+                        mapper {meta.header.mapper} · {shortFingerprint(meta.sha1)} ·{' '}
+                        {(meta.bytes / 1024).toFixed(0)}KB
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={async () => {
+                        await store?.remove(meta.sha1)
+                        await refreshLibrary()
+                      }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                ))}
               <div className="library-foot">
                 <button
                   type="button"
