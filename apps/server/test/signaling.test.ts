@@ -28,6 +28,19 @@ interface TestClient {
   close(): void
 }
 
+/** 等一条"新的" room 消息（waitFor 会返回已缓存的第一条，看准备状态时必须用这个） */
+async function waitForNewRoom(client: TestClient, from: number): Promise<RoomMessage> {
+  for (let index = 0; index < 200; index += 1) {
+    const found = client.messages
+      .slice(from)
+      .filter((message) => message.t === 'room')
+      .at(-1)
+    if (found) return found as RoomMessage
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('等待新的 room 消息超时')
+}
+
 async function connect(port: number): Promise<TestClient> {
   const socket = new WebSocket(`ws://127.0.0.1:${port}`)
   const messages: ServerMessage[] = []
@@ -84,6 +97,59 @@ describe('signaling server', () => {
 
   afterEach(async () => {
     await server.close()
+  })
+
+  it('准备状态互相可见：一方准备后另一方能看到，且不会误报开局', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const code = generateRoomCode()
+
+    host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    await guest.waitFor('room')
+
+    // 被邀请方先准备：房主必须能看到 guest 已准备
+    const marker = host.messages.length
+    guest.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    const hostView = await waitForNewRoom(host, marker)
+    expect(hostView.ready.guest).toBe(true)
+    expect(hostView.ready.host).toBe(false)
+    // 只有一人准备时不能进入 ready/playing（否则大厅无法表达"还差谁"）
+    expect(hostView.state).toBe('waiting')
+
+    // 房主准备后：全体 ready，state 才变成 ready，并下发 start
+    const guestMarker = guest.messages.length
+    host.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    const readyView = await waitForNewRoom(guest, guestMarker)
+    expect(readyView.ready).toEqual({ host: true, guest: true })
+    expect(readyView.state).toBe('ready')
+    const start = await guest.waitFor('start')
+    expect(start.players).toBe(2)
+
+    host.close()
+    guest.close()
+  })
+
+  it('取消准备：ready 状态可以被撤回', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const code = generateRoomCode()
+
+    host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    await guest.waitFor('room')
+
+    guest.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    const marker = host.messages.length
+    guest.send({ t: 'ready', v: PROTOCOL_VERSION, ready: false })
+    const view = await waitForNewRoom(host, marker)
+    expect(view.ready.guest).toBe(false)
+
+    host.close()
+    guest.close()
   })
 
   it('创建房间并分配槽位，双方都 ready 后下发 start', async () => {

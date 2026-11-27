@@ -25,6 +25,24 @@ interface LoadedRom {
   bytes: Uint8Array
 }
 
+/**
+ * 昵称：默认用 ROM 指纹前 4 位（同一 ROM 的两个人会撞名），
+ * 因此拼上每位玩家本机的随机后缀——大厅里同名的两个人无法分辨谁是谁。
+ */
+function displayName(sha1: string): string {
+  const key = 'erg.player-tag'
+  let tag = globalThis.localStorage?.getItem(key) ?? ''
+  if (!tag) {
+    tag = String(Math.floor(1000 + Math.random() * 9000))
+    try {
+      globalThis.localStorage?.setItem(key, tag)
+    } catch {
+      // 隐私模式下 localStorage 不可用：退化为本次会话内的随机后缀
+    }
+  }
+  return `玩家-${sha1.slice(0, 4)}${tag.slice(-2)}`
+}
+
 export function App() {
   const [loaded, setLoaded] = useState<LoadedRom | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -181,7 +199,7 @@ export function App() {
           coreId={coreId}
           coreBuildId={coreBuildId}
           rom={{ name: loaded.name, sha1: loaded.sha1, bytes: loaded.bytes }}
-          displayName={`玩家-${loaded.sha1.slice(0, 4)}`}
+          displayName={displayName(loaded.sha1)}
           profile={profile}
           turboHz={turboHz}
           {...(netplayRoom ? { initialRoom: netplayRoom } : {})}

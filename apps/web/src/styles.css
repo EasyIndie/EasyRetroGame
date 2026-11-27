@@ -1107,6 +1107,49 @@ button.ghost:hover:not(:disabled) {
   font-size: 10.5px;
 }
 
+/* 准备状态徽章：大厅的核心信息，必须一眼可辨 */
+.peer-ready {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+}
+
+.peer-ready.on {
+  border-color: rgb(110 231 135 / 45%);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.peer-host {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 10px;
+}
+
+/* 大厅"下一步该干什么"提示 */
+.lobby .note[data-testid='lobby-hint'] {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-elev);
+  color: var(--fg-dim);
+  font-size: 11.5px;
+}
+
+button.ready-on {
+  border-color: rgb(110 231 135 / 45%);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 /* 联机时的同步状态条 */
 .sync-bar {
   display: flex;

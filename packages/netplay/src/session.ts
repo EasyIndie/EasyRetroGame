@@ -222,12 +222,22 @@ export class NetplaySession {
    * 推进一帧（由渲染节拍调用）。
    * 返回 false 表示本帧输入未齐（调用方应保持上一帧画面）。
    */
+  /**
+   * 最近的"推进/空转"窗口，用于算**滑动**卡顿率。
+   * 用累计值会让开局那 1 秒的抖动长期挂在状态条上（实测开局 1 秒后仍显示"网络不稳"）。
+   */
+  private readonly recentTicks: boolean[] = []
+
   pump(): boolean {
     if (this.disposed || this.paused) return false
 
     this.engine.sampleLocalInput(this.readInput())
     const step = this.engine.tryAdvance()
-    if (!step) return false
+    if (!step) {
+      this.pushTick(false)
+      return false
+    }
+    this.pushTick(true)
 
     this.emulator.setInput(0, step.bits[0])
     this.emulator.setInput(1, step.bits[1])
@@ -262,6 +272,11 @@ export class NetplaySession {
     void this.lastDelayAdjustAt
   }
 
+  private pushTick(simulated: boolean): void {
+    this.recentTicks.push(simulated)
+    if (this.recentTicks.length > 240) this.recentTicks.shift()
+  }
+
   /** 处理来自信令层的对端信令（WebRTC 需要）；loopback 实现里为空 */
   handleSignal?(payload: SignalPayload): void
 
@@ -274,7 +289,9 @@ export class NetplaySession {
       inputDelay: stats.inputDelay,
       waiting: this.engine.waiting,
       stallRatio:
-        stats.simulatedFrames === 0 ? 0 : stats.stallTicks / (stats.stallTicks + stats.simulatedFrames),
+        this.recentTicks.length < 30
+          ? 0 // 采样不足时不下结论，避免开局一瞬的抖动被当成"网络不稳"
+          : this.recentTicks.filter((simulated) => !simulated).length / this.recentTicks.length,
       desyncs: this.desyncs,
       resends: stats.resends,
       hashesSent: this.hashesSent,

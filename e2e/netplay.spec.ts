@@ -36,9 +36,19 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
     await guest.getByTestId('load-test-rom').click()
     await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
 
-    await host.getByTestId('lobby-ready').click()
-    await guest.getByTestId('lobby-ready').click()
+    // 双方都必须能看到对方的准备状态（曾经完全看不到，导致不知道在等谁）
+    await expect(host.getByTestId('peer-ready-peer')).toHaveText('未准备')
+    await expect(guest.getByTestId('peer-ready-peer')).toHaveText('未准备')
 
+    // 被邀请方先准备：房主应立刻看到，并提示"正在等对方/等你"
+    await guest.getByTestId('lobby-ready').click()
+    await expect(host.getByTestId('peer-ready-peer')).toHaveText('已准备')
+    await expect(guest.getByTestId('peer-ready-self')).toHaveText('已准备')
+    await expect(host.getByTestId('lobby-hint')).toContainText('对方已准备')
+    await expect(guest.getByTestId('lobby-hint')).toContainText('正在等对方')
+
+    // 房主再准备 → 开局
+    await host.getByTestId('lobby-ready').click()
     await expect(host.getByTestId('netplay-sync')).toBeVisible({ timeout: 20000 })
     await expect(guest.getByTestId('netplay-sync')).toBeVisible({ timeout: 20000 })
 
@@ -105,7 +115,8 @@ test.describe('netplay · 双实例 WebRTC', () => {
     // 不允许出现 desync
     await expect(host.getByTestId('netplay-sync')).toContainText('desync 0')
 
-    await context.close()
+    await hostContext.close()
+    await guestContext.close()
   })
 })
 
@@ -131,9 +142,19 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
     await guest.goto(`/?core=mock&room=${roomCode}&transport=relay`)
     await guest.getByTestId('load-test-rom').click()
     await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
-    await host.getByTestId('lobby-ready').click()
-    await guest.getByTestId('lobby-ready').click()
+    // 双方都必须能看到对方的准备状态（曾经完全看不到，导致不知道在等谁）
+    await expect(host.getByTestId('peer-ready-peer')).toHaveText('未准备')
+    await expect(guest.getByTestId('peer-ready-peer')).toHaveText('未准备')
 
+    // 被邀请方先准备：房主应立刻看到，并提示"正在等对方/等你"
+    await guest.getByTestId('lobby-ready').click()
+    await expect(host.getByTestId('peer-ready-peer')).toHaveText('已准备')
+    await expect(guest.getByTestId('peer-ready-self')).toHaveText('已准备')
+    await expect(host.getByTestId('lobby-hint')).toContainText('对方已准备')
+    await expect(guest.getByTestId('lobby-hint')).toContainText('正在等对方')
+
+    // 房主再准备 → 开局
+    await host.getByTestId('lobby-ready').click()
     await expect(host.getByTestId('netplay-sync')).toBeVisible({ timeout: 20000 })
     await expect(host.getByTestId('netplay-transport')).toContainText('中继')
 
@@ -151,14 +172,21 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
 })
 
 /**
- * 自动降级：默认 auto 模式先试 P2P；连不上（本机沙箱 100% 连不上）应自动切中继并给出提示，
- * 玩家不需要做任何操作。这条用例恰好利用了本机 WebRTC 不可用这一事实。
+ * 自动降级：默认 auto 模式先试 P2P；连不上应自动切中继并给出提示，玩家不需要做任何操作。
+ *
+ * 这里**主动屏蔽 RTCPeerConnection** 来制造"P2P 必失败"，而不是依赖"本机沙箱连不上"
+ * ——后者会随环境变化（同一台机器有时能连上），让用例时好时坏。
  */
 test.describe('netplay · P2P 失败自动降级', () => {
   test.skip(!enabled, '设置 ERG_NETPLAY=1 并启动信令服务后运行')
 
-  test('auto 模式：P2P 超时后自动切中继，仍能开局', async ({ browser }) => {
+  test('auto 模式：P2P 不可用时自动切中继，仍能开局', async ({ browser }) => {
     const context = await browser.newContext()
+    // 让 P2P 必然失败：把 RTCPeerConnection 变成"一构造就抛异常"
+    await context.addInitScript(() => {
+      // @ts-expect-error 测试里故意移除，模拟不支持 WebRTC 的环境
+      delete globalThis.RTCPeerConnection
+    })
     const host = await context.newPage()
     const guest = await context.newPage()
 

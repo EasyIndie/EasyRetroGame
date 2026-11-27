@@ -100,6 +100,8 @@ export function createSignalingServer(
   const roomSnapshot = (room: Room, you: PeerId): RoomMessage => {
     const slots: Record<PeerId, Slot> = {}
     for (const [peerId, peer] of room.peers) slots[peerId] = peer.slot
+    const ready: Record<PeerId, boolean> = {}
+    for (const [peerId, peer] of room.peers) ready[peerId] = peer.ready
     return {
       t: 'room',
       v: PROTOCOL_VERSION,
@@ -109,6 +111,7 @@ export function createSignalingServer(
       peers: [...room.peers.values()].map((peer) => peer.summary),
       state: room.state,
       slots,
+      ready,
     }
   }
 
@@ -189,7 +192,9 @@ export function createSignalingServer(
     peer.ready = ready
     const all = [...room.peers.values()]
     const everyoneReady = all.length >= 2 && all.every((item) => item.ready)
-    room.state = everyoneReady ? 'ready' : room.peers.size >= 2 ? 'ready' : 'waiting'
+    // 注意：凑齐 2 人不等于"已准备"。之前这里把 peers>=2 也算成 ready，
+    // 导致大厅看不出谁准备了，双方都不知道该等谁。
+    room.state = everyoneReady ? 'ready' : 'waiting'
     broadcastRoom(room)
 
     if (everyoneReady) {

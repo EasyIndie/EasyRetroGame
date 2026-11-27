@@ -173,3 +173,15 @@ describe('describeSession · 状态文案', () => {
     expect(describeSession({ ...base, stallRatio: 0.5 })).toContain('网络不稳')
   })
 })
+
+describe('卡顿率是滑动窗口（不会让开局抖动长期挂在状态条上）', () => {
+  it('早期空转会被挤出窗口，长时间运行后卡顿率保持低位', () => {
+    const { sessionA, sessionB } = createPair()
+    for (let index = 0; index < 600; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    // 跑满窗口后卡顿率应很低；累计口径会把开局那几帧的空转永久计入
+    expect(sessionA.snapshot().stallRatio).toBeLessThan(0.2)
+  })
+})

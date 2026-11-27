@@ -107,30 +107,37 @@ export function NetplayView(props: NetplayViewProps) {
       if (mode === 'broadcast') {
         transport = createBroadcastTransport({ channel: lobby.roomCode, selfId: lobby.peerId })
         transportLabel = '本机'
-        await new Promise((resolve) => setTimeout(resolve, 300))
       } else if (mode === 'relay') {
         transport = createRelayTransport({ channel: lobby.relayChannel(remotePeerId), to: remotePeerId })
         transportLabel = '中继'
       } else {
-        const p2p = createWebRtcTransport({
-          role: lobby.isHost ? 'host' : 'guest',
-          signaling: lobby.signalingChannel(remotePeerId),
-          iceServers: parseIceServers(params.get('ice')),
-          connectTimeoutMs: 8000,
-          onQuality: (quality) => {
-            runtime.current.rttMs = quality.rttMs
-          },
-        })
+        // 构造与连接都要在 try 里：某些环境（浏览器策略、隐私插件、无 WebRTC 的内核）
+        // 连 `new RTCPeerConnection(...)` 都会直接抛异常，此时也必须能降级到中继。
+        let p2p: ReturnType<typeof createWebRtcTransport> | undefined
         try {
+          p2p = createWebRtcTransport({
+            role: lobby.isHost ? 'host' : 'guest',
+            signaling: lobby.signalingChannel(remotePeerId),
+            iceServers: parseIceServers(params.get('ice')),
+            connectTimeoutMs: 8000,
+            onQuality: (quality) => {
+              runtime.current.rttMs = quality.rttMs
+            },
+          })
           await p2p.connect()
           transport = p2p
           transportLabel = 'P2P'
         } catch (cause) {
-          const diagnostic = p2p.diagnostics
-          p2p.close()
-          console.warn('[netplay] P2P 失败，降级中继：', diagnostic)
+          const diagnostic = p2p?.diagnostics
+          p2p?.close()
+          console.warn('[netplay] P2P 失败，降级中继：', cause, diagnostic)
+          const reason = cause instanceof Error ? cause.message : '未知原因'
+          // 没有 relay 候选 = 没配 TURN，严格 NAT / 跨网段必然打不通，提示要具体
+          const noTurn = diagnostic && !diagnostic.candidateTypes.relay
           setNotice(
-            `P2P 未连上（${cause instanceof Error ? cause.message : '未知原因'}），已自动切换到中继模式。`,
+            `P2P 未连上（${reason}）。${
+              noTurn ? '本地候选里没有 relay，说明当前没有 TURN 服务器，严格 NAT 或跨网段会失败。' : ''
+            }已自动切换到中继模式。`,
           )
           transport = createRelayTransport({
             channel: lobby.relayChannel(remotePeerId),
@@ -154,19 +161,6 @@ export function NetplayView(props: NetplayViewProps) {
       const canvas = canvasRef.current
       if (!canvas) throw new Error('canvas 未就绪')
       const renderer = createRenderer(canvas)
-
-      // 音频初始化必须带超时：无音频设备的环境（CI/headless）里 addModule 可能永不 resolve，
-      // 否则整条联机流程会卡在"正在建立连接"（单机版已修，联机版曾漏掉）。
-      const audio = await Promise.race([
-        createAudioPlayer({ sampleRate: av.sampleRate || 48_000, videoFps: av.fps || 60 }).catch(
-          () => undefined,
-        ),
-        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2000)),
-      ])
-      if (audio) {
-        const backlog = audioRing.drain(audioRing.level)
-        if (backlog.length > 0) audio.push(backlog)
-      }
 
       const keyboard = new KeyboardState(props.profile)
       const detachKeyboard = attachKeyboard(keyboard, globalThis as unknown as never)
@@ -206,7 +200,7 @@ export function NetplayView(props: NetplayViewProps) {
       runtime.current = {
         emulator,
         renderer,
-        audio,
+        audio: undefined,
         audioRing,
         keyboard,
         detachKeyboard,
@@ -253,6 +247,28 @@ export function NetplayView(props: NetplayViewProps) {
         entry.raf = requestAnimationFrame(loop)
       }
       runtime.current.raf = requestAnimationFrame(loop)
+
+      // 音频播放器**不阻塞开局**：无音频设备的环境（CI/headless）里 addModule 会等满超时，
+      // 早期把它放在会话启动之前，导致点"准备"后要卡 2 秒以上才出画面。
+      // 就绪前的音频先由 AudioRingBuffer 接住，之后再灌入播放器。
+      void Promise.race([
+        createAudioPlayer({ sampleRate: av.sampleRate || 48_000, videoFps: av.fps || 60 }).catch(
+          () => undefined,
+        ),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2000)),
+      ]).then((player) => {
+        const entry = runtime.current
+        if (!player || !entry.session) {
+          void player?.dispose()
+          return
+        }
+        const backlog = entry.audioRing
+        if (backlog) {
+          const data = backlog.drain(backlog.level)
+          if (data.length > 0) player.push(data)
+        }
+        entry.audio = player
+      })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {

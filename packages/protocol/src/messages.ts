@@ -65,6 +65,11 @@ export interface RoomMessage {
   state: 'waiting' | 'ready' | 'playing' | 'closed'
   /** 服务端分配的玩家槽位（0=P1，1=P2） */
   slots: Record<PeerId, Slot>
+  /**
+   * 每个人的准备状态（房主与被邀请方都要能看到对方是否已准备）。
+   * waiting = 房间还没凑齐人；ready = 全员已准备，即将开局。
+   */
+  ready: Record<PeerId, boolean>
 }
 
 /** 客户端 → 服务端：准备状态 */

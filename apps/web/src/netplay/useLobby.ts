@@ -10,6 +10,8 @@ export interface LobbyState {
   roomCode: string
   peerId: string
   slot: Slot | null
+  /** 所有玩家的槽位（peerId → 0=P1 / 1=P2） */
+  slots: Record<string, Slot>
   isHost: boolean
   peers: PeerSummary[]
   message: string | undefined
@@ -17,6 +19,12 @@ export interface LobbyState {
   inviteUrl: string
   /** 到信令服务器的 RTT（毫秒，用于估计中继模式的端到端延迟） */
   rttMs: number
+  /** 每个人的准备状态（peerId → 是否已准备） */
+  ready: Record<string, boolean>
+  /** 自己是否已准备 */
+  selfReady: boolean
+  /** 对端（邀请方或受邀方）是否已准备 */
+  peerReady: boolean
   /** 对局开始参数（由服务端下发） */
   start: { startFrame: number; inputDelay: number; players: 1 | 2 } | undefined
 }
@@ -58,10 +66,14 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     roomCode: options.initialRoom ?? '',
     peerId: '',
     slot: null,
+    slots: {},
     isHost: false,
     peers: [],
     inviteUrl: '',
     rttMs: 0,
+    ready: {},
+    selfReady: false,
+    peerReady: false,
     message: undefined,
     start: undefined,
   })
@@ -92,8 +104,12 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
           roomCode: room.room,
           peerId: room.you,
           slot: room.slots[room.you] ?? null,
+          slots: room.slots,
           isHost: host,
           peers: room.peers,
+          ready: room.ready ?? {},
+          selfReady: room.ready?.[room.you] ?? false,
+          peerReady: Object.entries(room.ready ?? {}).some(([peerId, value]) => peerId !== room.you && value),
           message: undefined,
           // 邀请链接带 ROM 指纹：受邀方若本机已有同一份 ROM，可零点击直接进大厅
           inviteUrl: `${globalThis.location?.origin ?? ''}/?room=${room.room}&rom=${options.romSha1}`,
@@ -164,9 +180,10 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     [ensureClient, inviteFor, selfSummary],
   )
 
+  // 准备状态不在本地"假装"已完成：等服务端广播回来（否则 UI 会先变成已准备，
+  // 万一请求失败就与实际不符）。点击后立刻给一点反馈靠 disabled 状态表达。
   const setReady = useCallback((ready: boolean) => {
     clientRef.current?.setReady(ready)
-    setState((previous) => ({ ...previous, message: ready ? '已准备，等待对方…' : undefined }))
   }, [])
 
   const leave = useCallback(() => {
@@ -177,6 +194,10 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
       phase: 'idle',
       peers: [],
       slot: null,
+      slots: {},
+      ready: {},
+      selfReady: false,
+      peerReady: false,
       start: undefined,
       message: undefined,
     }))
