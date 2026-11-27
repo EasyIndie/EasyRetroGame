@@ -167,6 +167,12 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
     await expect.poll(async () => frameOf(guest), { timeout: 25000 }).toBeGreaterThan(120)
     await expect(host.getByTestId('netplay-sync')).toContainText('desync 0')
 
+    // 对局中也能打开按键设置（曾经完全无法调整）
+    await host.getByTestId('netplay-settings').click()
+    await expect(host.getByTestId('input-settings')).toBeVisible()
+    await host.getByTestId('input-settings-close').click()
+    await expect(host.getByTestId('input-settings')).toBeHidden()
+
     await context.close()
   })
 })

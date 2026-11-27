@@ -8,7 +8,15 @@ import {
   type Renderer,
 } from '@erg/av'
 import type { Emulator } from '@erg/emulator-core'
-import { type InputProfile, KeyboardState, attachKeyboard, pollGamepads, resolveInput } from '@erg/input'
+import {
+  type InputProfile,
+  KeyboardState,
+  applyTurbo,
+  attachKeyboard,
+  pollGamepads,
+  resolveInput,
+  turboConfigFromHz,
+} from '@erg/input'
 import type { Transport } from '@erg/protocol'
 import { NetplaySession, describeSession, recommendInputDelay } from '@erg/netplay'
 import { createRelayTransport, createWebRtcTransport, parseIceServers } from '@erg/transport-webrtc'
@@ -25,6 +33,9 @@ export interface NetplayViewProps {
   profile: InputProfile
   turboHz: number
   initialRoom?: string
+  /** 设置面板是否打开（打开时要暂停接管按键，否则改键会被游戏吃掉） */
+  settingsOpen?: boolean
+  onOpenSettings(): void
   onExit(): void
 }
 
@@ -54,6 +65,10 @@ export function NetplayView(props: NetplayViewProps) {
   })
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  // 连发与"设置面板是否打开"都用 ref 读取最新值：
+  // 放进主 effect 的依赖里会导致改一个键位就 dispose 整个对局（联机中途崩局）。
+  const turboRef = useRef(turboConfigFromHz(props.turboHz))
+  const settingsOpenRef = useRef(props.settingsOpen ?? false)
   const runtime = useRef<{
     emulator: Emulator | undefined
     renderer: Renderer | undefined
@@ -163,7 +178,10 @@ export function NetplayView(props: NetplayViewProps) {
       const renderer = createRenderer(canvas)
 
       const keyboard = new KeyboardState(props.profile)
-      const detachKeyboard = attachKeyboard(keyboard, globalThis as unknown as never)
+      // 设置面板打开时不接管按键：否则改键时游戏也在响应，且 preventDefault 会让输入框收不到键
+      const detachKeyboard = attachKeyboard(keyboard, globalThis as unknown as never, {
+        enabled: () => !settingsOpenRef.current,
+      })
 
       // 中继模式比 P2P 多一跳：按 2×（客户端↔服务器 RTT）估算对端往返；
       // 服务端下发的是保守默认值，这里用实测值覆盖，否则会持续卡帧（实测卡顿 84%）。
@@ -191,7 +209,10 @@ export function NetplayView(props: NetplayViewProps) {
             players: 1,
             keyboardPort: 0,
           })
-          return port0
+          // 连发在输入层应用（跨内核一致、可确定性回放、可联机）。
+          // 节奏用"即将被消费的帧号"，不能用墙钟或本地计数器。
+          const frame = runtime.current.session?.engine.sampleFrame ?? 0
+          return applyTurbo(port0, frame, turboRef.current)
         },
         onDesync: ({ frame }) => setError(`第 ${frame} 帧检测到不同步。请确认双方 ROM 与内核完全一致。`),
         onRemoteBye: () => setError('对端已离开对局'),
@@ -281,7 +302,6 @@ export function NetplayView(props: NetplayViewProps) {
     lobby.signalingChannel,
     props.coreBuildId,
     props.coreId,
-    props.profile,
     props.rom.bytes,
     remotePeerId,
     starting,
@@ -290,6 +310,21 @@ export function NetplayView(props: NetplayViewProps) {
   useEffect(() => {
     if (lobby.start && remotePeerId && !runtime.current.session) void startMatch()
   }, [lobby.start, remotePeerId, startMatch])
+
+  // 改键、改连发频率都**不重开一局**：只更新运行时对象
+  useEffect(() => {
+    runtime.current.keyboard?.setProfile(props.profile)
+  }, [props.profile])
+
+  useEffect(() => {
+    turboRef.current = turboConfigFromHz(props.turboHz)
+  }, [props.turboHz])
+
+  useEffect(() => {
+    settingsOpenRef.current = props.settingsOpen ?? false
+    // 打开设置时清掉按住状态，避免"改键时角色一直往右跑"
+    if (settingsOpenRef.current) runtime.current.keyboard?.reset()
+  }, [props.settingsOpen])
 
   useEffect(() => {
     return () => {
@@ -313,6 +348,9 @@ export function NetplayView(props: NetplayViewProps) {
           <strong>{props.rom.name}</strong>
         </div>
         <div className="controls-group">
+          <button type="button" onClick={props.onOpenSettings} data-testid="netplay-settings">
+            按键设置
+          </button>
           <button type="button" onClick={props.onExit} data-testid="netplay-leave">
             离开对局
           </button>

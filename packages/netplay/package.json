@@ -12,11 +12,12 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@erg/protocol": "workspace:*",
     "@erg/emulator-core": "workspace:*",
-    "@erg/hash": "workspace:*"
+    "@erg/hash": "workspace:*",
+    "@erg/protocol": "workspace:*"
   },
   "devDependencies": {
+    "@erg/input": "workspace:*",
     "@erg/testkit": "workspace:*",
     "@erg/transport-loopback": "workspace:*"
   }

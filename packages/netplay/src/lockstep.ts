@@ -139,6 +139,17 @@ export class LockstepEngine {
   }
 
   /**
+   * 下一次采样会被消费的帧号。
+   *
+   * 连发（autofire）在本地采样时应用，节奏必须由这个帧号决定：
+   * 用"当前墙钟"或"本地计数器"都会让两端节奏漂移，
+   * 而用帧号则纯确定（回放/联机都一致）。
+   */
+  get sampleFrame(): number {
+    return this.nextSampleFrame
+  }
+
+  /**
    * 采样本地输入（每个本地帧调用一次）。
    * 输入会被排到 `nextFrame + inputDelay` 生效，并立刻广播。
    */

@@ -202,6 +202,8 @@ export function App() {
           displayName={displayName(loaded.sha1)}
           profile={profile}
           turboHz={turboHz}
+          settingsOpen={settingsOpen}
+          onOpenSettings={() => setSettingsOpen(true)}
           {...(netplayRoom ? { initialRoom: netplayRoom } : {})}
           onExit={() => {
             globalThis.history.replaceState(null, '', globalThis.location.pathname)

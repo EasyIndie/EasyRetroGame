@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createSimulatedNetwork } from '../../testkit/src/simulated-network.ts'
 import { LockstepEngine, MAX_INPUT_DELAY, type Slot, recommendInputDelay } from '../src/lockstep.ts'
 import { PROTOCOL_VERSION, decode, encode, type Message } from '@erg/protocol'
+import { applyTurbo, turboConfigFromHz } from '@erg/input'
 
 type Packet = { frame: number; slot: Slot; samples: Array<[number, number]> }
 
@@ -289,5 +290,27 @@ describe('lockstep · 输入不可覆写（desync 防护）', () => {
     const common = Math.min(pairsA.length, pairsB.length)
     expect(common).toBeGreaterThan(30)
     expect(pairsA.slice(0, common)).toEqual(pairsB.slice(0, common))
+  })
+})
+
+describe('lockstep · 连发（autofire）在联机下也生效', () => {
+  it('sampleFrame 指向"下一次采样将被消费的帧"，连发节奏由它决定', () => {
+    const engine = new LockstepEngine({ localSlot: 0, players: 1, inputDelay: 3, send: () => {} })
+    // 初始预填了 [0,3)，所以下一次采样对应帧 3
+    expect(engine.sampleFrame).toBe(3)
+    engine.sampleLocalInput(0)
+    expect(engine.sampleFrame).toBe(4)
+  })
+
+  it('连发相位只由帧号决定（与墙钟/本地计数器无关，两端不会错拍）', () => {
+    const options = turboConfigFromHz(20)
+    const shoot = 1 << 9 // x 位 = 连发键（applyTurbo 会把它映射成 b 位脉冲）
+    // 20Hz = 周期 3 帧（1 帧按 / 2 帧放）
+    const pattern = [0, 1, 2, 3, 4, 5].map((frame) => applyTurbo(shoot, frame, options))
+    expect(pattern.filter((bits) => (bits & 0b1) !== 0)).toHaveLength(2)
+    // 同一帧号 + 同一配置 → 结果必然相同
+    for (let frame = 0; frame < 60; frame += 1) {
+      expect(applyTurbo(shoot, frame, options)).toBe(applyTurbo(shoot, frame, options))
+    }
   })
 })

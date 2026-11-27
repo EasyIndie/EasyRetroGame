@@ -59,8 +59,23 @@ interface KeyboardTarget {
  * 绑定到 DOM（或任何兼容 EventTarget）。返回解绑函数。
  * `blur` 时清空按键，避免"切走时按住方向键 → 回来一直往左走"。
  */
-export function attachKeyboard(state: KeyboardState, target: KeyboardTarget): () => void {
+export interface AttachKeyboardOptions {
+  /**
+   * 是否接管按键。返回 false 时既不记录也不 preventDefault ——
+   * 用于"设置面板正在等待用户按键"的场景，否则改键会被游戏同时吃掉。
+   */
+  enabled?(): boolean
+}
+
+export function attachKeyboard(
+  state: KeyboardState,
+  target: KeyboardTarget,
+  options: AttachKeyboardOptions = {},
+): () => void {
+  const enabled = (): boolean => options.enabled?.() ?? true
+
   const onKeyDown = (event: KeyboardEvent) => {
+    if (!enabled()) return
     // 自动重复（按住不放）也必须 preventDefault：
     // 否则方向键/空格会触发页面滚动，表现为"按住就卡/画面抖动"。
     if (state.isBound(event.code)) event.preventDefault()
@@ -68,6 +83,10 @@ export function attachKeyboard(state: KeyboardState, target: KeyboardTarget): ()
     state.down(event.code)
   }
   const onKeyUp = (event: KeyboardEvent) => {
+    if (!enabled()) {
+      state.up(event.code)
+      return
+    }
     state.up(event.code)
   }
   const onBlur = () => {

@@ -86,4 +86,39 @@ describe('input · 键盘布局', () => {
     detach()
     expect([...(listeners.get('keydown') ?? [])]).toHaveLength(0)
   })
+
+  it('attachKeyboard 的 enabled 为 false 时不接管按键（设置面板改键时用）', () => {
+    const listeners = new Map<string, Set<(event: never) => void>>()
+    const target = {
+      addEventListener(type: string, listener: (event: never) => void) {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type)!.add(listener)
+      },
+      removeEventListener(type: string, listener: (event: never) => void) {
+        listeners.get(type)?.delete(listener)
+      },
+    }
+    let enabled = false
+    const state = new KeyboardState(DEFAULT_PROFILE)
+    attachKeyboard(state, target, { enabled: () => enabled })
+    const fire = (type: string, event: unknown) => {
+      for (const listener of listeners.get(type) ?? []) listener(event as never)
+    }
+
+    let prevented = false
+    fire('keydown', {
+      code: 'KeyJ',
+      repeat: false,
+      preventDefault() {
+        prevented = true
+      },
+    })
+    // 设置面板打开：既不记录按键，也不 preventDefault（否则输入框收不到键）
+    expect(state.bits()).toBe(0)
+    expect(prevented).toBe(false)
+
+    enabled = true
+    fire('keydown', { code: 'KeyJ', repeat: false, preventDefault() {} })
+    expect(state.bits()).toBe(encodeButtons(['b']))
+  })
 })

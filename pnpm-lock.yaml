@@ -305,6 +305,9 @@ importers:
         specifier: workspace:*
         version: link:../protocol
     devDependencies:
+      '@erg/input':
+        specifier: workspace:*
+        version: link:../input
       '@erg/testkit':
         specifier: workspace:*
         version: link:../testkit
