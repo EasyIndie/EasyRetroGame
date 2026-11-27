@@ -284,6 +284,9 @@ importers:
 
   packages/netplay:
     dependencies:
+      '@erg/emulator-core':
+        specifier: workspace:*
+        version: link:../emulator-core
       '@erg/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -291,6 +294,9 @@ importers:
       '@erg/testkit':
         specifier: workspace:*
         version: link:../testkit
+      '@erg/transport-loopback':
+        specifier: workspace:*
+        version: link:../transport-loopback
 
   packages/protocol: {}
 
@@ -319,15 +325,15 @@ importers:
 
   packages/transport-loopback:
     dependencies:
-      '@erg/netplay':
+      '@erg/protocol':
         specifier: workspace:*
-        version: link:../netplay
+        version: link:../protocol
 
   packages/transport-webrtc:
     dependencies:
-      '@erg/netplay':
+      '@erg/protocol':
         specifier: workspace:*
-        version: link:../netplay
+        version: link:../protocol
 
 packages:
 

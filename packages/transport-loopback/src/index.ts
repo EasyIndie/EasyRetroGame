@@ -2,7 +2,7 @@
  * 内存传输：两个端点同步投递。用于单元测试与单机双人（不需要网络栈）。
  * 这是验证帧同步引擎确定性的主要工具，其消息顺序语义必须与 WebRTC 传输等价。
  */
-import type { Transport } from '@erg/netplay'
+import type { Transport } from '@erg/protocol'
 
 type Handler = (payload: string) => void
 

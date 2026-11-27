@@ -2,7 +2,7 @@
  * WebRTC 传输（第 14 步实现 DataChannel 绑定与连接质量采样）。
  * 本文件只声明实现契约与质量指标形状，避免上层依赖浏览器 API。
  */
-import type { Transport } from '@erg/netplay'
+import type { Transport } from '@erg/protocol'
 
 export const TRANSPORT_KIND = 'webrtc' as const
 

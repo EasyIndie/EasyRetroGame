@@ -1,0 +1,146 @@
+import { describe, expect, it } from 'vitest'
+import { createMockEmulator, type Emulator } from '@erg/emulator-core'
+import { buildTestRom } from '@erg/emulator-core/tools/test-rom'
+import { createLoopbackPair } from '../../transport-loopback/src/index.ts'
+import { NetplaySession, describeSession } from '../src/session.ts'
+
+const ROM = buildTestRom()
+
+/** 两套 mock 内核 + 一条 loopback 直连，模拟"同机双人"的确定性链路 */
+function createPair(options: { players?: 1 | 2; hashInterval?: number } = {}) {
+  const pair = createLoopbackPair()
+  const emulatorA = createMockEmulator()
+  const emulatorB = createMockEmulator()
+  emulatorA.loadRom(ROM)
+  emulatorB.loadRom(ROM)
+
+  const scriptA = (frame: number) => ((frame * 7919) % 97 < 40 ? 0b1000_0001 : 0)
+  const scriptB = (frame: number) => ((frame * 1049) % 89 < 25 ? 0b0001_0010 : 0)
+
+  const desyncs: Array<{ frame: number }> = []
+
+  const sessionA: NetplaySession = new NetplaySession({
+    emulator: emulatorA,
+    transport: pair.a,
+    localSlot: 0,
+    players: options.players ?? 2,
+    coreBuildId: 'mock',
+    inputDelay: 3,
+    hashInterval: options.hashInterval ?? 30,
+    readInput: (): number => scriptA(sessionA.engine.frame),
+    onDesync: (info) => desyncs.push(info),
+  })
+  const sessionB: NetplaySession = new NetplaySession({
+    emulator: emulatorB,
+    transport: pair.b,
+    localSlot: 1,
+    players: options.players ?? 2,
+    coreBuildId: 'mock',
+    inputDelay: 3,
+    hashInterval: options.hashInterval ?? 30,
+    readInput: (): number => scriptB(sessionB.engine.frame),
+    onDesync: (info) => desyncs.push(info),
+  })
+
+  return { sessionA, sessionB, emulatorA, emulatorB, desyncs }
+}
+
+describe('netplay session · loopback', () => {
+  it('900 帧双向推进，帧号一致且无 desync', () => {
+    const { sessionA, sessionB, desyncs } = createPair()
+    for (let index = 0; index < 1200; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    const a = sessionA.snapshot()
+    const b = sessionB.snapshot()
+    expect(a.frame).toBeGreaterThan(800)
+    // loopback 是同步投递，两端的 pump 次数相同但推进速率会有 1~2 帧的相位差（正常）
+    expect(Math.abs(a.frame - b.frame)).toBeLessThanOrEqual(3)
+    expect(desyncs).toHaveLength(0)
+    expect(a.desyncs + b.desyncs).toBe(0)
+    expect(a.hashesSent).toBeGreaterThan(10)
+    expect(b.hashesReceived).toBeGreaterThan(10)
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
+  it('推进到相同帧号时，双端内核状态摘要完全相同', () => {
+    const { sessionA, sessionB } = createPair()
+    // 只推进落后的那一边，直到两端帧号相同（避免"帧号不同却比较状态"的假失败）
+    for (let guard = 0; guard < 2000 && sessionA.engine.frame !== sessionB.engine.frame; guard += 1) {
+      if (sessionA.engine.frame < sessionB.engine.frame) sessionA.pump()
+      else sessionB.pump()
+    }
+    expect(sessionA.engine.frame).toBe(sessionB.engine.frame)
+    expect(sessionA.computeStateHash()).toBe(sessionB.computeStateHash())
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
+  it('对端暂停时本地也暂停（避免一方独自推进）', () => {
+    const { sessionA, sessionB } = createPair()
+    for (let index = 0; index < 60; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    sessionB.setPaused(true)
+    const frameBefore = sessionA.engine.frame
+    for (let index = 0; index < 30; index += 1) sessionA.pump()
+    expect(sessionA.isPaused).toBe(true)
+    expect(sessionA.engine.frame).toBe(frameBefore)
+    sessionB.setPaused(false)
+    for (let index = 0; index < 30; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    expect(sessionA.engine.frame).toBeGreaterThan(frameBefore)
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
+  it('快照包含可展示的指标', () => {
+    const { sessionA, sessionB } = createPair()
+    for (let index = 0; index < 120; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    const snapshot = sessionA.snapshot()
+    expect(snapshot.inputDelay).toBeGreaterThanOrEqual(2)
+    expect(snapshot.stallRatio).toBeGreaterThanOrEqual(0)
+    expect(snapshot.stallRatio).toBeLessThanOrEqual(1)
+    expect(describeSession(snapshot)).toContain('同步')
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
+  it('非法消息被忽略而不是崩溃', () => {
+    const { sessionA, sessionB } = createPair()
+    // 直接向 A 的传输层灌垃圾
+    sessionB['transport'].send('not json')
+    sessionB['transport'].send(JSON.stringify({ t: 'input', v: 999 }))
+    expect(() => sessionA.pump()).not.toThrow()
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+})
+
+describe('netplay session · 单人模式', () => {
+  it('单人不需要对端输入即可推进', () => {
+    const emulator: Emulator = createMockEmulator()
+    emulator.loadRom(ROM)
+    const pair = createLoopbackPair()
+    const session = new NetplaySession({
+      emulator,
+      transport: pair.a,
+      localSlot: 0,
+      players: 1,
+      coreBuildId: 'mock',
+      inputDelay: 2,
+      readInput: () => 0b0000_0001,
+    })
+    for (let index = 0; index < 100; index += 1) expect(session.pump()).toBe(true)
+    expect(session.snapshot().frame).toBeGreaterThanOrEqual(100)
+    session.dispose()
+  })
+})
