@@ -4,6 +4,7 @@ import type { Emulator } from '@erg/emulator-core'
 import { type InputProfile, KeyboardState, attachKeyboard, pollGamepads, resolveInput } from '@erg/input'
 import { NetplaySession, describeSession } from '@erg/netplay'
 import { createWebRtcTransport } from '@erg/transport-webrtc'
+import { createBroadcastTransport } from '@erg/transport-broadcast'
 import { loadEmulator } from '../player/loadCore.ts'
 import { Lobby } from './Lobby.tsx'
 import { useLobby } from './useLobby.ts'
@@ -78,14 +79,25 @@ export function NetplayView(props: NetplayViewProps) {
     setStarting(true)
     setError(undefined)
     try {
-      const transport = createWebRtcTransport({
-        role: lobby.isHost ? 'host' : 'guest',
-        signaling: lobby.signalingChannel(remotePeerId),
-        onQuality: (quality) => {
-          runtime.current.rttMs = quality.rttMs
-        },
-      })
-      await transport.connect()
+      // 传输选择：默认 WebRTC（跨设备）；?transport=broadcast 用同源广播（本机双标签，
+      // 用于在没有 STUN/TURN 或浏览器禁用 WebRTC 的环境里验收整条联机链路）。
+      const useBroadcast =
+        new URLSearchParams(globalThis.location?.search ?? '').get('transport') === 'broadcast'
+      const transport = useBroadcast
+        ? createBroadcastTransport({ channel: lobby.roomCode, selfId: lobby.peerId })
+        : createWebRtcTransport({
+            role: lobby.isHost ? 'host' : 'guest',
+            signaling: lobby.signalingChannel(remotePeerId),
+            onQuality: (quality) => {
+              runtime.current.rttMs = quality.rttMs
+            },
+          })
+      if (!useBroadcast) {
+        await (transport as ReturnType<typeof createWebRtcTransport>).connect()
+      } else {
+        // 广播传输无需建链，等对端 hello 即可开始
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      }
 
       const audioRing = new AudioRingBuffer(48_000)
       const emulator = await loadEmulator({
@@ -102,10 +114,14 @@ export function NetplayView(props: NetplayViewProps) {
       if (!canvas) throw new Error('canvas 未就绪')
       const renderer = createRenderer(canvas)
 
-      const audio = await createAudioPlayer({
-        sampleRate: av.sampleRate || 48_000,
-        videoFps: av.fps || 60,
-      }).catch(() => undefined)
+      // 音频初始化必须带超时：无音频设备的环境（CI/headless）里 addModule 可能永不 resolve，
+      // 否则整条联机流程会卡在"正在建立连接"（单机版已修，联机版曾漏掉）。
+      const audio = await Promise.race([
+        createAudioPlayer({ sampleRate: av.sampleRate || 48_000, videoFps: av.fps || 60 }).catch(
+          () => undefined,
+        ),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2000)),
+      ])
       if (audio) {
         const backlog = audioRing.drain(audioRing.level)
         if (backlog.length > 0) audio.push(backlog)

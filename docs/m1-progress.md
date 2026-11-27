@@ -782,3 +782,33 @@ pnpm shots    # 终端 B → benchmarks/shots/*.png
 - 测试覆盖了"二进制帧被拒绝"，这是 ADR 0003 的技术落地：不允许通过信令通道传 ROM。
 
 `pnpm test`：`apps/server` 11 项全过（含精确转发、满员、版本不匹配、断开通知）。
+
+## M2：WebRTC 传输 + 房间 UI（第 16–17 步）
+
+### 交付
+
+| 模块                           | 内容                                                                             |
+| ------------------------------ | -------------------------------------------------------------------------------- |
+| `packages/transport-webrtc`    | DataChannel + 信令协商、建链前消息入队、RTT/抖动采样、连接超时                   |
+| `packages/transport-broadcast` | 同源 BroadcastChannel 传输（本机双标签验收，接口与 WebRTC 一致）                 |
+| `packages/hash`                | 可移植同步 SHA-256（前端不能引 `node:crypto`）                                   |
+| `apps/web/src/netplay/*`       | 信令客户端、`useLobby`、大厅 UI、联机对局视图（同步状态条）                      |
+| `apps/web` 入口                | `?room=CODE` 自动进大厅；落地页「联机开一局」；`?transport=broadcast` 本机双标签 |
+
+### 验收结果
+
+| 用例                                              | 结果                                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 本机双标签（BroadcastChannel）建房→加入→就绪→开局 | ✅ 帧号 >120、两端相差 ≤12、`desync 0`                                                                       |
+| 双浏览器上下文 WebRTC                             | ⚠️ **本机沙箱跑不了 WebRTC**：连页面内两个 RTCPeerConnection 直连都超时（5s），属环境限制；需真机/局域网验收 |
+
+### 五个"只有真跑才会暴露"的问题（全部已修，写进 task/016）
+
+1. **ICE candidate 丢失**：先 `createOffer()` 再挂 `onicecandidate` → 连接永远 connecting。
+2. **StrictMode 双挂载**：清理时未置空 `clientRef` → 用已关闭的客户端，"受邀者"进不来。
+3. **auto-join 用 ref 去重**：重挂载后不再加入 → 改为每次挂载都新建并加入。
+4. **联机版缺音频超时**：`createAudioPlayer` 在无音频设备时永不 resolve → 卡在"正在建立连接"。
+5. **`node:crypto` 泄漏到前端**：Vite externalize → 整页白屏 → 抽 `@erg/hash`。
+
+另有部署细节：https 页面不能连 `ws://`（混合内容），信令改走同源 `/signal`，
+由 Vite 代理转发到 `:8787`；生产用反向代理做同样的事。

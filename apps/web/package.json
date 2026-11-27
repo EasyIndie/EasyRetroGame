@@ -23,7 +23,8 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "@erg/netplay": "workspace:*",
-    "@erg/transport-webrtc": "workspace:*"
+    "@erg/transport-webrtc": "workspace:*",
+    "@erg/transport-broadcast": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "^19.2.2",

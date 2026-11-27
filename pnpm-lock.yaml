@@ -246,6 +246,9 @@ importers:
       '@erg/rom':
         specifier: workspace:*
         version: link:../../packages/rom
+      '@erg/transport-broadcast':
+        specifier: workspace:*
+        version: link:../../packages/transport-broadcast
       '@erg/transport-webrtc':
         specifier: workspace:*
         version: link:../../packages/transport-webrtc
@@ -333,6 +336,12 @@ importers:
       '@erg/telemetry':
         specifier: workspace:*
         version: link:../telemetry
+
+  packages/transport-broadcast:
+    dependencies:
+      '@erg/protocol':
+        specifier: workspace:*
+        version: link:../protocol
 
   packages/transport-loopback:
     dependencies:

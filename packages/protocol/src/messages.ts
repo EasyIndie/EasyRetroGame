@@ -165,11 +165,11 @@ export function encode(message: Message): string {
 
 export class ProtocolError extends Error {
   override readonly name = 'ProtocolError'
-  constructor(
-    message: string,
-    readonly code: 'parse' | 'version' | 'shape' = 'parse',
-  ) {
+  readonly code: 'parse' | 'version' | 'shape'
+
+  constructor(message: string, code: 'parse' | 'version' | 'shape' = 'parse') {
     super(message)
+    this.code = code
   }
 }
 

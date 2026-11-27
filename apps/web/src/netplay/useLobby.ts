@@ -187,17 +187,24 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     [],
   )
 
-  // 受邀者：URL 带房间码时自动加入（不需要再点一次"加入"）
-  const autoJoined = useRef(false)
+  // 受邀者：URL 带房间码时自动加入（不需要再点一次"加入"）。
+  // 不用 ref 去重：StrictMode 会"挂载→卸载→再挂载"，去重反而让第二次挂载不加入 → 进不了房间。
+  // 每次挂载都新建客户端并加入，旧客户端在清理时已 leave，服务端只会看到一条有效连接。
   useEffect(() => {
-    if (autoJoined.current) return
     const code = options.initialRoom
     if (!code || code.length !== 6) return
-    autoJoined.current = true
     joinRoom(code)
   }, [joinRoom, options.initialRoom])
 
-  useEffect(() => () => clientRef.current?.leave(), [])
+  // 注意：清理时必须把引用置空。React StrictMode 会"挂载→卸载→再挂载"，
+  // 若只 leave() 不清引用，第二次挂载会拿到已关闭的客户端 → 之后所有 join 都发不出去
+  // （表现为"信令连接异常"，受邀者永远进不了房间）。
+  useEffect(() => {
+    return () => {
+      clientRef.current?.leave()
+      clientRef.current = null
+    }
+  }, [])
 
   /** 自动校验：对端 ROM/内核必须一致（不一致不允许开局） */
   const compatibility = useMemo(() => {

@@ -40,6 +40,8 @@ export function App() {
     () => new URLSearchParams(globalThis.location?.search ?? '').get('room') ?? '',
     [],
   )
+  /** null = 非联机；'' = 联机大厅（未指定房间）；其它 = 直接进该房间 */
+  const [netplayRoom, setNetplayRoom] = useState<string | null>(roomFromUrl ? roomFromUrl : null)
 
   const changeTurboHz = useCallback((hz: number) => {
     setTurboHz(hz)
@@ -94,6 +96,7 @@ export function App() {
         }
         const sha1 = await computeRomSha1(bytes)
         setLoaded({ name: file.name, sha1, bytes })
+        if (roomFromUrl) setNetplayRoom(roomFromUrl)
         await store?.put({ sha1, name: file.name, bytes: bytes.byteLength, header: validation.header }, bytes)
         await refreshLibrary()
       } catch (loadError) {
@@ -139,7 +142,7 @@ export function App() {
   )
 
   // 联机：URL 带 ?room=CODE 时直接进大厅（ROM 仍需本机提供）
-  if (roomFromUrl && loaded) {
+  if (netplayRoom !== null && loaded) {
     return (
       <>
         <NetplayView
@@ -149,9 +152,10 @@ export function App() {
           displayName={`玩家-${loaded.sha1.slice(0, 4)}`}
           profile={profile}
           turboHz={turboHz}
-          initialRoom={roomFromUrl}
+          {...(netplayRoom ? { initialRoom: netplayRoom } : {})}
           onExit={() => {
             globalThis.history.replaceState(null, '', globalThis.location.pathname)
+            setNetplayRoom(null)
             setLoaded(null)
           }}
         />
@@ -348,7 +352,9 @@ export function App() {
               title={library.length === 0 ? '先拖入一个 ROM' : '创建房间并邀请好友'}
               onClick={() => {
                 const first = library[0]
-                if (first) void openStored(first)
+                if (!first) return
+                setNetplayRoom('')
+                void openStored(first)
               }}
               data-testid="landing-netplay"
             >

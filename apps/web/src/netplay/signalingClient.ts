@@ -39,10 +39,11 @@ export interface SignalingClient {
 export function resolveSignalingUrl(): string {
   const override = new URLSearchParams(globalThis.location?.search ?? '').get('signal')
   if (override) return override
-  // 默认：与页面同主机，端口 8787（开发环境）；生产由反向代理同域 /signal 提供
+  // 默认走**同源** /signal：https 页面不能直连 ws://（混合内容会被浏览器拦截）。
+  // 开发环境由 Vite 代理转发到 ws://127.0.0.1:8787；生产由反向代理做同样的事。
   const protocol = globalThis.location?.protocol === 'https:' ? 'wss:' : 'ws:'
-  const host = globalThis.location?.hostname ?? '127.0.0.1'
-  return `${protocol}//${host}:8787`
+  const host = globalThis.location?.host ?? '127.0.0.1:5173'
+  return `${protocol}//${host}/signal`
 }
 
 export function createSignalingClient(events: SignalingEvents, url = resolveSignalingUrl()): SignalingClient {
@@ -68,9 +69,12 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
           players: message.players,
         })
         return
-      case 'signal':
+      case 'signal': {
+        ;(globalThis as unknown as { __sigLog?: string[] }).__sigLog ??= []
+        ;(globalThis as unknown as { __sigLog?: string[] }).__sigLog!.push(`recv:${message.data.kind}`)
         if (message.from) events.onSignal?.(message.from, message.data)
         return
+      }
       case 'reject':
         events.onReject?.(message.code, message.detail)
         return
@@ -157,6 +161,10 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
       }
     },
     sendSignal(to, payload) {
+      ;(globalThis as unknown as { __sigLog?: string[] }).__sigLog ??= []
+      ;(globalThis as unknown as { __sigLog?: string[] }).__sigLog!.push(
+        `send:${payload.kind}:${socket?.readyState === 1 ? 'open' : String(socket?.readyState)}`,
+      )
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(encode({ t: 'signal', v: PROTOCOL_VERSION, to, data: payload }))
       }

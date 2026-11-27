@@ -105,6 +105,53 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
   }
 
   // --- 连接协商 ---
+  //
+  // 顺序很重要：**先挂事件再协商**。
+  // 之前先 `createOffer()` 再挂 `onicecandidate`，导致最早的一批 candidate 被丢弃，
+  // 结果是连接永远停在 connecting（实测卡在"正在建立 P2P 连接…"）。
+  pc.onicecandidate = (event) => {
+    const candidate = event.candidate
+    if (!candidate) return
+    options.signaling.send({
+      kind: 'ice',
+      candidate: candidate.candidate,
+      sdpMid: candidate.sdpMid ?? null,
+      sdpMLineIndex: candidate.sdpMLineIndex ?? null,
+    })
+  }
+  pc.ondatachannel = (event) => attachChannel(event.channel)
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') setState('connected')
+    else if (pc.connectionState === 'failed') setState('failed')
+    else if (pc.connectionState === 'disconnected') setState('disconnected')
+  }
+
+  const negotiationQueue: Promise<void>[] = []
+  options.signaling.onSignal((payload) => {
+    // 串行处理信令，避免 answer 与 ice 竞争导致 setRemoteDescription 状态错乱
+    negotiationQueue.push(
+      (async () => {
+        try {
+          if (payload.kind === 'offer') {
+            await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp })
+            const answer = await pc.createAnswer()
+            await pc.setLocalDescription(answer)
+            options.signaling.send({ kind: 'answer', sdp: answer.sdp ?? '' })
+          } else if (payload.kind === 'answer') {
+            await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp })
+          } else if (payload.kind === 'ice') {
+            const init: RTCIceCandidateInit = { candidate: payload.candidate }
+            if (payload.sdpMid !== null) init.sdpMid = payload.sdpMid
+            if (payload.sdpMLineIndex !== null) init.sdpMLineIndex = payload.sdpMLineIndex
+            await pc.addIceCandidate(init)
+          }
+        } catch {
+          // 单个信令失败不应中断整体连接（可能是重复/过期的 candidate）
+        }
+      })(),
+    )
+  })
+
   void (async () => {
     try {
       if (options.role === 'host') {
@@ -113,46 +160,6 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
         await pc.setLocalDescription(offer)
         options.signaling.send({ kind: 'offer', sdp: offer.sdp ?? '' })
       }
-      pc.onicecandidate = (event) => {
-        const candidate = event.candidate
-        if (!candidate) return
-        options.signaling.send({
-          kind: 'ice',
-          candidate: candidate.candidate,
-          sdpMid: candidate.sdpMid ?? null,
-          sdpMLineIndex: candidate.sdpMLineIndex ?? null,
-        })
-      }
-      pc.ondatachannel = (event) => attachChannel(event.channel)
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'connected') setState('connected')
-        else if (pc.connectionState === 'failed') setState('failed')
-        else if (pc.connectionState === 'disconnected') setState('disconnected')
-      }
-
-      options.signaling.onSignal((payload) => {
-        void (async () => {
-          try {
-            if (payload.kind === 'offer') {
-              await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp })
-              const answer = await pc.createAnswer()
-              await pc.setLocalDescription(answer)
-              options.signaling.send({ kind: 'answer', sdp: answer.sdp ?? '' })
-            } else if (payload.kind === 'answer') {
-              if (pc.signalingState !== 'stable') {
-                await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp })
-              }
-            } else if (payload.kind === 'ice') {
-              const init: RTCIceCandidateInit = { candidate: payload.candidate }
-              if (payload.sdpMid !== null) init.sdpMid = payload.sdpMid
-              if (payload.sdpMLineIndex !== null) init.sdpMLineIndex = payload.sdpMLineIndex
-              await pc.addIceCandidate(init)
-            }
-          } catch {
-            // 单个信令失败不应中断整个连接（可能是重复/过期的 candidate）
-          }
-        })()
-      })
     } catch {
       setState('failed')
     }

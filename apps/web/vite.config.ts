@@ -20,6 +20,14 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     ...(lanMode ? { https: {} } : {}),
+    proxy: {
+      // 信令服务：页面用同源 /signal，由代理转发到本地 8787（https 下避免混合内容）
+      '/signal': {
+        target: process.env.ERG_SIGNAL_TARGET ?? 'ws://127.0.0.1:8787',
+        ws: true,
+        changeOrigin: true,
+      },
+    },
   },
   // 不内联资源：AudioWorklet 必须通过真实 URL 加载（data: URL 在部分浏览器被拒）
   build: { target: 'es2022', assetsInlineLimit: 0 },
