@@ -29,6 +29,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [library, setLibrary] = useState<StoredRomMeta[]>([])
   const [busy, setBusy] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [profile, setProfile] = useState<InputProfile>(() => loadProfile())
   const [players, setPlayers] = useState<PlayerCount>(() => loadPlayerCount())
@@ -144,114 +145,173 @@ export function App() {
   }
 
   return (
-    <main>
-      <h1>EasyRetroGame</h1>
-      <p className="tagline">
-        拖入你自己的 ROM，和朋友开一局。
-        <br />
-        游戏文件只在你的浏览器里解析，<strong>永不上传</strong>。
-      </p>
+    <main className="landing">
+      <header className="hero">
+        <span className="hero-eyebrow">NES · 浏览器内运行 · 无需插件</span>
+        <h1>
+          拖入你的 ROM，<em>开一局</em>。
+        </h1>
+        <p className="hero-lede">
+          <strong>游戏文件只在你的浏览器里解析，永不上传。</strong>
+          支持单人与邀请联机，内核以 WebAssembly 运行，跨平台行为一致。
+        </p>
+      </header>
 
-      <section
-        className="dropzone"
-        data-testid="rom-dropzone"
-        aria-label="ROM 拖拽区"
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => {
-          event.preventDefault()
-          const file = event.dataTransfer.files[0]
-          if (file) void openRom(file)
-        }}
-      >
-        <strong>把 .nes 文件拖到这里</strong>
-        <label className="pick">
-          或选择文件
-          <input
-            type="file"
-            accept=".nes"
-            data-testid="rom-input"
-            onChange={(event) => {
-              const file = event.target.files?.[0]
+      <div className="landing-grid">
+        <section className="card">
+          <h2>游戏库</h2>
+          <section
+            className={`dropzone${dragging ? ' is-dragging' : ''}`}
+            data-testid="rom-dropzone"
+            aria-label="ROM 拖拽区"
+            onDragOver={(event) => {
+              event.preventDefault()
+              setDragging(true)
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault()
+              setDragging(false)
+              const file = event.dataTransfer.files[0]
               if (file) void openRom(file)
             }}
-          />
-        </label>
-        <LoadingTestRom disabled={busy} onLoad={(bytes) => void openRom(bytes)} />
-      </section>
+          >
+            <div className="dropzone-icon" aria-hidden="true">
+              ⤓
+            </div>
+            <strong>把 .nes 文件拖到这里</strong>
+            <span className="dropzone-note">文件不会离开这台设备 · 仅在本地解析与缓存</span>
+            <div className="dropzone-actions">
+              <label className="pick">
+                <span>选择文件</span>
+                <input
+                  type="file"
+                  accept=".nes"
+                  data-testid="rom-input"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    if (file) void openRom(file)
+                  }}
+                />
+              </label>
+              <LoadingTestRom disabled={busy} onLoad={(bytes) => void openRom(bytes)} />
+            </div>
+          </section>
 
-      {busy && <p className="hint">处理中…</p>}
-      {error && (
-        <p className="error" role="alert" data-testid="rom-error">
-          {error}
-        </p>
-      )}
+          {busy && <p className="hint">处理中…</p>}
+          {error && (
+            <p className="alert" role="alert" data-testid="rom-error">
+              {error}
+            </p>
+          )}
 
-      <section className="quickhelp" data-testid="quickhelp">
-        <h2>怎么玩</h2>
-        <ul>
-          <li>
-            <kbd>W</kbd>
-            <kbd>A</kbd>
-            <kbd>S</kbd>
-            <kbd>D</kbd> 移动 · <kbd>J</kbd> 射击 · <kbd>K</kbd> 跳跃 · <kbd>L</kbd> 连发射击 · <kbd>;</kbd>{' '}
-            连发跳跃 · <kbd>I</kbd> 开始
-          </li>
-          <li>习惯右手方向键？设置里可切到「方向键 + Z/X」布局</li>
-          <li>双人时另一人请用手柄（键盘属于其中一位玩家）</li>
-          <li>手柄：十字键/左摇杆 + A/B（跳跃/射击）+ Start/Back</li>
-        </ul>
-        <button type="button" onClick={() => setSettingsOpen(true)} data-testid="open-settings-landing">
-          按键说明与设置
-        </button>
-      </section>
-
-      {library.length > 0 && (
-        <section className="library" data-testid="library">
-          <h2>本机 ROM（仅存在这台设备）</h2>
-          <ul>
-            {library.map((meta) => (
-              <li key={meta.sha1}>
-                <button type="button" onClick={() => void openStored(meta)}>
-                  {meta.name}
-                </button>
-                <small>
-                  mapper {meta.header.mapper} · {shortFingerprint(meta.sha1)} ·{' '}
-                  {(meta.bytes / 1024).toFixed(0)}KB
-                </small>
+          {library.length > 0 && (
+            <div className="library-list" data-testid="library" style={{ marginTop: 16 }}>
+              <h2>
+                本机 ROM <span className="count">{library.length}</span>
+              </h2>
+              {library.map((meta) => (
+                <div className="library-item" key={meta.sha1}>
+                  <button type="button" className="library-play" onClick={() => void openStored(meta)}>
+                    {meta.name}
+                    <span className="library-meta">
+                      mapper {meta.header.mapper} · {shortFingerprint(meta.sha1)} ·{' '}
+                      {(meta.bytes / 1024).toFixed(0)}KB
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={async () => {
+                      await store?.remove(meta.sha1)
+                      await refreshLibrary()
+                    }}
+                  >
+                    删除
+                  </button>
+                </div>
+              ))}
+              <div className="library-foot">
                 <button
                   type="button"
-                  className="link"
+                  className="ghost"
                   onClick={async () => {
-                    await store?.remove(meta.sha1)
+                    await store?.clear()
                     await refreshLibrary()
                   }}
                 >
-                  删除
+                  清空本机缓存
                 </button>
-              </li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            className="link"
-            onClick={async () => {
-              await store?.clear()
-              await refreshLibrary()
-            }}
-          >
-            清空本地
-          </button>
+              </div>
+            </div>
+          )}
         </section>
-      )}
+
+        <section className="card">
+          <h2>怎么玩</h2>
+          <ul className="controls-list" data-testid="quickhelp">
+            <li className="control-row">
+              <span className="control-label">移动</span>
+              <span className="control-keys">
+                <kbd>W</kbd>
+                <kbd>A</kbd>
+                <kbd>S</kbd>
+                <kbd>D</kbd>
+              </span>
+            </li>
+            <li className="control-row">
+              <span className="control-label">射击 / 跳跃</span>
+              <span className="control-keys">
+                <kbd>J</kbd>
+                <kbd>K</kbd>
+              </span>
+            </li>
+            <li className="control-row">
+              <span className="control-label">连发</span>
+              <span className="control-keys">
+                <kbd>L</kbd>
+                <span className="sep">/</span>
+                <kbd>;</kbd>
+              </span>
+            </li>
+            <li className="control-row">
+              <span className="control-label">开始 / 选择</span>
+              <span className="control-keys">
+                <kbd>I</kbd>
+                <kbd>U</kbd>
+              </span>
+            </li>
+            <li className="control-row">
+              <span className="control-label">手柄</span>
+              <span className="control-keys">
+                <kbd>十字键</kbd>
+                <kbd>A/B</kbd>
+                <kbd>X/Y 连发</kbd>
+                <kbd>Start</kbd>
+              </span>
+            </li>
+          </ul>
+
+          <ul className="tips">
+            <li>习惯右手方向键？设置里可切到「方向键 + Z/X」布局，也可以逐键自定义。</li>
+            <li>双人时另一人请用手柄（同一块键盘只属于一位玩家）。</li>
+            <li>连发频率在设置里可调（10 / 15 / 20 / 30 Hz）。</li>
+          </ul>
+
+          <div className="card-actions">
+            <button type="button" onClick={() => setSettingsOpen(true)} data-testid="open-settings-landing">
+              按键说明与设置
+            </button>
+          </div>
+        </section>
+      </div>
 
       {settings}
 
-      <div className="meta" data-testid="build-meta">
-        <div>
-          内核：<code>{coreId}</code> · 帧率以内核上报为准
-        </div>
-        <div>ROM 不出设备 · 无账号 · 无上传接口</div>
-      </div>
+      <footer className="site-foot" data-testid="build-meta">
+        <span>内核 {coreId} · 帧率以内核上报为准</span>
+        <span>ROM 不出设备 · 无账号 · 无上传接口</span>
+      </footer>
     </main>
   )
 }

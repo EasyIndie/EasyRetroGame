@@ -6,9 +6,8 @@
  *
  * 触发频率：NES 游戏每帧采样一次输入，所以频率必须是"帧数"的整数分之一。
  * 实测手感（魂斗罗）：
- *   10Hz（3 帧按/3 帧放）偏慢；15Hz（2/2）接近人手连点；20Hz（1/2 或 2/1）已很密；
- *   30Hz（1/1）实质是"逐帧开火"，对限制射速的游戏没有额外收益。
- * 默认 15Hz。
+ *   10Hz（3 帧按/3 帧放）偏慢；15Hz（2/2）接近人手连点；
+ *   **20Hz（1/2）是当前默认**，实测手感最接近街机连发；30Hz（1/1）等价逐帧开火。
  */
 
 import type { InputBits } from './profile.ts'
@@ -26,7 +25,7 @@ export interface TurboConfig {
 export const TURBO_HZ_OPTIONS = [10, 15, 20, 30] as const
 export type TurboHz = (typeof TURBO_HZ_OPTIONS)[number]
 
-export const DEFAULT_TURBO_HZ: TurboHz = 15
+export const DEFAULT_TURBO_HZ: TurboHz = 20
 
 // RetroArch joypad 位序：b=0, y=1, a=8, x=9
 const BIT = {
@@ -116,5 +115,5 @@ export function turboPulseSequence(frames: number, options: TurboOptions = {}): 
   return Array.from({ length: frames }, (_, frame) => frame % period < onFrames)
 }
 
-/** 默认配置（15Hz） */
+/** 默认配置（20Hz） */
 export const DEFAULT_TURBO_CONFIG = turboConfigFromHz(DEFAULT_TURBO_HZ)

@@ -90,7 +90,7 @@ test('@smoke 按键说明面板可打开，含默认键位与手柄说明', asyn
   await expect(bindings).toContainText('W')
   await expect(bindings).toContainText('J')
   await expect(bindings).toContainText('I')
-  await expect(panel).toContainText('双人时请用两支手柄')
+  await expect(panel).toContainText('双人请用两支手柄')
   await page.getByTestId('input-settings-close').click()
   await expect(panel).toHaveCount(0)
 })
@@ -132,8 +132,8 @@ test('@smoke HUD 显示分段耗时与音频延迟（可指标化对比）', asy
   await page.getByTestId('load-test-rom').click()
   await page.getByTestId('start').click()
   await expect(page.getByTestId('hud-status')).toHaveText('playing')
-  await expect(page.getByTestId('hud-stage')).toContainText('模拟')
-  await expect(page.getByTestId('hud-stage')).toContainText('渲染')
+  // 帧耗时 = 「模拟 / 渲染 / 音频」三段数字
+  await expect(page.getByTestId('hud-stage')).toHaveText(/^[\d.]+ \/ [\d.]+ \/ [\d.]+\s*ms$/)
   await expect(page.getByTestId('hud-audio-latency')).toContainText('ms')
 })
 
@@ -202,15 +202,15 @@ test('@smoke 连发频率可切换并持久化，且 HUD 音调比保持稳定',
   await page.getByTestId('open-settings-landing').click()
   const panel = page.getByTestId('input-settings')
   await expect(panel).toContainText('连发频率')
-  // 默认 15Hz
-  await expect(page.getByTestId('turbo-hz-15')).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('turbo-note')).toContainText('2 帧按')
-  // 切到 20Hz → 1 帧按 / 2 帧放
-  await page.getByTestId('turbo-hz-20').click()
+  // 默认 20Hz → 1 帧按 / 2 帧放
+  await expect(page.getByTestId('turbo-hz-20')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('turbo-note')).toContainText('1 帧按')
+  // 切到 15Hz → 2 帧按 / 2 帧放
+  await page.getByTestId('turbo-hz-15').click()
+  await expect(page.getByTestId('turbo-note')).toContainText('2 帧按')
   await page.reload()
   await page.getByTestId('open-settings-landing').click()
-  await expect(page.getByTestId('turbo-hz-20')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('turbo-hz-15')).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('@smoke 连发频率提高后触发更频繁（按帧计数验证）', async ({ page }) => {

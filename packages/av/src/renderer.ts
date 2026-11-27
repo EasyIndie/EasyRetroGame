@@ -9,6 +9,23 @@
  */
 import type { FrameRef, PixelFormat } from '@erg/emulator-core'
 
+/**
+ * 选择显示缩放。
+ *
+ * 纯整数缩放最锐利，但容器高度常不是源高的整数倍（例如 558px / 224 = 2.49），
+ * 强制取 2 会浪费 24% 的可视面积、四周留大片黑边 —— 观感比轻微像素不均更糟。
+ * 策略：整数缩放只浪费 <8% 时用整数；否则用小数缩放铺满（配合 image-rendering: pixelated，
+ * 在 2 倍以上时像素宽度 2/3 交替几乎不可辨）。
+ */
+function chooseScale(availW: number, availH: number, srcW: number, srcH: number): number {
+  const fit = Math.min(availW / srcW, availH / srcH)
+  if (!(fit > 0)) return 1
+  const integer = Math.floor(fit)
+  if (integer < 1) return fit
+  const waste = (fit - integer) / fit
+  return waste <= 0.08 ? integer : fit
+}
+
 export interface RendererStats {
   scale: number
   backend: 'rgb565' | 'rgba' | 'canvas2d'
@@ -131,18 +148,31 @@ function createCanvas2DRenderer(canvas: HTMLCanvasElement): Renderer {
   let imageData: ImageData | null = null
   const stats: RendererStats = { scale: 1, backend: 'canvas2d', drawCalls: 0 }
 
+  let srcW = 240
+  let srcH = 224
   return {
     stats,
     resize() {
       const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 3)
-      const width = Math.max(1, Math.round((canvas.clientWidth || canvas.width) * dpr))
-      const height = Math.max(1, Math.round((canvas.clientHeight || canvas.height) * dpr))
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width
-        canvas.height = height
+      const parent = canvas.parentElement
+      const availW = parent?.clientWidth || canvas.clientWidth || srcW
+      const availH = parent?.clientHeight || canvas.clientHeight || srcH
+      const scale = chooseScale(availW, availH, srcW, srcH)
+      const cssW = Math.round(srcW * scale)
+      const cssH = Math.round(srcH * scale)
+      canvas.style.width = `${cssW}px`
+      canvas.style.height = `${cssH}px`
+      const deviceW = Math.round(cssW * dpr)
+      const deviceH = Math.round(cssH * dpr)
+      if (canvas.width !== deviceW || canvas.height !== deviceH) {
+        canvas.width = deviceW
+        canvas.height = deviceH
       }
+      stats.scale = Math.round(scale * 10) / 10
     },
     draw(frame) {
+      srcW = frame.width
+      srcH = frame.height
       if (frame.format !== 2) throw new Error('2D 后备渲染器目前只支持 RGB565')
       if (offscreen.width !== frame.width || offscreen.height !== frame.height) {
         offscreen.width = frame.width
@@ -165,26 +195,10 @@ function createCanvas2DRenderer(canvas: HTMLCanvasElement): Renderer {
       offscreenContext.putImageData(imageData, 0, 0)
 
       this.resize()
-      const fitScale = Math.min(canvas.width / frame.width, canvas.height / frame.height)
-      const scale = fitScale >= 1 ? Math.floor(fitScale) : fitScale
-      const drawWidth = Math.round(frame.width * scale)
-      const drawHeight = Math.round(frame.height * scale)
-      stats.scale = scale
-
       context.imageSmoothingEnabled = false
       context.fillStyle = '#000'
       context.fillRect(0, 0, canvas.width, canvas.height)
-      context.drawImage(
-        offscreen,
-        0,
-        0,
-        frame.width,
-        frame.height,
-        Math.floor((canvas.width - drawWidth) / 2),
-        Math.floor((canvas.height - drawHeight) / 2),
-        drawWidth,
-        drawHeight,
-      )
+      context.drawImage(offscreen, 0, 0, frame.width, frame.height, 0, 0, canvas.width, canvas.height)
       stats.drawCalls += 1
     },
     dispose() {
@@ -296,16 +310,33 @@ function createWebGlRenderer(canvas: HTMLCanvasElement): Renderer | null {
     stats.backend = frame.format === 1 ? 'rgba' : 'rgb565'
   }
 
+  /**
+   * 按**整数倍**决定画布尺寸：
+   *   - 取父容器可用空间能容纳的最大整数倍（至少 1×）；
+   *   - 画布的 CSS 尺寸设为 `源宽 × 整数倍`，因此不会出现内部黑边，像素也不会大小不均。
+   * 之前让画布铺满容器、再在 GL 里做整数缩放，结果是画面四周留大片黑边、有效像素反而变小。
+   */
+  let srcWidth = 240
+  let srcHeight = 224
   function resizeIfNeeded(): void {
     const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 3)
-    const cssWidth = canvas.clientWidth || canvas.width
-    const cssHeight = canvas.clientHeight || canvas.height
-    const width = Math.max(1, Math.round(cssWidth * dpr))
-    const height = Math.max(1, Math.round(cssHeight * dpr))
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width
-      canvas.height = height
+    const parent = canvas.parentElement
+    const availW = parent?.clientWidth || canvas.clientWidth || srcWidth
+    const availH = parent?.clientHeight || canvas.clientHeight || srcHeight
+    const scale = chooseScale(availW, availH, srcWidth, srcHeight)
+    const cssW = Math.round(srcWidth * scale)
+    const cssH = Math.round(srcHeight * scale)
+    if (canvas.style.width !== `${cssW}px`) {
+      canvas.style.width = `${cssW}px`
+      canvas.style.height = `${cssH}px`
     }
+    const deviceW = Math.round(cssW * dpr)
+    const deviceH = Math.round(cssH * dpr)
+    if (canvas.width !== deviceW || canvas.height !== deviceH) {
+      canvas.width = deviceW
+      canvas.height = deviceH
+    }
+    stats.scale = Math.round(scale * 10) / 10
   }
 
   return {
@@ -316,6 +347,8 @@ function createWebGlRenderer(canvas: HTMLCanvasElement): Renderer | null {
     },
 
     draw(frame) {
+      srcWidth = frame.width
+      srcHeight = frame.height
       resizeIfNeeded()
       if (textureWidth !== frame.width || textureHeight !== frame.height) {
         textureWidth = frame.width
@@ -328,16 +361,8 @@ function createWebGlRenderer(canvas: HTMLCanvasElement): Renderer | null {
       gl.clearColor(0, 0, 0, 1)
       gl.clear(gl.COLOR_BUFFER_BIT)
 
-      // 整数缩放（放不下时退化为等比缩放，避免裁切画面）
-      const fitScale = Math.min(canvas.width / frame.width, canvas.height / frame.height)
-      const scale = fitScale >= 1 ? Math.floor(fitScale) : fitScale
-      const drawWidth = Math.round(frame.width * scale)
-      const drawHeight = Math.round(frame.height * scale)
-      const offsetX = Math.floor((canvas.width - drawWidth) / 2)
-      const offsetY = Math.floor((canvas.height - drawHeight) / 2)
-      stats.scale = scale
-
-      gl.viewport(offsetX, offsetY, drawWidth, drawHeight)
+      // 画布尺寸已按整数倍设定，直接铺满（GL 的缩放比例恰为 dpr×整数倍）
+      gl.viewport(0, 0, canvas.width, canvas.height)
       gl.useProgram(program)
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, texture)

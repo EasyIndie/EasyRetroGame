@@ -12,9 +12,9 @@ import {
 import { encodeButtons } from '../src/profile.ts'
 
 describe('turbo · 频率换算', () => {
-  it('默认 15Hz → 开 2 帧 / 关 2 帧', () => {
-    expect(DEFAULT_TURBO_HZ).toBe(15)
-    expect(DEFAULT_TURBO_CONFIG).toEqual({ onFrames: 2, offFrames: 2 })
+  it('默认 20Hz → 开 1 帧 / 关 2 帧', () => {
+    expect(DEFAULT_TURBO_HZ).toBe(20)
+    expect(DEFAULT_TURBO_CONFIG).toEqual({ onFrames: 1, offFrames: 2 })
   })
 
   it('各档位换算符合 60fps 下的帧数约束', () => {
@@ -43,23 +43,20 @@ describe('turbo · 频率换算', () => {
 })
 
 describe('turbo · 脉冲行为', () => {
-  it('默认 15Hz：开2关2 循环', () => {
-    expect(turboPulseSequence(8)).toEqual([true, true, false, false, true, true, false, false])
+  it('默认 20Hz：开1关2 循环', () => {
+    expect(turboPulseSequence(9)).toEqual([true, false, false, true, false, false, true, false, false])
   })
 
-  it('10Hz 比 15Hz 慢（按住的帧更多、松开更久）', () => {
+  it('10Hz 比 20Hz 慢（周期更长）', () => {
     const slow = turboPulseSequence(12, turboConfigFromHz(10))
-    const fast = turboPulseSequence(12, turboConfigFromHz(15))
-    const countOn = (seq: boolean[]) => seq.filter(Boolean).length
-    expect(countOn(slow)).toBeLessThanOrEqual(countOn(fast) + 1)
-    // 10Hz 周期 6 帧，15Hz 周期 4 帧
+    const fast = turboPulseSequence(12, turboConfigFromHz(20))
     expect(slow.slice(0, 6)).toEqual([true, true, true, false, false, false])
-    expect(fast.slice(0, 4)).toEqual([true, true, false, false])
+    expect(fast.slice(0, 6)).toEqual([true, false, false, true, false, false])
   })
 
-  it('20Hz（开1关2）比 15Hz 触发更频繁', () => {
-    const seq = turboPulseSequence(9, turboConfigFromHz(20))
-    expect(seq).toEqual([true, false, false, true, false, false, true, false, false])
+  it('30Hz（开1关1）比 20Hz 触发更频繁', () => {
+    const fast = turboPulseSequence(8, turboConfigFromHz(30))
+    expect(fast).toEqual([true, false, true, false, true, false, true, false])
   })
 
   it('turbo 位不会泄漏到输出，普通按键不受影响', () => {
@@ -70,7 +67,7 @@ describe('turbo · 脉冲行为', () => {
   })
 
   it('关断帧里连发键为 0，但普通按键仍在', () => {
-    const out = applyTurbo(encodeButtons(['right', 'x']), 3) // 默认配置第 3 帧为关断
+    const out = applyTurbo(encodeButtons(['right', 'x']), 1) // 默认 20Hz：第 1、2 帧关断
     expect(out & encodeButtons(['b'])).toBe(0)
     expect(out & encodeButtons(['right'])).toBe(encodeButtons(['right']))
   })

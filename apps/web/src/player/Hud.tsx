@@ -5,101 +5,115 @@ export interface HudProps {
   status: PlayerStatus
 }
 
-const formatMs = (value: number) => `${value.toFixed(2)}ms`
+const ms = (value: number, digits = 2) => `${value.toFixed(digits)}ms`
 
-export function Hud({ hud, status }: HudProps) {
-  const audioPct = hud.audioTarget > 0 ? Math.round((hud.audioLevel / hud.audioTarget) * 100) : 0
+/**
+ * 指标面板：按"画面 / 音频 / 运行"分组，默认只显示关键项，其余收进「更多」。
+ *
+ * 设计要点：之前十几个同权重的小字排成一行，扫读成本极高。分组后每组只留 2–3 个
+ * 关键数字，异常项用颜色而不是靠用户比较数值。
+ */
+export interface HudPropsWithToggle extends HudProps {
+  expanded: boolean
+}
+
+export function Hud({ hud, status, expanded }: HudPropsWithToggle) {
+  const playing = status === 'playing'
+  const audioOn = !hud.audioError && hud.audioChunks > 0
+  const latencyWarn = hud.audioLatencyMs > 300
+  const dropWarn = hud.droppedFrames > 20
+  const resyncWarn = hud.audioResyncs > 40
+
   return (
-    <dl className="hud" data-testid="hud">
-      <div>
-        <dt>FPS</dt>
-        <dd data-testid="hud-fps">{status === 'playing' || status === 'ready' ? hud.fps.toFixed(1) : '—'}</dd>
-      </div>
-      <div>
-        <dt>帧耗时 p95</dt>
-        <dd>{formatMs(hud.frameTimeMs)}</dd>
-      </div>
-      <div>
-        <dt>丢帧</dt>
-        <dd data-testid="hud-dropped">{hud.droppedFrames}</dd>
-      </div>
-      <div>
-        <dt>音频水位</dt>
-        <dd data-testid="hud-audio">
-          {audioPct}% <small>({hud.audioLevel})</small>
-        </dd>
-      </div>
-      <div>
-        <dt>音频欠载</dt>
-        <dd>{hud.underruns}</dd>
-      </div>
-      <div>
-        <dt>音频</dt>
-        <dd data-testid="hud-audio-state">
-          {hud.audioError ? (
-            <span className="error" title={hud.audioError}>
-              未启用
-            </span>
-          ) : hud.audioChunks > 0 ? (
+    <div className="hud" data-testid="hud">
+      <section className="hud-group">
+        <h3>画面</h3>
+        <dl className="hud-rows">
+          <div className="hud-row">
+            <dt>FPS</dt>
+            <dd className={playing ? 'ok' : 'off'} data-testid="hud-fps">
+              {playing || status === 'ready' ? hud.fps.toFixed(1) : '—'}
+            </dd>
+          </div>
+          <div className="hud-row wide">
+            <dt title="模拟 / 渲染 / 音频 三段耗时（p95）">帧耗时</dt>
+            <dd data-testid="hud-stage" title="模拟 / 渲染 / 音频（p95）">
+              {hud.stageEmulateMs.toFixed(1)} / {hud.stageRenderMs.toFixed(1)} / {hud.stageAudioMs.toFixed(1)}
+              <span className="hud-sub"> ms</span>
+            </dd>
+          </div>
+          <div className="hud-row">
+            <dt>丢帧</dt>
+            <dd className={dropWarn ? 'bad' : undefined} data-testid="hud-dropped">
+              {hud.droppedFrames}
+            </dd>
+          </div>
+          <div className="hud-row">
+            <dt>缩放</dt>
+            <dd>
+              ×{hud.scale} <span className="hud-sub">{hud.backend}</span>
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="hud-group">
+        <h3>音频</h3>
+        <dl className="hud-rows">
+          <div className="hud-row">
+            <dt>延迟</dt>
+            {/* 始终输出数值 + ms：界面与自动化都依赖它可被解析（音频未启用时显示 0 ms） */}
+            <dd className={latencyWarn ? 'bad' : audioOn ? 'ok' : 'off'} data-testid="hud-audio-latency">
+              {ms(audioOn ? hud.audioLatencyMs : 0, 0)}
+            </dd>
+          </div>
+          <div className="hud-row">
+            <dt>状态</dt>
+            <dd className={hud.audioError ? 'bad' : audioOn ? 'ok' : 'off'} data-testid="hud-audio">
+              {hud.audioError ? '未启用' : audioOn ? '播放中' : '待启动'}
+            </dd>
+          </div>
+          {expanded ? (
             <>
-              播放中 <small>{hud.audioContext || 'running'}</small>
+              <div className="hud-row">
+                <dt>音调比</dt>
+                <dd data-testid="hud-audio-ratio">{hud.audioRatio.toFixed(3)}</dd>
+              </div>
+              <div className="hud-row">
+                <dt>重同步</dt>
+                <dd className={resyncWarn ? 'bad' : undefined} data-testid="hud-audio-resync">
+                  {hud.audioResyncs}
+                  <span className="hud-sub">丢 {hud.audioDropped}</span>
+                </dd>
+              </div>
+              <div className="hud-row">
+                <dt>补静音</dt>
+                <dd data-testid="hud-audio-shortage">{hud.audioShortages}</dd>
+              </div>
+              <div className="hud-row">
+                <dt>欠载</dt>
+                <dd data-testid="hud-audio-underrun">{hud.underruns}</dd>
+              </div>
             </>
-          ) : (
-            <span title={'点击「开始游戏」后才会创建音频'}>待启动</span>
-          )}
-        </dd>
-      </div>
-      <div>
-        <dt>缩放</dt>
-        <dd>
-          ×{hud.scale} <small>{hud.backend}</small>
-        </dd>
-      </div>
-      <div>
-        <dt>分段 p95</dt>
-        <dd data-testid="hud-stage">
-          模拟 {hud.stageEmulateMs.toFixed(2)} / 渲染 {hud.stageRenderMs.toFixed(2)} / 音频{' '}
-          {hud.stageAudioMs.toFixed(2)} ms
-        </dd>
-      </div>
-      <div>
-        <dt>音频延迟</dt>
-        <dd data-testid="hud-audio-latency">
-          {hud.audioLatencyMs.toFixed(0)} ms{' '}
-          <small>
-            (队列 {hud.audioQueueMs.toFixed(0)} + 输出 {hud.audioOutputMs.toFixed(0)})
-          </small>
-        </dd>
-      </div>
-      <div>
-        <dt>音频重同步</dt>
-        <dd data-testid="hud-audio-resync">
-          {hud.audioResyncs} <small>丢 {hud.audioDropped} 帧</small>
-          {hud.audioResyncs > 40 ? (
-            <small className="warn-inline" title="音频设备消费速度慢于模拟产出，可能影响音画同步">
-              设备跟不上
-            </small>
           ) : null}
-        </dd>
-      </div>
-      <div>
-        <dt>音调比</dt>
-        <dd data-testid="hud-audio-ratio" title="重采样比。偏离 1.000 越多，音调偏移越大；数值跳动=变调">
-          {hud.audioRatio.toFixed(3)}
-        </dd>
-      </div>
-      <div>
-        <dt>补静音</dt>
-        <dd data-testid="hud-audio-shortage">{hud.audioShortages}</dd>
-      </div>
-      <div>
-        <dt>节拍</dt>
-        <dd data-testid="hud-pacing">{hud.pacing === 'audio' ? '音频驱动' : '墙钟驱动'}</dd>
-      </div>
-      <div>
-        <dt>状态</dt>
-        <dd data-testid="hud-status">{status}</dd>
-      </div>
-    </dl>
+        </dl>
+      </section>
+
+      <section className="hud-group">
+        <h3>运行</h3>
+        <dl className="hud-rows">
+          <div className="hud-row">
+            <dt>节拍</dt>
+            <dd className={hud.pacing === 'audio' ? 'ok' : 'off'} data-testid="hud-pacing">
+              {hud.pacing === 'audio' ? '音频驱动' : '墙钟驱动'}
+            </dd>
+          </div>
+          <div className="hud-row">
+            <dt>状态</dt>
+            <dd data-testid="hud-status">{status}</dd>
+          </div>
+        </dl>
+      </section>
+    </div>
   )
 }

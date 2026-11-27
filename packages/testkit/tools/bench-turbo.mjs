@@ -22,7 +22,7 @@ const HEAP_BUDGET_MB = 32
 
 const pressed = encodeButtons(['right', 'b', 'x', 'y'])
 const clean = encodeButtons(['right', 'b'])
-const config = turboConfigFromHz(15)
+const config = turboConfigFromHz(20)
 
 function gcIfPossible() {
   globalThis.gc?.()
@@ -46,8 +46,8 @@ const heapDeltaMb = (heapAfter - heapBefore) / (1024 * 1024)
 // 正确性抽查（防止"跑得快但算错了"）
 // 只用连发键（不含普通 B 键），否则普通键会把位一直置顶，看不出脉冲
 const turboOnly = encodeButtons(['x'])
-const seq = Array.from({ length: 4 }, (_, frame) => applyTurbo(turboOnly, frame, config) & 1)
-const sequenceOk = seq.join(',') === '1,1,0,0'
+const seq = Array.from({ length: 6 }, (_, frame) => applyTurbo(turboOnly, frame, config) & 1)
+const sequenceOk = seq.join(',') === '1,0,0,1,0,0'
 
 const checks = [
   [
@@ -58,7 +58,7 @@ const checks = [
     `堆增长 ${heapDeltaMb.toFixed(1)}MB（预算 ${HEAP_BUDGET_MB}MB，验证无按次分配）`,
     heapDeltaMb < HEAP_BUDGET_MB,
   ],
-  [`脉冲序列正确（开2关2）`, sequenceOk],
+  [`脉冲序列正确（开1关2）`, sequenceOk],
 ]
 
 let failed = false

@@ -203,9 +203,9 @@ export function saveKeyboardPort(
 export function loadTurboHz(storage: Pick<Storage, 'getItem'> = globalThis.localStorage): number {
   try {
     const raw = Number(storage.getItem(TURBO_HZ_STORAGE_KEY))
-    return Number.isFinite(raw) && raw >= 5 && raw <= 30 ? raw : 15
+    return Number.isFinite(raw) && raw >= 5 && raw <= 30 ? raw : 20
   } catch {
-    return 15
+    return 20
   }
 }
 
@@ -243,19 +243,33 @@ export function keyLabel(code: string): string {
 }
 
 export const BUTTON_LABELS: Readonly<Record<JoypadButton, string>> = {
-  a: 'A · 跳跃',
-  b: 'B · 射击',
-  x: '连发射击（B 连发）',
-  y: '连发跳跃（A 连发）',
-  select: 'Select',
-  start: 'Start · 开始/暂停',
   up: '上',
   down: '下',
   left: '左',
   right: '右',
+  b: '射击（B）',
+  a: '跳跃（A）',
+  x: '连发·射击',
+  y: '连发·跳跃',
+  start: '开始（Start）',
+  select: '选择（Select）',
   l: 'L',
   r: 'R',
 }
+
+/** 设置面板里的展示顺序：方向 → 动作 → 系统，符合手柄的物理布局 */
+export const BUTTON_DISPLAY_ORDER: readonly JoypadButton[] = [
+  'up',
+  'down',
+  'left',
+  'right',
+  'b',
+  'a',
+  'x',
+  'y',
+  'start',
+  'select',
+]
 
 export const bitsForProfile = (profile: InputProfile, codes: Iterable<string>): InputBits =>
   bitsFromCodes(profile.keyboard, codes)

@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+/**
+ * 界面快照：把关键页面截到 benchmarks/shots/，用于设计评审与视觉回归对比。
+ *
+ * 为什么放在仓库里：改样式时"我觉得更好看了"不可靠。固定视口 + 固定数据截图，
+ * 前后对比才有依据（也可以直接看图评审，不需要跑真机）。
+ *
+ * 用法：
+ *   pnpm dev            # 另开一个终端
+ *   pnpm shots          # 输出到 benchmarks/shots/
+ */
+import { mkdirSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from '@playwright/test'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const ROOT = resolve(HERE, '../../..')
+const OUT = join(ROOT, 'benchmarks/shots')
+const BASE = process.env.ERG_URL ?? 'http://127.0.0.1:5173'
+
+const VIEWPORTS = [
+  { name: 'desktop', width: 1440, height: 900 },
+  { name: 'laptop', width: 1280, height: 800 },
+  { name: 'mobile', width: 390, height: 844 },
+]
+
+mkdirSync(OUT, { recursive: true })
+
+const browser = await chromium.launch({ channel: 'chromium' })
+const written = []
+
+for (const viewport of VIEWPORTS) {
+  const page = await browser.newPage({ viewport })
+  const tag = viewport.name
+
+  // 1. 落地页
+  await page.goto(`${BASE}/?core=mock`)
+  await page.waitForTimeout(500)
+  const landing = join(OUT, `${tag}-01-landing.png`)
+  await page.screenshot({ path: landing, fullPage: true })
+  written.push(landing)
+
+  // 2. 设置面板（单人 / 双人两种形态）
+  await page.getByTestId('open-settings-landing').click()
+  await page.waitForTimeout(200)
+  const settings = join(OUT, `${tag}-02-settings.png`)
+  await page.screenshot({ path: settings })
+  written.push(settings)
+
+  await page.getByTestId('players-2').click()
+  await page.waitForTimeout(150)
+  const settings2 = join(OUT, `${tag}-03-settings-2p.png`)
+  await page.screenshot({ path: settings2 })
+  written.push(settings2)
+  await page.getByTestId('input-settings-close').click()
+
+  // 3. 播放中
+  await page.getByTestId('load-test-rom').click()
+  await page.getByTestId('start').click()
+  await page.waitForTimeout(1800)
+  const playing = join(OUT, `${tag}-04-player.png`)
+  await page.screenshot({ path: playing })
+  written.push(playing)
+
+  // 4. 详细指标展开
+  const toggle = page.getByTestId('hud-toggle')
+  if ((await toggle.count()) > 0) {
+    await toggle.click()
+    await page.waitForTimeout(200)
+    const detail = join(OUT, `${tag}-05-player-detail.png`)
+    await page.screenshot({ path: detail })
+    written.push(detail)
+    await toggle.click()
+  }
+
+  // 5. 暂停覆盖层
+  await page.getByTestId('pause').click()
+  await page.waitForTimeout(250)
+  const paused = join(OUT, `${tag}-06-paused.png`)
+  await page.screenshot({ path: paused })
+  written.push(paused)
+
+  await page.close()
+}
+
+await browser.close()
+console.log(`已生成 ${written.length} 张截图 → ${OUT.replace(`${ROOT}/`, '')}`)
+for (const file of written) console.log(`  ${file.replace(`${ROOT}/`, '')}`)
