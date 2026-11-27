@@ -1,0 +1,330 @@
+/**
+ * 房间与信令服务。
+ *
+ * 职责边界（ADR 0003 硬约束）：
+ *   - 只做：房间生命周期、玩家槽位、就绪状态、WebRTC 信令转发、ICE 凭证。
+ *   - **绝不做**：接收 ROM、转发画面、存储输入流、做游戏进程。
+ *   - 任何二进制帧一律拒绝（防止有人把 ROM 当"信令"塞进来）。
+ *
+ * MVP 形态：单进程 + 内存房间（无 Redis、无数据库），进程重启即清空。
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { WebSocketServer, type WebSocket } from 'ws'
+import {
+  type HelloMessage,
+  type PeerSummary,
+  PROTOCOL_VERSION,
+  type RoomMessage,
+  type ServerMessage,
+  type Slot,
+  decode,
+  encode,
+  generateRoomCode,
+  isValidRoomCode,
+  type RejectMessage,
+} from '@erg/protocol'
+
+/**
+ * 服务端职责/禁区的唯一真源（测试与文档都引用它，避免"说了不做"）。
+ */
+export const SERVER_BOOTSTRAP = {
+  responsibilities: ['room-lifecycle', 'signaling', 'ice-credentials'] as const,
+  forbidden: ['rom-content', 'frame-buffer', 'input-stream'] as const,
+}
+
+export interface RoomPeer {
+  peerId: string
+  summary: PeerSummary
+  socket: WebSocket
+  ready: boolean
+  slot: Slot
+}
+
+export interface Room {
+  code: string
+  host: PeerId
+  peers: Map<string, RoomPeer>
+  state: RoomMessage['state']
+  createdAt: number
+  /** 对局是否已开始（开始后不再接受新玩家） */
+  started: boolean
+}
+
+type PeerId = string
+
+export interface ServerOptions {
+  /** 房间空闲多久后被回收（毫秒） */
+  roomTtlMs?: number
+  /** 单房间里最多几人（MVP 2 人） */
+  maxPeers?: number
+  /** 单条消息最大字节数（防止有人用信令通道传大文件） */
+  maxMessageBytes?: number
+  /** 允许的来源（浏览器直连时需要） */
+  onLog?: (event: string, detail?: Record<string, unknown>) => void
+}
+
+export interface SignalingServer {
+  readonly port: number
+  readonly rooms: Map<string, Room>
+  close(): Promise<void>
+}
+
+const DEFAULT_TTL_MS = 1000 * 60 * 60
+
+export function createSignalingServer(
+  options: ServerOptions & { port: number; host?: string },
+): Promise<SignalingServer> {
+  const ttl = options.roomTtlMs ?? DEFAULT_TTL_MS
+  const maxPeers = options.maxPeers ?? 2
+  const maxBytes = options.maxMessageBytes ?? 64 * 1024
+  const log = options.onLog ?? (() => {})
+
+  const rooms = new Map<string, Room>()
+  const wss = new WebSocketServer({
+    port: options.port,
+    host: options.host ?? '0.0.0.0',
+    maxPayload: maxBytes,
+  })
+
+  /** 每个连接当前所在的房间与身份 */
+  const sessions = new WeakMap<WebSocket, { room: string; peerId: PeerId }>()
+
+  const send = (socket: WebSocket, message: ServerMessage): void => {
+    if (socket.readyState === socket.OPEN) socket.send(encode(message))
+  }
+
+  const reject = (socket: WebSocket, code: RejectMessage['code'], detail: string): void => {
+    send(socket, { t: 'reject', v: PROTOCOL_VERSION, code, detail })
+  }
+
+  const roomSnapshot = (room: Room, you: PeerId): RoomMessage => {
+    const slots: Record<PeerId, Slot> = {}
+    for (const [peerId, peer] of room.peers) slots[peerId] = peer.slot
+    return {
+      t: 'room',
+      v: PROTOCOL_VERSION,
+      room: room.code,
+      you,
+      host: room.host,
+      peers: [...room.peers.values()].map((peer) => peer.summary),
+      state: room.state,
+      slots,
+    }
+  }
+
+  const broadcastRoom = (room: Room): void => {
+    for (const [peerId, peer] of room.peers) send(peer.socket, roomSnapshot(room, peerId))
+  }
+
+  const cleanup = (): void => {
+    const now = Date.now()
+    for (const [code, room] of rooms) {
+      const idle = room.peers.size === 0
+      if (idle || now - room.createdAt > ttl) {
+        rooms.delete(code)
+        log('room.cleanup', { code })
+      }
+    }
+  }
+  const timer = setInterval(cleanup, 60_000)
+  timer.unref?.()
+
+  const handleHello = (socket: WebSocket, message: HelloMessage): void => {
+    const code = message.room
+    if (!isValidRoomCode(code)) {
+      reject(socket, 'room', '房间码格式不正确')
+      return
+    }
+    let room = rooms.get(code)
+    if (!room) {
+      if (!message.create) {
+        reject(socket, 'room', '房间不存在或已过期')
+        return
+      }
+      room = {
+        code,
+        host: message.peer.peerId,
+        peers: new Map(),
+        state: 'waiting',
+        createdAt: Date.now(),
+        started: false,
+      }
+      rooms.set(code, room)
+      log('room.create', { code })
+    }
+    if (room.started) {
+      reject(socket, 'room', '对局已经开始，无法加入')
+      return
+    }
+    if (room.peers.size >= maxPeers) {
+      reject(socket, 'full', `房间已满（最多 ${maxPeers} 人）`)
+      return
+    }
+    const usedSlots = new Set([...room.peers.values()].map((peer) => peer.slot))
+    const slot: Slot = usedSlots.has(0) ? 1 : 0
+    room.peers.set(message.peer.peerId, {
+      peerId: message.peer.peerId,
+      summary:
+        message.peer.peerId === room.host
+          ? { ...message.peer, displayName: message.peer.displayName }
+          : message.peer,
+      socket,
+      ready: false,
+      slot,
+    })
+    sessions.set(socket, { room: code, peerId: message.peer.peerId })
+    log('room.join', { code, peerId: message.peer.peerId, slot })
+
+    // 通知房主：有人加入（房主负责决定是否接受/开始）
+    broadcastRoom(room)
+  }
+
+  const handleReady = (socket: WebSocket, ready: boolean): void => {
+    const session = sessions.get(socket)
+    if (!session) return
+    const room = rooms.get(session.room)
+    if (!room) return
+    const peer = room.peers.get(session.peerId)
+    if (!peer) return
+    peer.ready = ready
+    const all = [...room.peers.values()]
+    const everyoneReady = all.length >= 2 && all.every((item) => item.ready)
+    room.state = everyoneReady ? 'ready' : room.peers.size >= 2 ? 'ready' : 'waiting'
+    broadcastRoom(room)
+
+    if (everyoneReady) {
+      room.started = true
+      room.state = 'playing'
+      const start = {
+        t: 'start' as const,
+        v: PROTOCOL_VERSION,
+        startFrame: 0,
+        // 由房主在上层按实测 RTT 调整；MVP 给一个保守默认（跨城可用）
+        inputDelay: 4,
+        players: 2 as const,
+      }
+      for (const item of room.peers.values()) send(item.socket, start)
+      log('room.start', { code: room.code })
+    }
+  }
+
+  wss.on('connection', (socket: WebSocket) => {
+    // ws 在超过 maxPayload 时会直接抛 RangeError（连接被强制关闭）：
+    // 必须自己接住，否则会成为未捕获异常把进程带崩。
+    socket.on('error', (error) => {
+      log('socket.error', { message: error instanceof Error ? error.message : String(error) })
+      try {
+        reject(socket, 'room', '消息超过允许大小，连接已关闭')
+      } catch {
+        // 忽略：连接可能已经不可写
+      }
+    })
+
+    socket.on('message', (data: unknown, isBinary: boolean) => {
+      const session = sessions.get(socket)
+      if (isBinary) {
+        reject(socket, 'room', '本服务只接受 JSON 信令，不接受二进制数据')
+        socket.close()
+        return
+      }
+      const raw = typeof data === 'string' ? data : Buffer.from(data as Buffer).toString('utf8')
+      if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+        reject(socket, 'room', '消息过大')
+        socket.close()
+        return
+      }
+
+      let message
+      try {
+        message = decode(raw)
+      } catch (error) {
+        reject(socket, 'version', error instanceof Error ? error.message : '消息解析失败')
+        return
+      }
+
+      switch (message.t) {
+        case 'hello':
+          handleHello(socket, message)
+          return
+        case 'ready':
+          handleReady(socket, message.ready)
+          return
+        case 'signal': {
+          // WebRTC 信令转发：只转给指定对端，服务端不解析 data 内容
+          if (!session) return
+          const room = rooms.get(session.room)
+          const target = room?.peers.get(message.to)
+          if (!target) return
+          send(target.socket, { ...message, from: session.peerId })
+          return
+        }
+        case 'bye': {
+          if (!session) return
+          const room = rooms.get(session.room)
+          if (!room) return
+          const peer = room.peers.get(session.peerId)
+          room.peers.delete(session.peerId)
+          for (const other of room.peers.values()) send(other.socket, { ...message, peerId: session.peerId })
+          broadcastRoom(room)
+          log('room.leave', { code: room.code, peerId: session.peerId, known: Boolean(peer) })
+          return
+        }
+        default:
+          return
+      }
+    })
+
+    socket.on('close', () => {
+      const session = sessions.get(socket)
+      if (!session) return
+      const room = rooms.get(session.room)
+      if (!room) return
+      room.peers.delete(session.peerId)
+      sessions.delete(socket)
+      for (const other of room.peers.values()) {
+        send(other.socket, {
+          t: 'bye',
+          v: PROTOCOL_VERSION,
+          peerId: session.peerId,
+          reason: 'left',
+        })
+      }
+      if (room.peers.size === 0) rooms.delete(room.code)
+      else broadcastRoom(room)
+    })
+  })
+
+  return new Promise((resolve, rejectPromise) => {
+    wss.once('listening', () => {
+      const address = wss.address()
+      const port = typeof address === 'object' && address ? address.port : options.port
+      resolve({
+        port,
+        rooms,
+        close: () =>
+          new Promise<void>((done) => {
+            clearInterval(timer)
+            for (const client of wss.clients) client.terminate()
+            wss.close(() => done())
+          }),
+      })
+    })
+    wss.once('error', rejectPromise)
+  })
+}
+
+/** 生成一段可复用的房间码（避免与现有房间撞车） */
+export function allocateRoomCode(rooms: Map<string, Room>, random: () => number = Math.random): string {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const code = generateRoomCode(random)
+    if (!rooms.has(code)) return code
+  }
+  return generateRoomCode(random)
+}
+
+/** 会话指纹：用于日志脱敏（不打印 peerId 原文） */
+export function fingerprint(value: string): string {
+  return createHash('sha256').update(value).digest('hex').slice(0, 8)
+}
+
+export const newPeerId = (): string => randomUUID()

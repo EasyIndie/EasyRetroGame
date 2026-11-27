@@ -8,6 +8,10 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@erg/protocol": "workspace:*"
+    "@erg/protocol": "workspace:*",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
   }
 }

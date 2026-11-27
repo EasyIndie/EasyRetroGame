@@ -32,6 +32,26 @@ export interface HelloMessage {
   v: number
   room: RoomCode
   peer: PeerSummary
+  /** 房间不存在时是否创建（房主为 true，受邀者为 false） */
+  create?: boolean
+}
+
+/** WebRTC 信令负载（由浏览器生成，服务端只透传不解析） */
+export type SignalPayload =
+  | { kind: 'offer'; sdp: string }
+  | { kind: 'answer'; sdp: string }
+  | { kind: 'ice'; candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }
+  | { kind: 'restart' }
+
+/** 客户端 ↔ 服务端：信令转发 */
+export interface SignalMessage {
+  t: 'signal'
+  v: number
+  /** 目标 peerId */
+  to: PeerId
+  /** 发送者（由服务端填写，客户端发送时忽略） */
+  from?: PeerId
+  data: SignalPayload
 }
 
 /** 服务端 → 客户端：房间状态 */
@@ -131,8 +151,8 @@ export interface PongMessage {
   at: number
 }
 
-export type ClientMessage = HelloMessage | ReadyMessage
-export type ServerMessage = RoomMessage | StartMessage | RejectMessage | ByeMessage
+export type ClientMessage = HelloMessage | ReadyMessage | SignalMessage
+export type ServerMessage = RoomMessage | StartMessage | RejectMessage | ByeMessage | SignalMessage
 export type PeerMessage =
   InputMessage | HashMessage | PauseMessage | ResumeMessage | ByeMessage | PingMessage | PongMessage
 
@@ -181,6 +201,13 @@ export function decode(raw: string): Message {
     case 'ready':
       if (typeof parsed.ready !== 'boolean') throw new ProtocolError('ready 必须是布尔值', 'shape')
       return parsed as unknown as ReadyMessage
+    case 'signal': {
+      requireString(parsed, 'to')
+      if (!isObject(parsed.data) || !isString(parsed.data.kind)) {
+        throw new ProtocolError('signal.data 必须包含 kind', 'shape')
+      }
+      return parsed as unknown as SignalMessage
+    }
     case 'room':
       requireString(parsed, 'room')
       requireString(parsed, 'you')

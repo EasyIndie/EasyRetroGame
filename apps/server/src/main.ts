@@ -1,15 +1,30 @@
 /**
- * 信令/房间服务（第 14 步实现 WebSocket 与房间生命周期）。
- * 约束：服务端永不接触 ROM 内容、画面或按键流；只做房间、信令、ICE 凭证与质量采样。
+ * 信令服务入口。
+ *
+ * 约束（ADR 0003）：服务端永不接触 ROM 内容、画面或按键流；
+ * 只做房间、信令转发与 ICE 凭证。任何二进制帧都会被拒绝。
+ *
+ * 启动：pnpm --filter @erg/server dev
+ * 端口：ERG_SIGNAL_PORT（默认 8787）
  */
-import { PROTOCOL_VERSION } from '@erg/protocol'
+import { createSignalingServer } from './signaling.ts'
 
-export const SERVER_BOOTSTRAP = {
-  protocolVersion: PROTOCOL_VERSION,
-  responsibilities: ['room-lifecycle', 'signaling', 'ice-credentials', 'telemetry-ingest'] as const,
-  forbidden: ['rom-content', 'frame-buffer', 'input-stream'] as const,
-}
+const port = Number(process.env.ERG_SIGNAL_PORT ?? 8787)
+const host = process.env.ERG_SIGNAL_HOST ?? '0.0.0.0'
 
-export function describeServer(): string {
-  return `signaling-server (protocol v${PROTOCOL_VERSION})`
+const server = await createSignalingServer({
+  port,
+  host,
+  onLog: (event, detail) => {
+    console.info(`[signal] ${event}`, detail ?? '')
+  },
+})
+
+console.info(`[signal] listening on ws://${host}:${server.port}`)
+
+const shutdown = async (): Promise<void> => {
+  await server.close()
+  process.exit(0)
 }
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)
