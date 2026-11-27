@@ -1502,11 +1502,25 @@ button:disabled,
 .home {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 22px;
   max-width: 1080px;
   margin: 0 auto;
   padding: 12px 20px 40px;
   min-height: 100vh;
+}
+
+/*
+ * 首页所有区块共用同一列宽。
+ * 之前"免费游戏"是 720px、"继续玩"是 620px，各自居中 —— 一旦用户加了 ROM，
+ * 两块内容的左边缘就错开一截，看起来"不整齐"。
+ */
+.home-intro,
+.free-games,
+.home-list,
+.home-own-rom,
+.dev-tools {
+  width: min(720px, 100%);
+  margin-inline: auto;
 }
 
 /* 主要内容居中成一列：首屏只有一个动作，不该让人左右找 */
@@ -1602,8 +1616,6 @@ input[type='file'] {
 /* 开发版工具条 */
 .dev-tools {
   display: flex;
-  width: min(620px, 100%);
-  margin: 0 auto;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
@@ -2170,9 +2182,9 @@ input[type='file'] {
 /* 首页：已有 ROM 时的形态 —— 列表居中、拖拽区降级为次要入口 */
 .home-list {
   display: grid;
-  gap: 18px;
-  width: min(620px, 100%);
-  margin: clamp(16px, 5vh, 56px) auto 0;
+  gap: 14px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
 }
 
 .home-list .dropzone {
@@ -2745,8 +2757,6 @@ button:disabled,
 .free-games {
   display: grid;
   gap: 8px;
-  width: min(720px, 100%);
-  margin: clamp(14px, 4vh, 40px) auto 0;
 }
 
 .free-games .quickstart-head .count {
@@ -2812,9 +2822,8 @@ button:disabled,
 }
 
 .home-own-rom {
-  width: min(720px, 100%);
-  margin: 0 auto;
-  padding-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
 }
 
 @media (width <= 720px) {
@@ -2838,8 +2847,7 @@ button:disabled,
 .home-intro {
   display: grid;
   gap: 6px;
-  width: min(720px, 100%);
-  margin: clamp(10px, 3vh, 28px) auto 0;
+  margin-top: clamp(8px, 2vh, 20px);
 }
 
 .home-intro .eyebrow {
@@ -2863,6 +2871,84 @@ button:disabled,
 
 @media (width <= 720px) {
   .home-intro {
+    width: 100%;
+  }
+}
+
+/* ---------- 首页拖拽区：整块可点，图标表示"添加本地文件" ---------- */
+
+.dropzone {
+  cursor: pointer;
+}
+
+.dropzone .dropzone-text {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-items: start;
+  text-align: left;
+}
+
+.dropzone .dropzone-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+}
+
+.dropzone-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dropzone-copy strong {
+  font-size: 13px;
+}
+
+.dropzone-copy span {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.dropzone:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.dropzone.is-dragging {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-elev));
+}
+
+/* 紧凑形态（已有 ROM 时）：图标与按钮同一行 */
+.home-list .dropzone,
+.home-own-rom .dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+}
+
+@media (width <= 720px) {
+  .home-list .dropzone,
+  .home-own-rom .dropzone {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .home-list .dropzone .dropzone-actions,
+  .home-own-rom .dropzone .dropzone-actions {
+    width: 100%;
+  }
+
+  .home-list .dropzone .btn-play,
+  .home-own-rom .dropzone .btn-play {
     width: 100%;
   }
 }

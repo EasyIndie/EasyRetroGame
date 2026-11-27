@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
 import { LoadingTestRom } from '../dev/LoadingTestRom.tsx'
 import { SHOW_TEST_TOOLS } from '../dev/env.ts'
@@ -34,6 +34,7 @@ export interface JoinRoomProps {
  */
 export function JoinRoom(props: JoinRoomProps) {
   const [dragging, setDragging] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const takeFiles = (files: FileList | undefined | null): void => {
     const file = files?.[0]
@@ -95,19 +96,41 @@ export function JoinRoom(props: JoinRoomProps) {
                   takeFiles(files)
                 }
               }}
+              role="button"
               tabIndex={0}
+              /* 整块可点：点图标或文字都能打开选择框，避免"点了图标没反应" */
+              onClick={(event) => {
+                if ((event.target as HTMLElement).closest('input, label')) return
+                fileInputRef.current?.click()
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  fileInputRef.current?.click()
+                }
+              }}
             >
-              <div className="dropzone-icon" aria-hidden="true">
-                ⤓
-              </div>
-              <strong>把你的 .nes 文件拖到这里</strong>
-              <span className="dropzone-note">
-                也可以复制文件后在这里按 Cmd/Ctrl + V · 文件不会离开这台设备
-              </span>
+              <svg
+                className="dropzone-icon"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+                <path d="M14 3v5h5" />
+                <path d="M12 11v6M9 14h6" />
+              </svg>
+              <strong>把你的 .nes 文件拖到这里，或点击选择文件</strong>
+              <span className="dropzone-note">复制文件后按 ⌘/Ctrl + V 也可以 · 文件不会离开这台设备</span>
               <div className="dropzone-actions">
                 <label className="pick">
                   <span>选择文件</span>
                   <input
+                    ref={fileInputRef}
                     type="file"
                     accept=".nes"
                     data-testid="rom-input"

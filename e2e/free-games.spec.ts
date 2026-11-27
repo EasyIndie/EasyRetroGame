@@ -1,4 +1,7 @@
+import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
+
+const SNAKE_ROM = resolve(import.meta.dirname, '../apps/web/public/games/snake.nes')
 
 /**
  * 内置免费游戏：让"手上没有 ROM 的人"也能零准备开一局。
@@ -73,4 +76,45 @@ test('@smoke 非法 ?game= 不会白屏', async ({ page }) => {
   await page.goto('/?core=mock&game=does-not-exist')
   await expect(page.getByTestId('home')).toBeVisible()
   await expect(page.getByTestId('free-games')).toBeVisible()
+})
+
+/**
+ * 回归：加了本机 ROM 之后，首页各区块必须仍然左对齐（同宽同列）。
+ * 之前"免费游戏"720px、"继续玩"620px 各自居中，加一份 ROM 就错开一截。
+ */
+test('@smoke 首页各区块对齐（有本机 ROM 时也不错位）', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.setInputFiles('[data-testid=rom-input]', SNAKE_ROM)
+  await expect(page.getByTestId('rom-ready')).toBeVisible()
+  await page.getByTestId('ready-back').click()
+
+  await expect(page.getByTestId('library')).toBeVisible()
+  const edges = await page.evaluate(() => {
+    const pick = (selector: string): number | null => {
+      const element = document.querySelector(selector)
+      return element ? Math.round(element.getBoundingClientRect().x) : null
+    }
+    return [pick('.home-intro'), pick('.free-games'), pick('.home-list'), pick('.dev-tools')]
+  })
+  expect(new Set(edges).size).toBe(1)
+})
+
+/**
+ * 回归：拖拽区的图标以前是"下载箭头"（⤓），用户以为要下载、去点图标而不点按钮。
+ * 现在整块区域可点（点哪儿都能打开选择框），图标换成"文件 + 加号"。
+ */
+test('@smoke 点拖拽区任意位置都能打开文件选择框', async ({ page }) => {
+  await page.goto('/?core=mock')
+
+  const dropzone = page.getByTestId('rom-dropzone')
+  await expect(dropzone).toContainText('或点击选择文件')
+  // 图标是矢量图形（文件+加号），不再是"下载箭头"字符
+  await expect(dropzone.locator('svg')).toHaveCount(1)
+  await expect(dropzone).not.toContainText('⤓')
+
+  // 点区域左上角（不是按钮、不是文字）也应触发选择框
+  const chooserPromise = page.waitForEvent('filechooser')
+  await dropzone.click({ position: { x: 8, y: 8 } })
+  const chooser = await chooserPromise
+  expect(chooser).toBeTruthy()
 })

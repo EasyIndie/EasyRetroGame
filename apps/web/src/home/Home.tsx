@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
 import { SHOW_TEST_TOOLS } from '../dev/env.ts'
 import type { HomebrewGame } from '../games/catalog.ts'
@@ -42,6 +42,7 @@ export function Home(props: HomeProps) {
    * 做法是"两次点击确认"而不是弹窗：比 confirm() 轻，也不会打断键盘操作。
    */
   const [confirming, setConfirming] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const hasLibrary = props.library.length > 0
 
   const dropzone = (
@@ -68,19 +69,52 @@ export function Home(props: HomeProps) {
           props.onPick(file)
         }
       }}
+      role="button"
       tabIndex={0}
+      /**
+       * 整块区域都可点击选择文件。
+       *
+       * 反馈："图标看起来像下载按钮，用户去点图标而不点「选择 ROM 文件」"。
+       * 与其反复调整图标语义，不如让**点到哪儿都算**——这样点错也不会有损失。
+       */
+      onClick={(event) => {
+        // 点在按钮/文件框上时不要二次触发
+        if ((event.target as HTMLElement).closest('input, label')) return
+        fileInputRef.current?.click()
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          fileInputRef.current?.click()
+        }
+      }}
     >
-      <span className="dropzone-icon" aria-hidden="true">
-        ⤓
-      </span>
       <div className="dropzone-text">
-        <strong>把 .nes 文件拖到这里</strong>
-        <span>也可以复制文件后按 ⌘/Ctrl + V 粘贴</span>
+        {/* 图标改用"文件 + 加号"：这是"添加本地文件"，不是"下载" */}
+        <svg
+          className="dropzone-icon"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+          <path d="M14 3v5h5" />
+          <path d="M12 11v6M9 14h6" />
+        </svg>
+        <div className="dropzone-copy">
+          <strong>把 .nes 文件拖到这里，或点击选择文件</strong>
+          <span>支持粘贴：复制文件后按 ⌘/Ctrl + V</span>
+        </div>
       </div>
       <div className="dropzone-actions">
         <label className="btn-play">
           选择 ROM 文件
           <input
+            ref={fileInputRef}
             type="file"
             accept=".nes"
             data-testid="rom-input"
