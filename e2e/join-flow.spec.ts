@@ -1,0 +1,54 @@
+import { expect, test } from '@playwright/test'
+
+/**
+ * "受邀者不想手动找 ROM"的体验验证。
+ *
+ * 1) 本机已有匹配 ROM → 打开邀请链接**零点击**进入大厅
+ * 2) 本机没有 → 明确告知需要哪一份（指纹）+ 如何把文件弄过来
+ * 3) 拖入不匹配的 ROM → 立刻拦住并说明原因
+ */
+test.describe('邀请链接 · ROM 解析', () => {
+  test('本机已有同一份 ROM 时，打开邀请链接零点击进大厅', async ({ context }) => {
+    const host = await context.newPage()
+    await host.goto('/?core=mock&transport=broadcast')
+    await host.getByTestId('load-test-rom').click()
+    await host.getByTestId('exit').click()
+    await host.getByTestId('landing-netplay').click()
+    await host.getByTestId('lobby-create').click()
+    await expect(host.getByTestId('lobby-invite')).toHaveValue(/rom=[0-9a-f]{40}/)
+    const invite = await host.getByTestId('lobby-invite').inputValue()
+
+    // 同一 context 共享 IndexedDB → 受邀者应自动载入 ROM 并进大厅
+    const guest = await context.newPage()
+    await guest.goto(`${invite}&transport=broadcast`)
+    await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 10000 })
+    await expect(guest.getByTestId('rom-dropzone')).toHaveCount(0)
+  })
+
+  test('本机缺少该 ROM 时，提示需要的指纹与获取方式', async ({ page }) => {
+    const fakeSha = 'a'.repeat(40)
+    await page.goto(`/?core=mock&room=ABCDEF&rom=${fakeSha}`)
+    const banner = page.getByTestId('join-banner')
+    await expect(banner).toContainText('需要 ROM 指纹')
+    await expect(banner).toContainText('本机没有这份 ROM')
+    await expect(banner).toContainText('隔空投送')
+  })
+
+  test('拖入与房间不一致的 ROM 会被立刻拦下', async ({ page }) => {
+    const fakeSha = 'b'.repeat(40)
+    await page.goto(`/?core=mock&room=ABCDEF&rom=${fakeSha}`)
+    // 用内置测试 ROM（指纹与 fakeSha 不同）
+    const bytes = await page.evaluate(async () => {
+      const mod = await import(
+        '/@fs' + '/Users/bot/Documents/EasyRetroGame/packages/emulator-core/tools/test-rom.ts'
+      )
+      return Array.from(mod.buildTestRom())
+    })
+    await page.getByTestId('rom-input').setInputFiles({
+      name: 'other.nes',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(bytes),
+    })
+    await expect(page.getByTestId('rom-error')).toContainText('不一致')
+  })
+})

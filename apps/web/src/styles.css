@@ -1144,3 +1144,11 @@ button.ghost:hover:not(:disabled) {
   font-family: var(--font-mono);
   letter-spacing: 0.08em;
 }
+
+.join-banner-tip {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.7;
+}

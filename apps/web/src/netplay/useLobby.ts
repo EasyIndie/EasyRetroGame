@@ -92,7 +92,8 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
           isHost: host,
           peers: room.peers,
           message: undefined,
-          inviteUrl: `${globalThis.location?.origin ?? ''}/?room=${room.room}`,
+          // 邀请链接带 ROM 指纹：受邀方若本机已有同一份 ROM，可零点击直接进大厅
+          inviteUrl: `${globalThis.location?.origin ?? ''}/?room=${room.room}&rom=${options.romSha1}`,
         }))
       },
       onStart: (start) =>
@@ -122,7 +123,10 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     return client
   }, [])
 
-  const inviteFor = useCallback((code: string) => `${globalThis.location?.origin ?? ''}/?room=${code}`, [])
+  const inviteFor = useCallback(
+    (code: string) => `${globalThis.location?.origin ?? ''}/?room=${code}&rom=${options.romSha1}`,
+    [options.romSha1],
+  )
 
   const createRoom = useCallback(() => {
     const client = ensureClient()
