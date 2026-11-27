@@ -21,7 +21,9 @@
     "@erg/protocol": "workspace:*",
     "@erg/rom": "workspace:*",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "@erg/netplay": "workspace:*",
+    "@erg/transport-webrtc": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "^19.2.2",

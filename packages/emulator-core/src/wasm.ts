@@ -215,6 +215,10 @@ class WasmEmulator implements Emulator {
     this.input[port] = bits >>> 0
   }
 
+  get lastFrame(): FrameRef {
+    return this.frame
+  }
+
   runFrame(): FrameRef {
     if (!this.loaded) throw new EmulatorStateError('必须先 loadRom')
     this.module._retro_run()

@@ -73,6 +73,11 @@ export interface Emulator {
 
   /** 推进一帧。 */
   runFrame(): FrameRef
+  /**
+   * 最近一次 `runFrame()` 产生的帧（不推进）。
+   * 联机时帧推进由会话层驱动，渲染层需要能在"没有推进"的 tick 上重绘同一帧。
+   */
+  readonly lastFrame: FrameRef
   /** 拷贝当前帧（安全持有）。 */
   copyFrame(): Uint8Array
 

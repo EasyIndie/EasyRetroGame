@@ -237,12 +237,18 @@ importers:
       '@erg/input':
         specifier: workspace:*
         version: link:../../packages/input
+      '@erg/netplay':
+        specifier: workspace:*
+        version: link:../../packages/netplay
       '@erg/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
       '@erg/rom':
         specifier: workspace:*
         version: link:../../packages/rom
+      '@erg/transport-webrtc':
+        specifier: workspace:*
+        version: link:../../packages/transport-webrtc
       react:
         specifier: ^19.2.0
         version: 19.3.1
@@ -280,6 +286,8 @@ importers:
         specifier: workspace:*
         version: link:../rom
 
+  packages/hash: {}
+
   packages/input: {}
 
   packages/netplay:
@@ -287,6 +295,9 @@ importers:
       '@erg/emulator-core':
         specifier: workspace:*
         version: link:../emulator-core
+      '@erg/hash':
+        specifier: workspace:*
+        version: link:../hash
       '@erg/protocol':
         specifier: workspace:*
         version: link:../protocol

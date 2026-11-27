@@ -104,6 +104,10 @@ export function createMockEmulator(options: EmulatorOptions = {}): Emulator {
       input[port] = bits >>> 0
     },
 
+    get lastFrame() {
+      return frameRef
+    },
+
     runFrame() {
       ensureLoaded()
       frame = (frame + 1) >>> 0

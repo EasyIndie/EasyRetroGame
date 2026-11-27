@@ -15,7 +15,8 @@ import {
 } from '@erg/input'
 import { PlayerView } from './player/PlayerView.tsx'
 import { InputSettings } from './player/InputSettings.tsx'
-import { requestedCore } from './player/loadCore.ts'
+import { NetplayView } from './netplay/NetplayView.tsx'
+import { coreAssets, requestedCore } from './player/loadCore.ts'
 import { LoadingTestRom } from './dev/LoadingTestRom.tsx'
 
 interface LoadedRom {
@@ -35,6 +36,10 @@ export function App() {
   const [players, setPlayers] = useState<PlayerCount>(() => loadPlayerCount())
   const [keyboardPort, setKeyboardPort] = useState<KeyboardPort>(() => loadKeyboardPort())
   const [turboHz, setTurboHz] = useState<number>(() => loadTurboHz())
+  const roomFromUrl = useMemo(
+    () => new URLSearchParams(globalThis.location?.search ?? '').get('room') ?? '',
+    [],
+  )
 
   const changeTurboHz = useCallback((hz: number) => {
     setTurboHz(hz)
@@ -51,6 +56,14 @@ export function App() {
     saveKeyboardPort(port)
   }, [])
   const coreId = useMemo(() => requestedCore(), [])
+  const coreBuildId = useMemo(() => {
+    if (coreId === 'mock') return 'mock'
+    try {
+      return coreAssets(coreId).buildId
+    } catch {
+      return 'unknown'
+    }
+  }, [coreId])
   const store = useMemo(() => {
     try {
       return createRomStore()
@@ -125,6 +138,28 @@ export function App() {
     />
   )
 
+  // 联机：URL 带 ?room=CODE 时直接进大厅（ROM 仍需本机提供）
+  if (roomFromUrl && loaded) {
+    return (
+      <>
+        <NetplayView
+          coreId={coreId}
+          coreBuildId={coreBuildId}
+          rom={{ name: loaded.name, sha1: loaded.sha1, bytes: loaded.bytes }}
+          displayName={`玩家-${loaded.sha1.slice(0, 4)}`}
+          profile={profile}
+          turboHz={turboHz}
+          initialRoom={roomFromUrl}
+          onExit={() => {
+            globalThis.history.replaceState(null, '', globalThis.location.pathname)
+            setLoaded(null)
+          }}
+        />
+        {settings}
+      </>
+    )
+  }
+
   if (loaded) {
     return (
       <>
@@ -148,6 +183,11 @@ export function App() {
     <main className="landing">
       <header className="hero">
         <span className="hero-eyebrow">NES · 浏览器内运行 · 无需插件</span>
+        {roomFromUrl && (
+          <p className="join-banner" data-testid="join-banner">
+            正在加入房间 <strong>{roomFromUrl}</strong> —— 先选择你的 ROM 文件即可进入大厅。
+          </p>
+        )}
         <h1>
           拖入你的 ROM，<em>开一局</em>。
         </h1>
@@ -301,6 +341,18 @@ export function App() {
           <div className="card-actions">
             <button type="button" onClick={() => setSettingsOpen(true)} data-testid="open-settings-landing">
               按键说明与设置
+            </button>
+            <button
+              type="button"
+              disabled={library.length === 0}
+              title={library.length === 0 ? '先拖入一个 ROM' : '创建房间并邀请好友'}
+              onClick={() => {
+                const first = library[0]
+                if (first) void openStored(first)
+              }}
+              data-testid="landing-netplay"
+            >
+              联机开一局
             </button>
           </div>
         </section>

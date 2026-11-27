@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@erg/protocol": "workspace:*",
-    "@erg/emulator-core": "workspace:*"
+    "@erg/emulator-core": "workspace:*",
+    "@erg/hash": "workspace:*"
   },
   "devDependencies": {
     "@erg/testkit": "workspace:*",

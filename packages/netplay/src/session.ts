@@ -8,8 +8,8 @@
  *    不一致就上报 desync —— MVP 的处理是"暂停并提示"，不做自动回滚。
  *  - 会话自己不跑循环：由调用方在每个 tick 调用 `pump()`，便于与渲染节拍对齐。
  */
-import { createHash } from 'node:crypto'
 import type { Emulator } from '@erg/emulator-core'
+import { sha256HexOf } from '@erg/hash'
 import { PROTOCOL_VERSION, type InputMessage, type SignalPayload, decode, encode } from '@erg/protocol'
 import type { Transport } from '@erg/protocol'
 import {
@@ -166,11 +166,8 @@ export class NetplaySession {
 
   /** 状态摘要：帧缓冲 + 音频 + 存档的复合哈希（用于 desync 检测） */
   computeStateHash(): string {
-    const hash = createHash('sha256')
-    const frame = this.emulator.copyFrame()
-    hash.update(frame)
-    hash.update(this.emulator.serialize())
-    return hash.digest('hex')
+    // 用可移植的同步 SHA-256（不能引 node:crypto：本包会被前端打包）
+    return sha256HexOf(this.emulator.copyFrame(), this.emulator.serialize())
   }
 
   private compareHash(frame: number): void {

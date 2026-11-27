@@ -1,0 +1,220 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { PeerSummary, RoomMessage, SignalPayload, Slot } from '@erg/protocol'
+import { generateRoomCode, comparePeerIdentity } from '@erg/protocol'
+import { createSignalingClient } from './signalingClient.ts'
+
+export type LobbyPhase = 'idle' | 'connecting' | 'waiting' | 'ready' | 'starting' | 'error'
+
+export interface LobbyState {
+  phase: LobbyPhase
+  roomCode: string
+  peerId: string
+  slot: Slot | null
+  isHost: boolean
+  peers: PeerSummary[]
+  message: string | undefined
+  /** 复制到剪贴板的邀请链接 */
+  inviteUrl: string
+  /** 对局开始参数（由服务端下发） */
+  start: { startFrame: number; inputDelay: number; players: 1 | 2 } | undefined
+}
+
+export interface UseLobbyOptions {
+  coreId: string
+  coreBuildId: string
+  romSha1: string
+  displayName: string
+  /** URL 里已有的房间码（加入者） */
+  initialRoom?: string
+}
+
+export interface UseLobbyResult extends LobbyState {
+  createRoom(): void
+  joinRoom(code: string): void
+  setReady(ready: boolean): void
+  leave(): void
+  /** 注册信令回调（WebRTC 用） */
+  onSignal(handler: (from: string, payload: SignalPayload) => void): () => void
+  sendSignal(to: string, payload: SignalPayload): void
+  /** 交给传输层用的信令通道 */
+  signalingChannel(to: string): {
+    send(payload: SignalPayload): void
+    onSignal(handler: (payload: SignalPayload) => void): () => void
+  }
+}
+
+export function useLobby(options: UseLobbyOptions): UseLobbyResult {
+  const [state, setState] = useState<LobbyState>({
+    phase: 'idle',
+    roomCode: options.initialRoom ?? '',
+    peerId: '',
+    slot: null,
+    isHost: false,
+    peers: [],
+    inviteUrl: '',
+    message: undefined,
+    start: undefined,
+  })
+
+  const clientRef = useRef<ReturnType<typeof createSignalingClient> | null>(null)
+  const signalHandlers = useRef(new Set<(from: string, payload: SignalPayload) => void>())
+
+  const selfSummary = useMemo<PeerSummary>(
+    () => ({
+      peerId: '',
+      displayName: options.displayName,
+      romSha1: options.romSha1,
+      coreId: options.coreId,
+      coreBuildId: options.coreBuildId,
+    }),
+    [options.coreBuildId, options.coreId, options.displayName, options.romSha1],
+  )
+
+  const ensureClient = useCallback(() => {
+    if (clientRef.current) return clientRef.current
+    const client = createSignalingClient({
+      onOpen: () => setState((previous) => (previous.phase === 'connecting' ? previous : { ...previous })),
+      onRoom: (room: RoomMessage) => {
+        const host = room.host === room.you
+        setState((previous) => ({
+          ...previous,
+          phase: room.state === 'playing' ? 'starting' : room.peers.length >= 2 ? 'ready' : 'waiting',
+          roomCode: room.room,
+          peerId: room.you,
+          slot: room.slots[room.you] ?? null,
+          isHost: host,
+          peers: room.peers,
+          message: undefined,
+          inviteUrl: `${globalThis.location?.origin ?? ''}/?room=${room.room}`,
+        }))
+      },
+      onStart: (start) =>
+        setState((previous) => ({
+          ...previous,
+          phase: 'starting',
+          start,
+          message: undefined,
+        })),
+      onSignal: (from, payload) => {
+        for (const handler of signalHandlers.current) handler(from, payload)
+      },
+      onReject: (code, detail) =>
+        setState((previous) => ({ ...previous, phase: 'error', message: `${detail}（${code}）` })),
+      onBye: (peerId, reason) =>
+        setState((previous) => ({
+          ...previous,
+          peers: previous.peers.filter((peer) => peer.peerId !== peerId),
+          message: reason === 'left' ? '对端已离开' : `对端断开：${reason}`,
+        })),
+      onError: (message) => setState((previous) => ({ ...previous, message })),
+    })
+    clientRef.current = client
+    return client
+  }, [])
+
+  const inviteFor = useCallback((code: string) => `${globalThis.location?.origin ?? ''}/?room=${code}`, [])
+
+  const createRoom = useCallback(() => {
+    const client = ensureClient()
+    const code = generateRoomCode()
+    setState((previous) => ({
+      ...previous,
+      phase: 'connecting',
+      roomCode: code,
+      isHost: true,
+      inviteUrl: inviteFor(code),
+    }))
+    client.join({ room: code, peer: selfSummary, create: true })
+  }, [ensureClient, inviteFor, selfSummary])
+
+  const joinRoom = useCallback(
+    (code: string) => {
+      const client = ensureClient()
+      setState((previous) => ({
+        ...previous,
+        phase: 'connecting',
+        roomCode: code,
+        isHost: false,
+        inviteUrl: inviteFor(code),
+      }))
+      client.join({ room: code, peer: selfSummary, create: false })
+    },
+    [ensureClient, inviteFor, selfSummary],
+  )
+
+  const setReady = useCallback((ready: boolean) => {
+    clientRef.current?.setReady(ready)
+    setState((previous) => ({ ...previous, message: ready ? '已准备，等待对方…' : undefined }))
+  }, [])
+
+  const leave = useCallback(() => {
+    clientRef.current?.leave()
+    clientRef.current = null
+    setState((previous) => ({
+      ...previous,
+      phase: 'idle',
+      peers: [],
+      slot: null,
+      start: undefined,
+      message: undefined,
+    }))
+  }, [])
+
+  const onSignal = useCallback((handler: (from: string, payload: SignalPayload) => void) => {
+    signalHandlers.current.add(handler)
+    return () => {
+      signalHandlers.current.delete(handler)
+    }
+  }, [])
+
+  const sendSignal = useCallback((to: string, payload: SignalPayload) => {
+    clientRef.current?.sendSignal(to, payload)
+  }, [])
+
+  const signalingChannel = useCallback(
+    (to: string) => ({
+      send: (payload: SignalPayload) => clientRef.current?.sendSignal(to, payload),
+      onSignal: (handler: (payload: SignalPayload) => void) => {
+        const wrapped = (from: string, payload: SignalPayload) => {
+          if (from === to) handler(payload)
+        }
+        signalHandlers.current.add(wrapped)
+        return () => {
+          signalHandlers.current.delete(wrapped)
+        }
+      },
+    }),
+    [],
+  )
+
+  // 受邀者：URL 带房间码时自动加入（不需要再点一次"加入"）
+  const autoJoined = useRef(false)
+  useEffect(() => {
+    if (autoJoined.current) return
+    const code = options.initialRoom
+    if (!code || code.length !== 6) return
+    autoJoined.current = true
+    joinRoom(code)
+  }, [joinRoom, options.initialRoom])
+
+  useEffect(() => () => clientRef.current?.leave(), [])
+
+  /** 自动校验：对端 ROM/内核必须一致（不一致不允许开局） */
+  const compatibility = useMemo(() => {
+    const peer = state.peers.find((item) => item.peerId !== state.peerId)
+    if (!peer) return null
+    return comparePeerIdentity({ ...selfSummary, peerId: peer.peerId }, peer)
+  }, [selfSummary, state.peers, state.peerId])
+
+  return {
+    ...state,
+    message: state.message ?? compatibility?.detail,
+    createRoom,
+    joinRoom,
+    setReady,
+    leave,
+    onSignal,
+    sendSignal,
+    signalingChannel,
+  }
+}

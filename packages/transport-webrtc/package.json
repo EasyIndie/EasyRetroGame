@@ -13,5 +13,8 @@
   },
   "dependencies": {
     "@erg/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@erg/protocol": "workspace:*"
   }
 }

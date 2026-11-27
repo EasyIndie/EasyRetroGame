@@ -42,6 +42,21 @@ export interface UsePlayerOptions {
   keyboardPort: KeyboardPort
   /** 连发频率（Hz）；由 turboConfigFromHz 换算成帧节奏 */
   turboHz: number
+  /** 联机会话（存在时由它驱动帧推进与输入） */
+  netplay?: {
+    pump(): boolean
+    paused: boolean
+    snapshot(): {
+      frame: number
+      inputDelay: number
+      waiting: boolean
+      stallRatio: number
+      desyncs: number
+      rttMs: number
+      fps: number
+    }
+    setPaused?(paused: boolean): void
+  }
 }
 
 export interface UsePlayerResult {
@@ -111,6 +126,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioDrivenFrames: number
     samplesPerFrame: number
     pacing: 'audio' | 'clock'
+    netplayStats?: { current: unknown }
     /** 音频时钟守卫：窗口累计的 played 增量与耗时（窗口太小会被上报锯齿骗到） */
     guardPlayedBase: number
     guardStartedAt: number
@@ -267,6 +283,19 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         audio?.stats.playedFrames ?? 0,
         state.samplesPerFrame || 800,
       )
+    }
+    const netplay = options.netplay
+    if (netplay) {
+      // 联机：帧推进完全由锁步引擎决定（输入齐备才推），渲染重绘最近一帧
+      const advanced = netplay.pump()
+      if (advanced && state.emulator && state.renderer) {
+        state.renderer.draw(state.emulator.lastFrame)
+      }
+      if (state.audio) state.audio.pump(advanced ? 1 : 0)
+      const snapshot = netplay.snapshot()
+      if (state.netplayStats) state.netplayStats.current = snapshot
+      state.raf = requestAnimationFrame(tick)
+      return
     }
     if (audio && useAudioPacing) {
       // ── 音频驱动节拍（audio-driven pacing）──
