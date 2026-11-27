@@ -35,6 +35,8 @@ export interface UseLobbyOptions {
   romSha1: string
   /** ROM 文件名（写进邀请链接，让受邀方知道该找哪个文件） */
   romName?: string
+  /** 内置免费游戏 id：邀请链接带上它，受邀方无需任何文件即可加入 */
+  gameId?: string
   displayName: string
   /** URL 里已有的房间码（加入者） */
   initialRoom?: string
@@ -64,9 +66,10 @@ export interface UseLobbyResult extends LobbyState {
  * 邀请链接：房间码 + ROM 指纹（本机有同一份 → 零点击进大厅）+ 文件名（帮助对方找文件）。
  * 只带"指纹"和"文件名"，**不**带任何内容 —— 见 ADR 0003。
  */
-export function inviteLink(code: string, sha1: string, name?: string): string {
+export function inviteLink(code: string, sha1: string, name?: string, gameId?: string): string {
   const params = new URLSearchParams({ room: code, rom: sha1 })
   if (name) params.set('name', name)
+  if (gameId) params.set('game', gameId)
   return `${globalThis.location?.origin ?? ''}/?${params.toString()}`
 }
 
@@ -124,7 +127,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
           peerReady: Object.entries(room.ready ?? {}).some(([peerId, value]) => peerId !== room.you && value),
           message: undefined,
           // 邀请链接带 ROM 指纹：受邀方若本机已有同一份 ROM，可零点击直接进大厅
-          inviteUrl: inviteLink(room.room, options.romSha1, options.romName),
+          inviteUrl: inviteLink(room.room, options.romSha1, options.romName, options.gameId),
         }))
       },
       onStart: (start) =>
@@ -160,8 +163,8 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   }, [])
 
   const inviteFor = useCallback(
-    (code: string) => inviteLink(code, options.romSha1, options.romName),
-    [options.romName, options.romSha1],
+    (code: string) => inviteLink(code, options.romSha1, options.romName, options.gameId),
+    [options.gameId, options.romName, options.romSha1],
   )
 
   const createRoom = useCallback(() => {

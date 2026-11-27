@@ -18,6 +18,7 @@ import { InputSettings } from './player/InputSettings.tsx'
 import { NetplayView } from './netplay/NetplayView.tsx'
 import { JoinRoom } from './netplay/JoinRoom.tsx'
 import { RomReady } from './home/RomReady.tsx'
+import { HOMEBREW_GAMES, findGame, type HomebrewGame } from './games/catalog.ts'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
 import { Home } from './home/Home.tsx'
 import { IS_DEV } from './dev/env.ts'
@@ -26,6 +27,8 @@ interface LoadedRom {
   name: string
   sha1: string
   bytes: Uint8Array
+  /** 来自内置免费游戏时记录 id：邀请链接用它让受邀方零点击拿到同一份 ROM */
+  gameId?: string
 }
 
 /**
@@ -69,6 +72,11 @@ export function App() {
     () => new URLSearchParams(globalThis.location?.search ?? '').get('name') ?? '',
     [],
   )
+  /** 邀请链接里的内置游戏 id（`?game=`）：受邀方无需任何文件即可加入 */
+  const gameFromUrl = useMemo(
+    () => new URLSearchParams(globalThis.location?.search ?? '').get('game') ?? '',
+    [],
+  )
   /** null = 非联机；'' = 联机大厅（未指定房间）；其它 = 直接进该房间 */
   const [netplayRoom, setNetplayRoom] = useState<string | null>(roomFromUrl ? roomFromUrl : null)
   /**
@@ -84,7 +92,11 @@ export function App() {
    * 以前这里直接 setLoaded → 冲进单人播放器，想联机只能退出重来。
    * "单人 / 联机"是最上层的分叉，交回给用户选。
    */
-  const [picked, setPicked] = useState<StoredRomMeta | null>(null)
+  const [picked, setPicked] = useState<{
+    meta: StoredRomMeta
+    bytes: Uint8Array
+    gameId?: string
+  } | null>(null)
 
   const changeTurboHz = useCallback((hz: number) => {
     setTurboHz(hz)
@@ -178,11 +190,14 @@ export function App() {
           setNetplayRoom(joinCode)
         } else {
           setPicked({
-            sha1,
-            name: file.name,
-            bytes: bytes.byteLength,
-            header: validation.header,
-            addedAt: Date.now(),
+            meta: {
+              sha1,
+              name: file.name,
+              bytes: bytes.byteLength,
+              header: validation.header,
+              addedAt: Date.now(),
+            },
+            bytes,
           })
         }
       } catch (loadError) {
@@ -220,6 +235,65 @@ export function App() {
     [expectedRomSha1, joinCode, store],
   )
 
+  /**
+   * 打开内置免费游戏。
+   *
+   * 这是"没有 ROM 也能开一局"的唯一合法入口：作品都是可再分发的开源游戏（见 games/catalog.ts），
+   * 联机时双方用同一份内置文件，指纹天然一致 —— 受邀方**不需要任何文件**。
+   */
+  const openGame = useCallback(
+    async (game: HomebrewGame, mode: 'single' | 'netplay' | 'ask' | 'join' = 'ask') => {
+      setError(null)
+      setBusy(true)
+      try {
+        const response = await fetch(game.file)
+        if (!response.ok) throw new Error(`内置游戏加载失败（HTTP ${response.status}）`)
+        const bytes = new Uint8Array(await response.arrayBuffer())
+        const validation = validateRom(bytes)
+        if (!validation.supported) {
+          setError(validation.reason ?? '内置游戏校验失败')
+          return
+        }
+        const sha1 = await computeRomSha1(bytes)
+        if (sha1 !== game.sha1) {
+          // 目录里记录了 sha1：文件被改过就拒绝运行，并保证联机双方的指纹可预期
+          setError(`内置游戏 ${game.title} 校验失败（指纹不匹配），请刷新页面重试`)
+          return
+        }
+        if (mode === 'ask') {
+          setPicked({
+            meta: {
+              sha1,
+              name: game.title,
+              bytes: bytes.byteLength,
+              header: validation.header,
+              addedAt: Date.now(),
+            },
+            bytes,
+            gameId: game.id,
+          })
+          return
+        }
+        setLoaded({ name: game.title, sha1, bytes, gameId: game.id })
+        if (mode === 'netplay') setNetplayRoom('')
+        if (mode === 'join') setNetplayRoom(joinCode)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+      } finally {
+        setBusy(false)
+      }
+    },
+    [joinCode],
+  )
+
+  // 邀请链接带 ?game=（内置免费游戏）：受邀方零点击进入，不需要任何文件
+  useEffect(() => {
+    if (!gameFromUrl || loaded) return
+    const game = findGame(gameFromUrl)
+    if (!game) return
+    void openGame(game, joinCode ? 'join' : 'ask')
+  }, [gameFromUrl, joinCode, loaded, openGame])
+
   const settings = (
     <InputSettings
       open={settingsOpen}
@@ -245,6 +319,7 @@ export function App() {
           coreBuildId={coreBuildId}
           rom={{ name: loaded.name, sha1: loaded.sha1, bytes: loaded.bytes }}
           displayName={displayName(loaded.sha1)}
+          {...(loaded.gameId ? { gameId: loaded.gameId } : {})}
           profile={profile}
           turboHz={turboHz}
           settingsOpen={settingsOpen}
@@ -287,14 +362,25 @@ export function App() {
     return (
       <>
         <RomReady
-          rom={picked}
+          rom={picked.meta}
           onSingle={() => {
-            // 先等 ROM 真正载入再清 picked，避免中间闪一下首页
-            void openStored(picked).then(() => setPicked(null))
+            setLoaded({
+              name: picked.meta.name,
+              sha1: picked.meta.sha1,
+              bytes: picked.bytes,
+              ...(picked.gameId ? { gameId: picked.gameId } : {}),
+            })
+            setPicked(null)
           }}
           onNetplay={() => {
             setNetplayRoom('')
-            void openStored(picked).then(() => setPicked(null))
+            setLoaded({
+              name: picked.meta.name,
+              sha1: picked.meta.sha1,
+              bytes: picked.bytes,
+              ...(picked.gameId ? { gameId: picked.gameId } : {}),
+            })
+            setPicked(null)
           }}
           onBack={() => {
             setPicked(null)
@@ -330,6 +416,8 @@ export function App() {
   return (
     <>
       <Home
+        games={HOMEBREW_GAMES}
+        onPlayGame={(game, mode) => void openGame(game, mode)}
         library={library}
         expectedSha1={expectedRomSha1}
         busy={busy}

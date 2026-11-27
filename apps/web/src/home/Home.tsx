@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
 import { SHOW_TEST_TOOLS } from '../dev/env.ts'
-import { LoadingTestRom } from '../dev/LoadingTestRom.tsx'
+import type { HomebrewGame } from '../games/catalog.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 
 export interface HomeProps {
+  /** 内置免费游戏（零准备即可开玩，也是唯一能让"没有 ROM 的人"进来的入口） */
+  games: HomebrewGame[]
+  onPlayGame(game: HomebrewGame, mode: 'single' | 'netplay' | 'ask'): void
   library: StoredRomMeta[]
   /** 邀请链接里要求的 ROM 指纹（受邀方进来时用于标注） */
   expectedSha1: string
@@ -114,6 +117,53 @@ export function Home(props: HomeProps) {
         </div>
       </header>
 
+      <section className="home-intro">
+        <p className="eyebrow">NES · 浏览器内运行 · 无需安装</p>
+        <h1>
+          选一个游戏，
+          <em>开一局</em>。
+        </h1>
+      </section>
+
+      <section className="free-games" data-testid="free-games">
+        <div className="quickstart-head">
+          <h2>免费游戏</h2>
+          <span className="count">无需任何文件</span>
+        </div>
+        <ul>
+          {props.games.map((game) => (
+            <li className="game-card" key={game.id} data-testid={`game-${game.id}`}>
+              <span className="game-info">
+                <strong>{game.title}</strong>
+                <span>
+                  {game.author}
+                  {game.players === 2 && <em className="game-badge">双人</em>}
+                </span>
+                <span className="game-blurb">{game.blurb}</span>
+              </span>
+              <span className="game-actions">
+                <button
+                  type="button"
+                  className="btn-go"
+                  onClick={() => props.onPlayGame(game, 'single')}
+                  data-testid={`play-game-${game.id}`}
+                >
+                  立即游玩
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => props.onPlayGame(game, 'netplay')}
+                  data-testid={`netplay-game-${game.id}`}
+                >
+                  邀请联机
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       {hasLibrary ? (
         <section className="home-list">
           <div className="quickstart" data-testid="library">
@@ -203,15 +253,10 @@ export function Home(props: HomeProps) {
           </div>
         </section>
       ) : (
-        <section className="home-hero">
-          <p className="eyebrow">NES · 浏览器内运行 · 无需安装</p>
-          <h1>
-            拖入你的 ROM，
-            <br />
-            <em>一局就开</em>。
-          </h1>
-          <p className="lede">
-            游戏文件只在你的浏览器里解析，<strong>永不上传</strong>。支持单人与邀请联机。
+        <section className="home-swap home-own-rom" data-testid="own-rom">
+          <span className="home-swap-label">想玩自己的 ROM？</span>
+          <p className="note">
+            拖入你自己的 .nes 文件即可，也可以和朋友联机 —— 文件只在本机解析，<strong>永不上传</strong>。
           </p>
           {dropzone}
         </section>
@@ -227,7 +272,19 @@ export function Home(props: HomeProps) {
       {SHOW_TEST_TOOLS && (
         <div className="dev-tools">
           <span className="dev-tools-label">开发</span>
-          <LoadingTestRom disabled={props.busy} onLoad={(file) => props.onPick(file)} />
+          <button
+            type="button"
+            className="link"
+            // 保留原 testid：e2e 与截图工具用它进入"选完 ROM"的流程
+            data-testid="load-test-rom"
+            disabled={props.busy}
+            onClick={() => {
+              const game = props.games[0]
+              if (game) props.onPlayGame(game, 'ask')
+            }}
+          >
+            试玩内置游戏（{props.games[0]?.title ?? '无'}）
+          </button>
           <span className="dev-tools-meta" data-testid="build-meta">
             内核 {props.coreId}
           </span>

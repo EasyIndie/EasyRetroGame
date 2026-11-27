@@ -122,3 +122,33 @@ describe('input · 键盘布局', () => {
     expect(state.bits()).toBe(encodeButtons(['b']))
   })
 })
+
+describe('input · 极短按键不会丢', () => {
+  it('按下后立刻抬起，仍会生效一帧（之后保持松开）', () => {
+    const state = new KeyboardState(DEFAULT_PROFILE)
+    state.down('KeyI')
+    state.up('KeyI')
+    // 第一次采样：这一帧必须看到按下
+    expect(state.bits()).toBe(encodeButtons(['start']))
+    // 之后立刻恢复松开，不能粘键
+    expect(state.bits()).toBe(0)
+    expect(state.bits()).toBe(0)
+  })
+
+  it('正常按住时不会被粘性逻辑影响', () => {
+    const state = new KeyboardState(DEFAULT_PROFILE)
+    state.down('KeyJ')
+    expect(state.bits()).toBe(encodeButtons(['b']))
+    expect(state.bits()).toBe(encodeButtons(['b']))
+    state.up('KeyJ')
+    expect(state.bits()).toBe(0)
+  })
+
+  it('reset 会清掉粘性状态（失焦时不残留按键）', () => {
+    const state = new KeyboardState(DEFAULT_PROFILE)
+    state.down('KeyJ')
+    state.up('KeyJ')
+    state.reset()
+    expect(state.bits()).toBe(0)
+  })
+})

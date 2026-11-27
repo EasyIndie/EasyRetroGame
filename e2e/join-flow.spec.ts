@@ -1,4 +1,8 @@
+import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
+
+/** 仓库自带的免费游戏（内容合法、可复现），用来扮演"用户自己的 ROM" */
+const SNAKE_ROM = resolve(import.meta.dirname, '../apps/web/public/games/snake.nes')
 
 /**
  * "受邀者不想手动找 ROM"的体验验证。
@@ -11,9 +15,10 @@ test.describe('邀请链接 · ROM 解析', () => {
   test('本机已有同一份 ROM 时，打开邀请链接零点击进大厅', async ({ context }) => {
     const host = await context.newPage()
     await host.goto('/?core=mock&transport=broadcast')
-    await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('ready-back').click()
-    await host.getByTestId('landing-netplay').click()
+    // 走真实路径：上传文件（会进 IndexedDB）→ 准备就绪页直接选"邀请联机"
+    await host.setInputFiles('[data-testid=rom-input]', SNAKE_ROM)
+    await expect(host.getByTestId('rom-ready')).toBeVisible()
+    await host.getByTestId('ready-netplay').click()
     await host.getByTestId('lobby-create').click()
     await expect(host.getByTestId('lobby-invite')).toHaveValue(/rom=[0-9a-f]{40}/)
     const invite = await host.getByTestId('lobby-invite').inputValue()

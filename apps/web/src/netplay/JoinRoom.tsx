@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
 import { LoadingTestRom } from '../dev/LoadingTestRom.tsx'
+import { SHOW_TEST_TOOLS } from '../dev/env.ts'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 
 export interface JoinRoomProps {
@@ -113,7 +114,9 @@ export function JoinRoom(props: JoinRoomProps) {
                     onChange={(event) => takeFiles(event.target.files)}
                   />
                 </label>
-                <LoadingTestRom disabled={props.busy} onLoad={(file) => props.onPick(file)} />
+                {SHOW_TEST_TOOLS && (
+                  <LoadingTestRom disabled={props.busy} onLoad={(file) => props.onPick(file)} />
+                )}
               </div>
             </section>
 

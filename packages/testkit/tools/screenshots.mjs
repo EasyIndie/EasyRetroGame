@@ -110,8 +110,8 @@ for (const viewport of VIEWPORTS) {
   await page.screenshot({ path: homeLibrary, fullPage: true })
   written.push(homeLibrary)
 
-  // 8. 联机大厅（建房后）
-  await page.getByTestId('landing-netplay').click()
+  // 8. 联机大厅（用内置双人游戏发起，无需任何 ROM 文件）
+  await page.getByTestId('netplay-game-table-tennis').click()
   await page.waitForTimeout(200)
   const lobbyIdle = join(OUT, `${tag}-08-lobby-idle.png`)
   await page.screenshot({ path: lobbyIdle })
