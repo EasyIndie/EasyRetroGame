@@ -3,6 +3,7 @@ import type { StoredRomMeta } from '@erg/rom'
 import { SHOW_TEST_TOOLS } from '../dev/env.ts'
 import { LoadingTestRom } from '../dev/LoadingTestRom.tsx'
 import { DevBadge } from '../ui/DevBadge.tsx'
+import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 
 export interface HomeProps {
   library: StoredRomMeta[]
@@ -15,6 +16,8 @@ export interface HomeProps {
   onPick(file: File): void
   onPlay(meta: StoredRomMeta): void
   onNetplay(meta: StoredRomMeta): void
+  onRemove(meta: StoredRomMeta): void
+  onClearLibrary(): void
   onOpenSettings(): void
 }
 
@@ -30,6 +33,12 @@ export interface HomeProps {
  */
 export function Home(props: HomeProps) {
   const [dragging, setDragging] = useState(false)
+  /**
+   * 删除是破坏性操作，但**不能藏起来**：
+   * 本地 ROM 是用户自己的文件，必须能自己清掉（隐私/磁盘）。
+   * 做法是"两次点击确认"而不是弹窗：比 confirm() 轻，也不会打断键盘操作。
+   */
+  const [confirming, setConfirming] = useState<string | null>(null)
   const hasLibrary = props.library.length > 0
 
   const dropzone = (
@@ -93,6 +102,7 @@ export function Home(props: HomeProps) {
           <DevBadge />
         </div>
         <div className="app-bar-actions">
+          <ThemeToggle />
           <button
             type="button"
             className="btn-ghost"
@@ -110,6 +120,21 @@ export function Home(props: HomeProps) {
             <div className="quickstart-head">
               <h2>继续玩</h2>
               <span className="count">{props.library.length}</span>
+              <button
+                type="button"
+                className={`btn-quiet quickstart-clear${confirming === 'clear' ? ' confirm' : ''}`}
+                onClick={() => {
+                  if (confirming === 'clear') {
+                    setConfirming(null)
+                    props.onClearLibrary()
+                    return
+                  }
+                  setConfirming('clear')
+                }}
+                data-testid="clear-library"
+              >
+                {confirming === 'clear' ? '确认清空？' : '清空本机缓存'}
+              </button>
             </div>
             <ul>
               {[...props.library]
@@ -149,6 +174,22 @@ export function Home(props: HomeProps) {
                         data-testid={index === 0 ? 'landing-netplay' : `netplay-${meta.sha1.slice(0, 8)}`}
                       >
                         邀请联机
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn-quiet row-remove${confirming === meta.sha1 ? ' confirm' : ''}`}
+                        onClick={() => {
+                          if (confirming === meta.sha1) {
+                            setConfirming(null)
+                            props.onRemove(meta)
+                            return
+                          }
+                          setConfirming(meta.sha1)
+                        }}
+                        title="从本机移除这份 ROM（不会删除你磁盘上的原文件）"
+                        data-testid={`remove-${meta.sha1.slice(0, 8)}`}
+                      >
+                        {confirming === meta.sha1 ? '确认移除' : '移除'}
                       </button>
                     </span>
                   </li>

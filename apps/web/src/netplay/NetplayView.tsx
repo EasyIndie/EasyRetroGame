@@ -24,6 +24,8 @@ import { createBroadcastTransport } from '@erg/transport-broadcast'
 import { loadEmulator } from '../player/loadCore.ts'
 import { Lobby } from './Lobby.tsx'
 import { DevBadge } from '../ui/DevBadge.tsx'
+import { KeyHints } from '../ui/KeyHints.tsx'
+import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { SHOW_METRICS } from '../dev/env.ts'
 import { useLobby } from './useLobby.ts'
 
@@ -358,6 +360,7 @@ export function NetplayView(props: NetplayViewProps) {
           <span className="chip chip-quiet">联机</span>
         </div>
         <div className="stage-actions">
+          <ThemeToggle />
           <button
             type="button"
             className="btn-ghost"
@@ -376,6 +379,10 @@ export function NetplayView(props: NetplayViewProps) {
         <div className="stage-fit">
           <canvas ref={canvasRef} className="stage-canvas" data-testid="netplay-canvas" />
         </div>
+      </div>
+
+      <div className="stage-hint stage-sync-hint" data-testid="key-hints">
+        <KeyHints profile={props.profile} />
       </div>
 
       <div className="stage-bar stage-bar-bottom stage-sync" data-testid="netplay-sync">

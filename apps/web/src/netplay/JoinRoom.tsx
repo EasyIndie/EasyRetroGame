@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
 import { LoadingTestRom } from '../dev/LoadingTestRom.tsx'
+import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 
 export interface JoinRoomProps {
   roomCode: string
@@ -41,9 +42,12 @@ export function JoinRoom(props: JoinRoomProps) {
   return (
     <main className="landing join-screen" data-testid="join-screen">
       <section className="card join-card">
-        <p className="join-banner" data-testid="join-banner">
-          有人邀请你一起玩 · 房间 <strong>{props.roomCode}</strong>
-        </p>
+        <div className="join-top">
+          <p className="join-banner" data-testid="join-banner">
+            有人邀请你一起玩 · 房间 <strong>{props.roomCode}</strong>
+          </p>
+          <ThemeToggle />
+        </div>
 
         <h1>
           加入这局，<em>先选你的 ROM</em>。

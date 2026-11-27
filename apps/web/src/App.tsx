@@ -286,6 +286,18 @@ export function App() {
           setNetplayRoom('')
           void openStored(meta)
         }}
+        onRemove={(meta) => {
+          void (async () => {
+            await store?.remove(meta.sha1)
+            await refreshLibrary()
+          })()
+        }}
+        onClearLibrary={() => {
+          void (async () => {
+            await store?.clear()
+            await refreshLibrary()
+          })()
+        }}
         onOpenSettings={() => setSettingsOpen(true)}
       />
       {settings}

@@ -25,6 +25,34 @@
   --danger: #ff6b6b;
   --danger-soft: rgb(255 107 107 / 10%);
 
+  /* 控件与容器（分主题；组件里不要写死颜色） */
+  --ctl-1: #1a2029;
+  --ctl-2: #141922;
+  --ctl-hover-1: #202734;
+  --ctl-hover-2: #181e28;
+  --ctl-border: var(--border-strong);
+  --ctl-border-hover: #3b465c;
+  --bar-bg: rgb(13 16 22 / 78%);
+  --chip-bg: rgb(255 255 255 / 4%);
+  --kb-bg: #0a0d12;
+  --keycap-1: #1a1f28;
+  --keycap-2: #14181f;
+  --keycap-border: #262d3a;
+  --keycap-fg: #8a94a6;
+  --keycap-ink: #f4f7ff;
+  --brand-1: #23324a;
+  --brand-2: #171f2c;
+  --cta-warm-1: #ffb455;
+  --cta-warm-2: #e8890c;
+  --cta-go-1: #34b364;
+  --cta-go-2: #168a45;
+  --cta-ink: #0b1a10;
+  --screen-bg: #05070a;
+  --danger-text: #ffb3b3;
+  --warn-text: #f7cd6d;
+  --accent-hover: #86f09c;
+  --accent-text: #93f2a8;
+
   /* 尺寸 */
   --r-sm: 6px;
   --r-md: 10px;
@@ -105,7 +133,7 @@ kbd {
   border: 1px solid var(--border-strong);
   border-bottom-width: 2px;
   border-radius: 5px;
-  background: linear-gradient(180deg, #1b2130, #151a24);
+  background: linear-gradient(180deg, var(--ctl-1), var(--ctl-2));
   color: var(--fg);
   font-size: 11px;
   line-height: 1;
@@ -129,7 +157,7 @@ button {
   padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
-  background: linear-gradient(180deg, #1a2029, #141922);
+  background: linear-gradient(180deg, var(--ctl-1), var(--ctl-2));
   color: var(--fg);
   font: inherit;
   font-size: 13px;
@@ -143,8 +171,8 @@ button {
 }
 
 button:hover:not(:disabled) {
-  border-color: #3b465c;
-  background: linear-gradient(180deg, #202734, #181e28);
+  border-color: var(--ctl-border-hover);
+  background: linear-gradient(180deg, var(--ctl-hover-1), var(--ctl-hover-2));
 }
 
 button:active:not(:disabled) {
@@ -172,7 +200,7 @@ button.primary {
 }
 
 button.primary:hover:not(:disabled) {
-  background: #86f09c;
+  background: var(--accent-hover);
 }
 
 /* 轻量文字按钮 */
@@ -188,7 +216,7 @@ button.ghost {
 
 button.ghost:hover:not(:disabled) {
   background: none;
-  color: #93f2a8;
+  color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -372,7 +400,7 @@ button.ghost:hover:not(:disabled) {
   padding: 0 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
-  background: linear-gradient(180deg, #1a2029, #141922);
+  background: linear-gradient(180deg, var(--ctl-1), var(--ctl-2));
   color: var(--fg);
   font-size: 13px;
   cursor: pointer;
@@ -392,7 +420,7 @@ button.ghost:hover:not(:disabled) {
   border: 1px solid rgb(255 107 107 / 35%);
   border-radius: var(--r-sm);
   background: var(--danger-soft);
-  color: #ffb3b3;
+  color: var(--danger-text);
   font-size: 12.5px;
   line-height: 1.6;
 }
@@ -660,7 +688,7 @@ button.ghost:hover:not(:disabled) {
 }
 
 .screen-overlay .error-text {
-  color: #ffb3b3;
+  color: var(--danger-text);
   max-width: 46ch;
 }
 
@@ -980,7 +1008,7 @@ button.ghost:hover:not(:disabled) {
   border: 1px solid rgb(240 180 41 / 30%);
   border-radius: var(--r-sm);
   background: var(--warn-soft);
-  color: #f7cd6d;
+  color: var(--warn-text);
   font-size: 11.5px;
   line-height: 1.6;
 }
@@ -1113,6 +1141,18 @@ button.ghost:hover:not(:disabled) {
   width: min(560px, 100%);
   display: grid;
   gap: 14px;
+}
+
+.join-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.join-top .join-banner {
+  flex: 1;
+  min-width: 0;
 }
 
 .join-card h1 {
@@ -1280,7 +1320,6 @@ button.ready-on {
   --kb-jump: #b8860b;
   --kb-turbo: #1f6f8b;
   --kb-sys: #6b4ba3;
-  --kb-ink: #f4f7ff;
 }
 
 /* ---------- 悬浮顶栏 / 底坞 ---------- */
@@ -1294,7 +1333,7 @@ button.ready-on {
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-xl);
-  background: rgb(13 16 22 / 78%);
+  background: var(--bar-bg);
   box-shadow: var(--shadow-md);
   backdrop-filter: blur(12px);
 }
@@ -1321,7 +1360,7 @@ button.ready-on {
   width: 26px;
   height: 26px;
   border-radius: 8px;
-  background: linear-gradient(180deg, #23324a, #171f2c);
+  background: linear-gradient(180deg, var(--brand-1), var(--brand-2));
   border: 1px solid var(--border-strong);
   color: var(--accent);
   font-size: 13px;
@@ -1372,20 +1411,21 @@ button,
 
 .btn-play,
 .btn-go {
-  border: 1px solid rgb(255 255 255 / 18%);
-  color: #201503;
+  border: 1px solid rgb(255 255 255 / 16%);
+  /* 白字 + 饱和底：浅色底配深字在按钮尺寸下对比不足，看起来像"被高亮的键"而不是按钮 */
+  color: #fff;
+  text-shadow: 0 1px 1px rgb(0 0 0 / 22%);
   box-shadow:
-    0 6px 18px -10px rgb(255 168 45 / 85%),
-    inset 0 1px 0 rgb(255 255 255 / 35%);
-  background: linear-gradient(180deg, #ffc061, #f0a02c);
+    0 6px 16px -10px rgb(255 168 45 / 95%),
+    inset 0 1px 0 rgb(255 255 255 / 28%);
+  background: linear-gradient(180deg, var(--cta-warm-1), var(--cta-warm-2));
 }
 
 .btn-go {
-  color: #06210f;
   box-shadow:
-    0 6px 18px -10px rgb(110 231 135 / 85%),
-    inset 0 1px 0 rgb(255 255 255 / 30%);
-  background: linear-gradient(180deg, #8ff0a5, #5fd97b);
+    0 6px 16px -10px rgb(52 179 100 / 95%),
+    inset 0 1px 0 rgb(255 255 255 / 26%);
+  background: linear-gradient(180deg, var(--cta-go-1), var(--cta-go-2));
 }
 
 .btn-ghost {
@@ -1432,7 +1472,7 @@ button:disabled,
   padding: 0 9px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: rgb(255 255 255 / 4%);
+  background: var(--chip-bg);
   color: var(--fg-dim);
   font-size: 11px;
   white-space: nowrap;
@@ -1719,7 +1759,7 @@ input[type='file'] {
   min-height: 0;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  background: #05070a;
+  background: var(--screen-bg);
   overflow: hidden;
 }
 
@@ -1749,7 +1789,7 @@ input[type='file'] {
   justify-items: center;
   gap: 12px;
   padding: 24px;
-  background: rgb(5 7 10 / 82%);
+  background: color-mix(in srgb, var(--screen-bg) 84%, transparent);
   text-align: center;
   backdrop-filter: blur(2px);
 }
@@ -1778,6 +1818,21 @@ input[type='file'] {
   gap: 4px;
 }
 
+.stage-hint .hint-off {
+  color: var(--muted);
+}
+
+.stage-hint .hint-off em {
+  font-style: normal;
+  opacity: 0.7;
+}
+
+/* 联机时键位提示单独一行，避免和同步状态条抢位置 */
+.stage-sync-hint {
+  padding: 0 4px;
+  font-size: 11px;
+}
+
 .stage-meta {
   display: flex;
   align-items: center;
@@ -1803,6 +1858,88 @@ input[type='file'] {
   margin: 0;
 }
 
+/* ---------- 亮色主题 ----------
+   游戏画面本身永远是黑的（那是"电视"），所以亮色模式只改"机壳"：
+   页面、卡片、按钮、键帽、文字。切换只改 `data-theme`，组件不需要知道主题。 */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f6f7f9;
+  --bg-elev: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #f2f4f7;
+  --border: #e2e6ee;
+  --border-strong: #cfd6e2;
+  --fg: #131722;
+  --fg-dim: #414b5c;
+  --muted: #6b7686;
+  --accent: #12a150;
+  --accent-ink: #ffffff;
+  --accent-soft: rgb(18 161 80 / 10%);
+  --warn: #b7791f;
+  --warn-soft: rgb(183 121 31 / 12%);
+  --danger: #d92d20;
+  --danger-soft: rgb(217 45 32 / 10%);
+
+  --ctl-1: #ffffff;
+  --ctl-2: #f2f4f7;
+  --ctl-hover-1: #f7f9fb;
+  --ctl-hover-2: #e9edf3;
+  --ctl-border-hover: #b9c2d0;
+  --bar-bg: rgb(255 255 255 / 82%);
+  --chip-bg: rgb(19 23 34 / 4%);
+  --kb-bg: #f2f4f7;
+  --keycap-1: #ffffff;
+  --keycap-2: #eef1f5;
+  --keycap-border: #d7dde7;
+  --keycap-fg: #6b7686;
+  --keycap-ink: #ffffff;
+  --brand-1: #e6f6ec;
+  --brand-2: #d3eede;
+  --cta-warm-1: #f59e0b;
+  --cta-warm-2: #d97706;
+  --cta-go-1: #17a34a;
+  --cta-go-2: #0f7a37;
+  --screen-bg: #05070a;
+  --danger-text: #b42318;
+  --warn-text: #92400e;
+  --accent-hover: #0e8c45;
+  --accent-text: #0b7a3c;
+
+  --shadow-sm: 0 1px 2px rgb(16 24 40 / 6%);
+  --shadow-md: 0 10px 28px -16px rgb(16 24 40 / 28%);
+
+  /* 键帽功能色在亮底上要更深一档，白字才够清晰 */
+  --kb-move: #a16207;
+  --kb-fire: #b42318;
+  --kb-jump: #b45309;
+  --kb-turbo: #0e7490;
+  --kb-sys: #6d28d9;
+}
+
+:root[data-theme='light'] body {
+  background: radial-gradient(1000px 480px at 50% -10%, rgb(18 161 80 / 8%), transparent 62%), var(--bg);
+}
+
+:root[data-theme='light'] kbd {
+  border-color: var(--keycap-border);
+  background: linear-gradient(180deg, var(--keycap-1), var(--keycap-2));
+  color: var(--fg);
+}
+
+:root[data-theme='light'] .app-bar,
+:root[data-theme='light'] .stage-bar {
+  box-shadow: 0 8px 22px -18px rgb(16 24 40 / 45%);
+}
+
+:root[data-theme='light'] .stage-screen {
+  border-color: var(--border-strong);
+}
+
+:root[data-theme='light'] .brand-mark {
+  color: #0b7a3c;
+}
+
 /* ---------- 键位图 ---------- */
 
 .kbmap {
@@ -1811,7 +1948,7 @@ input[type='file'] {
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  background: #0a0d12;
+  background: var(--kb-bg);
   overflow-x: auto;
 }
 
@@ -1842,11 +1979,11 @@ input[type='file'] {
   min-width: 22px;
   height: 40px;
   padding: 2px 3px;
-  border: 1px solid #262d3a;
+  border: 1px solid var(--keycap-border);
   border-bottom-width: 2px;
   border-radius: 7px;
-  background: linear-gradient(180deg, #1a1f28, #14181f);
-  color: #7f8a9c;
+  background: var(--keycap-1);
+  color: var(--keycap-fg);
   font-size: 10px;
   line-height: 1.1;
   overflow: hidden;
@@ -1865,35 +2002,36 @@ input[type='file'] {
 .keycap-fn {
   font-size: 9px;
   font-weight: 700;
-  color: var(--kb-ink);
+  color: var(--keycap-ink);
   opacity: 0.92;
   white-space: nowrap;
 }
 
 .keycap.is-bound {
-  border-color: rgb(255 255 255 / 16%);
-  color: #fff;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
+  border-color: color-mix(in srgb, var(--keycap-ink) 22%, transparent);
+  color: var(--keycap-ink);
+  text-shadow: 0 1px 1px rgb(0 0 0 / 30%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
 }
 
 .keycap.is-bound.kb-move {
-  background: linear-gradient(180deg, #bd8a20, #8e6512);
+  background: var(--kb-move);
 }
 
 .keycap.is-bound.kb-fire {
-  background: linear-gradient(180deg, #bf4444, #8e2f2f);
+  background: var(--kb-fire);
 }
 
 .keycap.is-bound.kb-jump {
-  background: linear-gradient(180deg, #cf9a12, #9b7109);
+  background: var(--kb-jump);
 }
 
 .keycap.is-bound.kb-turbo {
-  background: linear-gradient(180deg, #2784a2, #175a70);
+  background: var(--kb-turbo);
 }
 
 .keycap.is-bound.kb-sys {
-  background: linear-gradient(180deg, #7b56b8, #54367f);
+  background: var(--kb-sys);
 }
 
 .kbmap-legend {
@@ -1983,7 +2121,8 @@ input[type='file'] {
     padding: 8px 8px 10px;
   }
 
-  .stage-hint span:nth-child(n + 3) {
+  /* 手机底栏放不下五组：保留移动/射击/跳跃，隐藏连发与开始 */
+  .stage-hint span:nth-child(n + 4) {
     display: none;
   }
 
@@ -2075,4 +2214,48 @@ input[type='file'] {
   font-size: 10.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+/* 删除/清空：默认低调，确认态变红（两次点击，避免误删） */
+.quickstart-clear {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.row-remove {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+button.confirm {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+button.confirm:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* 主题切换按钮：图标 + 文字（窄屏只留图标） */
+.theme-toggle {
+  gap: 5px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+@media (width <= 720px) {
+  .theme-toggle-label {
+    display: none;
+  }
+
+  .quickstart-clear {
+    font-size: 10.5px;
+  }
 }

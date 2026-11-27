@@ -158,7 +158,9 @@ function Key({ keyDef, profile }: { keyDef: KeyDef; profile: InputProfile }) {
   return (
     <span
       className={`keycap${fn ? ` is-bound ${fn.className}` : ''}`}
-      style={{ flexGrow: keyDef.size ?? 1 }}
+      // 只有"加宽键"（Backspace/Tab/Space…）才需要内联 flexGrow；
+      // 全部内联会让下方"方向键"那一排的 38px 固定宽度失效（被 flex-grow 撑开）。
+      style={keyDef.size && keyDef.size !== 1 ? { flexGrow: keyDef.size } : undefined}
       title={fn ? `${displayName(keyDef.code)} = ${fn.label}` : displayName(keyDef.code)}
     >
       <span className="keycap-name">{displayName(keyDef.code)}</span>

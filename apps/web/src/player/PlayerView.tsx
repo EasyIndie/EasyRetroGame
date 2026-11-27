@@ -3,6 +3,8 @@ import type { InputProfile, KeyboardPort, PlayerCount } from '@erg/input'
 import { usePlayer } from './usePlayer.ts'
 import { Hud } from './Hud.tsx'
 import { DevBadge } from '../ui/DevBadge.tsx'
+import { KeyHints } from '../ui/KeyHints.tsx'
+import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { SHOW_METRICS, SHOW_TEST_TOOLS } from '../dev/env.ts'
 
 export interface PlayerViewProps {
@@ -55,6 +57,7 @@ export function PlayerView(props: PlayerViewProps) {
           <strong title={romName}>{romName}</strong>
         </div>
         <div className="stage-actions">
+          <ThemeToggle />
           {paused ? (
             <button type="button" className="btn-go" onClick={player.resume} data-testid="resume-top">
               继续
@@ -134,20 +137,8 @@ export function PlayerView(props: PlayerViewProps) {
       </div>
 
       <div className="stage-bar stage-bar-bottom">
-        <div className="stage-hint">
-          <span>
-            <kbd>W</kbd>
-            <kbd>A</kbd>
-            <kbd>S</kbd>
-            <kbd>D</kbd> 移动
-          </span>
-          <span>
-            <kbd>J</kbd> 射击 <kbd>K</kbd> 跳跃
-          </span>
-          <span>
-            <kbd>L</kbd>
-            <kbd>;</kbd> 连发
-          </span>
+        <div className="stage-hint" data-testid="key-hints">
+          <KeyHints profile={props.profile} />
         </div>
         <div className="stage-meta">
           {SHOW_METRICS && (

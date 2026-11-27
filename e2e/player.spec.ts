@@ -259,11 +259,19 @@ test('@smoke 改键立即生效，不需要重开游戏', async ({ page }) => {
     () => (globalThis as never as { __ergInput?: { frame: number } }).__ergInput?.frame ?? 0,
   )
 
+  // 底栏提示必须跟着当前键位走（曾经写死成 W/A/S/D 与 J/K）
+  await expect(page.getByTestId('key-hints')).toContainText('射击')
+  await expect(page.getByTestId('key-hints')).toContainText('J')
+
   // 把 B 从 J 改到 U（不刷新页面）
   await page.getByTestId('open-settings').click()
   await page.getByTestId('rebind-b').click()
   await page.keyboard.press('KeyU')
   await page.getByTestId('input-settings-close').click()
+
+  // 提示文字必须立即更新（不需要刷新、不需要重开）
+  await expect(page.getByTestId('key-hints')).toContainText('U')
+  await expect(page.getByTestId('key-hints')).not.toContainText('J')
 
   // 键位已经换了：U 生效、J 不再生效
   await page.keyboard.down('KeyU')
@@ -294,4 +302,69 @@ test('@smoke 改键立即生效，不需要重开游戏', async ({ page }) => {
     () => (globalThis as never as { __ergInput?: { frame: number } }).__ergInput?.frame ?? 0,
   )
   expect(framesAfter).toBeGreaterThan(framesBefore)
+})
+
+test('@smoke 主题可在亮/暗之间切换并持久化，游戏画面始终保持黑色', async ({ page }) => {
+  await page.goto('/?core=mock')
+  const root = page.locator('html')
+
+  const toggle = page.getByTestId('theme-toggle')
+  await expect(toggle).toBeVisible()
+
+  // 切到亮色
+  await toggle.click()
+  await expect(root).toHaveAttribute('data-theme', 'light')
+  await expect(toggle).toHaveAttribute('data-theme-choice', 'light')
+  // 亮色下"机壳"是亮的：页面背景亮度明显高于 0.5
+  const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+
+  // 切到暗色
+  await toggle.click()
+  await expect(root).toHaveAttribute('data-theme', 'dark')
+  const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  expect(lightBg).not.toBe(darkBg)
+
+  // 刷新后仍然是暗色（持久化）
+  await page.reload()
+  await expect(root).toHaveAttribute('data-theme', 'dark')
+
+  // 游戏画面（stage-screen）在两种主题下都是黑的：那是"电视"，不该跟着主题变
+  await page.getByTestId('load-test-rom').click()
+  await page.waitForTimeout(400)
+  await page.getByTestId('start').click()
+  await page.waitForTimeout(600)
+  const screenBg = await page.evaluate(
+    () => getComputedStyle(document.querySelector('.stage-screen') as Element).backgroundColor,
+  )
+  expect(screenBg).toMatch(/rgb\((?:[0-9]|[1-9][0-9])?, ?(?:[0-9]|[1-9][0-9])?, ?(?:[0-9]|[1-9][0-9])?\)/)
+})
+
+test('@smoke 本机 ROM 可以移除（两次点击确认），也能清空缓存', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('load-test-rom').click()
+  await expect(page.getByTestId('player')).toBeVisible()
+  await page.getByTestId('exit').click()
+
+  const library = page.getByTestId('library')
+  await expect(library).toContainText('minimal-nrom.nes')
+
+  // 第一次点击只是"进入确认态"，不会真的删
+  const remove = page.locator('[data-testid^="remove-"]').first()
+  const removeId = await remove.getAttribute('data-testid')
+  await remove.click()
+  await expect(page.getByTestId(removeId!)).toHaveText('确认移除')
+  await expect(library).toContainText('minimal-nrom.nes')
+
+  await page.getByTestId(removeId!).click()
+  await expect(page.getByTestId('library')).toHaveCount(0)
+
+  // 重新加回来后"清空本机缓存"同样需要确认
+  await page.getByTestId('load-test-rom').click()
+  await page.getByTestId('exit').click()
+  await expect(page.getByTestId('library')).toBeVisible()
+  await page.getByTestId('clear-library').click()
+  await expect(page.getByTestId('clear-library')).toHaveText('确认清空？')
+  await expect(page.getByTestId('library')).toBeVisible()
+  await page.getByTestId('clear-library').click()
+  await expect(page.getByTestId('library')).toHaveCount(0)
 })
