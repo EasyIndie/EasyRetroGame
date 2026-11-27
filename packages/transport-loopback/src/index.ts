@@ -4,11 +4,11 @@
  */
 import type { Transport } from '@erg/netplay'
 
-type Handler = (payload: Uint8Array) => void
+type Handler = (payload: string) => void
 
 interface Endpoint {
   transport: Transport
-  deliver(payload: Uint8Array): void
+  deliver(payload: string): void
 }
 
 function createEndpoint(kind: string): Endpoint {

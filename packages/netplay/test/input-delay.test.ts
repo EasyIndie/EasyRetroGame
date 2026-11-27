@@ -1,23 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { computeInputDelay } from '../src/index.ts'
+import { MAX_INPUT_DELAY, MIN_INPUT_DELAY, recommendInputDelay } from '../src/lockstep.ts'
 
-const frameMs = 1000 / 60.0988
-
-describe('computeInputDelay', () => {
-  it('同城（RTT 10ms，无抖动）压到下限 2 帧', () => {
-    expect(computeInputDelay({ rttMs: 10, jitterMs: 0, frameMs })).toBe(2)
+describe('recommendInputDelay', () => {
+  it('同城（RTT 10ms，无抖动）压到下限', () => {
+    expect(recommendInputDelay({ rttMs: 10 })).toBe(MIN_INPUT_DELAY)
   })
 
-  it('跨城（RTT 60ms，抖动 10ms）取 4 帧', () => {
-    // (30 + 20) / 16.6396 = 3.005 -> ceil = 4（向上取整是为了覆盖抖动尾部）
-    expect(computeInputDelay({ rttMs: 60, jitterMs: 10, frameMs })).toBe(4)
+  it('跨城（RTT 60ms，抖动 10ms）= ceil((30+20)/16.7) = 3 帧', () => {
+    // 单程 30ms ≈ 1.8 帧，加 2σ 抖动 20ms ≈ 1.2 帧 → 3 帧刚好覆盖
+    expect(recommendInputDelay({ rttMs: 60, jitterMs: 10 })).toBe(3)
   })
 
-  it('高抖动会被抬高，但不超过 12 帧上限', () => {
-    expect(computeInputDelay({ rttMs: 200, jitterMs: 60, frameMs })).toBe(12)
+  it('高抖动会被抬高，但不超过上限', () => {
+    expect(recommendInputDelay({ rttMs: 200, jitterMs: 60 })).toBe(MAX_INPUT_DELAY)
   })
 
-  it('非法帧长直接报错，而不是悄悄返回默认值', () => {
-    expect(() => computeInputDelay({ rttMs: 10, jitterMs: 0, frameMs: 0 })).toThrow()
+  it('抖动越大延迟越大（单调）', () => {
+    const base = recommendInputDelay({ rttMs: 40, jitterMs: 0 })
+    const jittery = recommendInputDelay({ rttMs: 40, jitterMs: 30 })
+    expect(jittery).toBeGreaterThanOrEqual(base)
+  })
+
+  it('极低 RTT 也不会低于下限（否则抖动即卡帧）', () => {
+    expect(recommendInputDelay({ rttMs: 0, jitterMs: 0 })).toBe(MIN_INPUT_DELAY)
   })
 })

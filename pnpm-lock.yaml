@@ -275,7 +275,15 @@ importers:
 
   packages/input: {}
 
-  packages/netplay: {}
+  packages/netplay:
+    dependencies:
+      '@erg/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+    devDependencies:
+      '@erg/testkit':
+        specifier: workspace:*
+        version: link:../testkit
 
   packages/protocol: {}
 

@@ -10,5 +10,12 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@erg/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@erg/testkit": "workspace:*",
+    "@erg/protocol": "workspace:*"
   }
 }

@@ -4,19 +4,19 @@ import { createLoopbackPair } from '../src/index.ts'
 describe('loopback transport', () => {
   it('a 发出的消息同步到达 b，且顺序保持', () => {
     const { a, b } = createLoopbackPair()
-    const received: number[][] = []
-    b.onMessage((payload) => received.push(Array.from(payload)))
-    a.send(new Uint8Array([1, 2, 3]))
-    a.send(new Uint8Array([4]))
-    expect(received).toEqual([[1, 2, 3], [4]])
+    const received: string[] = []
+    b.onMessage((payload) => received.push(payload))
+    a.send('one')
+    a.send('two')
+    expect(received).toEqual(['one', 'two'])
   })
 
   it('双向独立', () => {
     const { a, b } = createLoopbackPair()
-    const atA: number[][] = []
-    a.onMessage((payload) => atA.push(Array.from(payload)))
-    b.send(new Uint8Array([9]))
-    expect(atA).toEqual([[9]])
+    const atA: string[] = []
+    a.onMessage((payload) => atA.push(payload))
+    b.send('back')
+    expect(atA).toEqual(['back'])
   })
 
   it('退订后不再收到消息', () => {
@@ -25,9 +25,9 @@ describe('loopback transport', () => {
     const off = b.onMessage(() => {
       count += 1
     })
-    a.send(new Uint8Array([1]))
+    a.send('1')
     off()
-    a.send(new Uint8Array([2]))
+    a.send('2')
     expect(count).toBe(1)
   })
 
@@ -38,7 +38,7 @@ describe('loopback transport', () => {
       count += 1
     })
     b.close()
-    expect(() => a.send(new Uint8Array([1]))).not.toThrow()
+    expect(() => a.send('x')).not.toThrow()
     expect(count).toBe(0)
   })
 })
