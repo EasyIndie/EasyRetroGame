@@ -5,6 +5,7 @@
  * worklet 里只有几十行"搬运"代码。
  */
 import { AudioRingBuffer, StreamResampler, int16ToFloat32, padWithSilence } from './audio-buffer.ts'
+import { planAudioTick } from './audio-plan.ts'
 
 export interface AudioPlayerStats {
   level: number
@@ -42,6 +43,13 @@ export interface AudioPlayerStats {
 }
 
 export interface AudioPlayerOptions {
+  ratioClamp?: number
+  ratioClampStarved?: number
+  ratioSlewPerTick?: number
+  ratioGain?: number
+  ringTargetVideoFrames?: number
+  ringLimitVideoFrames?: number
+  queueTrimFactor?: number
   sampleRate: number
   /** 目标水位（以音频帧计）；默认 2 个视频帧的音频量（≈33ms） */
   targetLevelFrames?: number
@@ -78,13 +86,10 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
 
   const context = new AudioContextCtor({ sampleRate: options.sampleRate, latencyHint: 'interactive' })
   const videoFps = options.videoFps ?? 60
-  // 目标水位是"音画偏差"与"抗抖动"的折中：
-  //   2 帧(33ms) 更同步，但 rAF 抖动时容易 underrun；
-  //   3 帧(50ms) 稳定，且仍在多数人可察觉阈值附近。
-  // 实测发现"欠载补偿一次推 2 倍"会导致积分饱和（队列 1600↔11000 振荡、每 50ms 丢一次），
-  // 因此改为**恒定量投递 + 只在上限处丢弃**的简单控制。
+  // 目标队列水位（帧）。3 帧 ≈ 50ms：在"音画偏差"与"抗 rAF 抖动"之间取平衡。
+  // 决策（何时调 ratio、何时丢、丢多少）全部在 audio-plan.ts 的 planAudioTick 里，
+  // 由 packages/testkit/tools/audio-sim.mjs 用虚拟设备仿真验证并调参。
   const targetLevelFrames = options.targetLevelFrames ?? Math.round((options.sampleRate / videoFps) * 3)
-  // 上限按目标水位的倍数算（而不是绝对值 8 帧），避免"目标 3 帧上限 8 帧"这种过宽的组合
 
   // 默认走站点根路径下的静态资源（由 scripts/sync-worklet.mjs 从本包同步过去）。
   // 反面教材：`new URL('./audio-worklet.js', import.meta.url)` 在 dev 下会被 SPA fallback
@@ -130,38 +135,15 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
   let workletUnderruns = 0
   /** 音频线程自测的队列深度（仅用于 HUD 显示） */
   let workletQueuedFrames = 0
-  /**
-   * 实测模拟帧率（EMA）。
-   *
-   * 为什么必须有它：rAF 的实际频率常常不是精确 60Hz（实测 60.7），
-   * 而内核每帧固定产出 sampleRate/videoFps 个采样。于是
-   *   产出速率 = 实测fps × (sampleRate / videoFps)
-   * 当实测 fps > videoFps 时，产出就快于设备消费（48000/s），队列必然堆到上限被丢弃。
-   * 之前只用 ±0.2% 的速率修正，覆盖不了 1%+ 的时钟偏差。
-   * 现在按 videoFps / 实测fps 精确重采样，把"多产出的"直接从采样数上压掉。
-   */
-  let measuredFps = videoFps
-  /**
-   * 重采样比例（输出/输入）。**必须稳定**：
-   * 人耳对 5% 的音调变化极其敏感，"有时变调"就是 ratio 在 1.07↔0.94 之间摆动造成的。
-   * 因此这里用"长期平均帧率"（自播放开始累计），并钳制在 ±2%、每 2 秒最多更新一次。
-   * 真实偏差只来自 rAF 频率略偏离标称帧率（实测 60.7 vs 60，约 1.2%），所以 ±2% 足够。
-   */
+  const samplesPerFrame = options.sampleRate / videoFps
   let ratio = 1
-  let ratioUpdatedAt = 0
+  let ratioUpdatedAtMs = 0
   let totalFramesEmulated = 0
   let totalElapsedMs = 0
   let playbackStartedAt = 0
   /** 按墙钟累积"应推送但还没推"的输出帧数 */
   let framesDue = 0
   let lastPumpMs = 0
-  /**
-   * 帧率测量用**固定窗口（1 秒）**，而不是逐帧 EMA。
-   * rAF 的单帧间隔抖动很大（14~20ms），逐帧 EMA 会让 measuredFps 在 59~62 之间乱跳，
-   * 进而让重采样比例跟着摆动 —— 反而制造漂移。1 秒窗口的计数是稳定的。
-   */
-  let windowFrames = 0
-  let windowStartMs = 0
   node.port.onmessage = (event: MessageEvent) => {
     const data = event.data as {
       type?: string
@@ -213,88 +195,85 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       if (playbackStartedAt === 0) playbackStartedAt = nowMs
       totalFramesEmulated += framesEmulated
       totalElapsedMs = nowMs - playbackStartedAt
-      // 每 2 秒重算一次，且钳制在 ±2%：避免比例抖动被听成"变调"
-      if (nowMs - ratioUpdatedAt >= 2000 && totalElapsedMs > 1500) {
-        const avgFps = (totalFramesEmulated * 1000) / totalElapsedMs
-        if (avgFps > 1 && avgFps < 1000) {
-          measuredFps = avgFps
-          const target = Math.min(1.02, Math.max(0.98, videoFps / avgFps))
-          // 每次更新最多变化 0.2%（≈每秒 0.1%）：这样音调是"极缓慢地滑"而不是"跳"，
-          // 人耳对缓慢的 0.1%/s 完全无感，对 1% 的突变很敏感。
-          const delta = Math.min(0.002, Math.max(-0.002, target - ratio))
-          ratio = Math.min(1.02, Math.max(0.98, ratio + delta))
-        }
-        ratioUpdatedAt = nowMs
+
+      // 决策逻辑全部在 audio-plan.ts 的纯函数里（可被 audio-sim 仿真覆盖），
+      // 这里只负责把 plan 应用到真实缓冲/节点上。
+      const plan = planAudioTick({
+        dtMs,
+        sampleRate: options.sampleRate,
+        framesEmulated,
+        samplesPerFrame,
+        ringLevel: ring.level,
+        ratio,
+        targetQueueFrames: targetLevelFrames,
+        queueFrames: workletQueuedFrames,
+        framesDue,
+        totalFramesEmulated,
+        totalElapsedMs,
+        ratioUpdatedAtMs,
+        nowMs,
+        videoFps,
+        ...(options.ratioClamp !== undefined ? { ratioClamp: options.ratioClamp } : {}),
+        ...(options.ratioClampStarved !== undefined ? { ratioClampStarved: options.ratioClampStarved } : {}),
+        ...(options.ratioSlewPerTick !== undefined ? { ratioSlewPerTick: options.ratioSlewPerTick } : {}),
+        ...(options.ratioGain !== undefined ? { ratioGain: options.ratioGain } : {}),
+        ...(options.ringTargetVideoFrames !== undefined
+          ? { ringTargetVideoFrames: options.ringTargetVideoFrames }
+          : {}),
+        ...(options.ringLimitVideoFrames !== undefined
+          ? { ringLimitVideoFrames: options.ringLimitVideoFrames }
+          : {}),
+        ...(options.queueTrimFactor !== undefined ? { queueTrimFactor: options.queueTrimFactor } : {}),
+      })
+
+      framesDue = plan.framesDue
+      if (plan.ratioUpdated) {
+        ratio = plan.ratio
+        ratioUpdatedAtMs = nowMs
       }
-
-      if (windowStartMs === 0) windowStartMs = nowMs
-      windowFrames += framesEmulated
-      if (nowMs - windowStartMs >= 1000) {
-        const fps = (windowFrames * 1000) / (nowMs - windowStartMs)
-        if (fps > 1 && fps < 1000) measuredFps = fps
-        windowFrames = 0
-        windowStartMs = nowMs
-      }
-      stats.measuredFps = measuredFps
-
-      // 环形缓冲水位（本地精确值）：这是唯一用于控制的"队列"
-      // 小步丢弃：阈值 10 帧（≈167ms），每次只丢回到 8 帧（≈33ms 一小口）。
-      // 一次丢几百毫秒会听成"抽一下"，小步多丢几次则几乎无感。
-      const frameSamples = Math.round(options.sampleRate / videoFps)
-      if (ring.level > frameSamples * 10) {
-        const drop = ring.level - frameSamples * 8
-        ring.drain(drop)
-        stats.droppedFrames += drop
-      }
-      stats.level = ring.level
-      const queuedEstimate = Math.max(0, workletQueuedFrames)
-      stats.outputLatencyMs = (() => {
-        const base = ((context.baseLatency ?? 0) + (context.outputLatency ?? 0)) * 1000
-        return Number.isFinite(base) ? base : 0
-      })()
-      stats.queueLatencyMs = (queuedEstimate / options.sampleRate) * 1000
-      stats.totalLatencyMs = stats.queueLatencyMs + stats.outputLatencyMs
-
-      // ── 核心：把"内核产出的采样率"重采样到"设备采样率"，并按墙钟定量推送 ──
-      //
-      // 为什么必须这样做（三版都踩过）：
-      //   · 内核每帧固定产出 sampleRate/videoFps 个采样，但真实模拟帧率是 60~68fps 之间抖动，
-      //     于是内容速率 ≈ 48,000~54,000/s，而设备恒定消费 48,000/s。
-      //   · 直接推内容 → 队列一路涨到上限 → 每帧丢一点 → 沙沙声。
-      //   · 按墙钟推但不足补静音 → 模拟偏慢时每秒 7% 是静音 → 断续声。
-      // 正确解：ratio = 内容速率 / 设备速率 的倒数，即 videoFps / 实测fps。
-      //   每个 tick 只为"墙钟经过的时间"产出 48,000×dt 个输出采样，
-      //   为此消费 inputFrames = 输出量 / ratio 个输入采样（重采样器负责插值，音调微变但连续）。
-      //   这样输出速率严格等于消费速率 → 队列恒定；内容不丢不补 → 没有沙沙/断续。
-      framesDue += (options.sampleRate * dtMs) / 1000
-      const due = Math.floor(framesDue)
-      if (due <= 0) return
-      framesDue -= due
-
       stats.rate = ratio
       stats.sampleRateRatio = ratio
-      const inputNeeded = Math.max(1, Math.round(due / ratio))
+      stats.measuredFps = totalElapsedMs > 0 ? (totalFramesEmulated * 1000) / totalElapsedMs : videoFps
 
-      const available = ring.level
-      const take = Math.min(inputNeeded, available)
-      if (take < inputNeeded) stats.shortages += 1 // 内核产出跟不上（机器太慢），会补一小段静音
+      if (plan.ringDrop > 0) {
+        ring.drain(plan.ringDrop)
+        stats.droppedFrames += plan.ringDrop
+      }
+      if (plan.queueSkip > 0) {
+        node.port.postMessage({ type: 'skip', frames: plan.queueSkip })
+        stats.droppedFrames += plan.queueSkip
+        stats.resyncs += 1
+        workletQueuedFrames = targetLevelFrames
+      }
 
-      if (scratch.length < Math.max(take, 1) * 2) scratch = new Int16Array(Math.max(take, 1) * 2)
-      const got = take > 0 ? ring.read(scratch, take) : 0
-      const input: Int16Array = got === take && got > 0 ? scratch : scratch.subarray(0, Math.max(0, got * 2))
-      const resampled: Float32Array | Int16Array =
-        got > 0 ? resampler.process(input, ratio) : new Int16Array(0)
-      const converted =
-        resampled instanceof Float32Array ? resampled : int16ToFloat32(resampled, floatScratch)
-      // 严格补齐/裁剪到 due：输出速率恒等于设备消费速率是"队列不漂"的唯一保证
-      const floats = padWithSilence(converted, due)
-      if (floatScratch.length < due * 2) floatScratch = new Float32Array(due * 2)
-
-      node.port.postMessage({ type: 'push', samples: floats })
-      stats.chunksSent += 1
-      stats.producedFrames += due
+      stats.level = ring.level
+      const queuedEstimate = Math.max(0, workletQueuedFrames)
+      const base = ((context.baseLatency ?? 0) + (context.outputLatency ?? 0)) * 1000
+      stats.outputLatencyMs = Number.isFinite(base) ? base : 0
+      stats.queueLatencyMs = (queuedEstimate / options.sampleRate) * 1000
+      stats.totalLatencyMs = stats.queueLatencyMs + stats.outputLatencyMs
       stats.underruns = workletUnderruns
       stats.contextState = context.state
+
+      if (plan.reason === 'queue-trim' || plan.outputFrames === 0) return
+
+      const want = Math.min(plan.inputFrames, ring.level)
+      if (want > 0 && scratch.length < want * 2) scratch = new Int16Array(want * 2)
+      const got = want > 0 ? ring.read(scratch, want) : 0
+      const input: Int16Array = got === want && got > 0 ? scratch : scratch.subarray(0, Math.max(0, got * 2))
+      const resampled: Float32Array | Int16Array =
+        got > 0 ? resampler.process(input, ratio) : new Int16Array(0)
+      if (floatScratch.length < plan.outputFrames * 2) floatScratch = new Float32Array(plan.outputFrames * 2)
+      const converted =
+        resampled instanceof Float32Array ? resampled : int16ToFloat32(resampled, floatScratch)
+      // 严格推满 outputFrames：输出速率 ≡ 设备消费速率是"队列不漂"的唯一保证
+      const floats = padWithSilence(converted, plan.outputFrames)
+      if (plan.padFrames > 0) stats.shortages += 1
+
+      // 不 transfer：postMessage 自行拷贝，避免把内部 scratch detach（会导致静音）
+      node.port.postMessage({ type: 'push', samples: floats })
+      stats.chunksSent += 1
+      stats.producedFrames += plan.outputFrames
     },
 
     trimToTarget() {

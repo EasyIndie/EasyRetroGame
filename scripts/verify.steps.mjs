@@ -51,6 +51,12 @@ export const steps = [
     command: ['pnpm', 'determinism'],
   },
   {
+    id: 'audio-sim',
+    status: 'ready',
+    description: '音频管线闭环仿真（丢帧/补静音/音调比摆动/队列延迟）',
+    command: ['node', 'packages/testkit/tools/audio-sim.mjs', '--seconds', '40'],
+  },
+  {
     id: 'e2e-smoke',
     status: 'ready',
     description: 'Playwright smoke（chromium + webkit）',

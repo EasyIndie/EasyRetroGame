@@ -25,7 +25,9 @@
     "bench": "node packages/testkit/tools/bench-core.ts",
     "dev:lan": "pnpm --filter @erg/web dev:lan",
     "sync:worklet": "node scripts/sync-worklet.mjs",
-    "bench:browser": "node packages/testkit/tools/bench-browser.mjs"
+    "bench:browser": "node packages/testkit/tools/bench-browser.mjs",
+    "audio:sim": "node packages/testkit/tools/audio-sim.mjs",
+    "audio:tune": "node packages/testkit/tools/audio-sim.mjs --tune"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
