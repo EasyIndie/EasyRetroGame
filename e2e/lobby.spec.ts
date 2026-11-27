@@ -16,3 +16,32 @@ test('@smoke 邀请链接：打开后提示加入房间，给 ROM 后进入大�
   await expect(page.getByTestId('lobby-invite')).toHaveValue(/room=ABCDEF/)
   await expect(page.getByTestId('lobby-invite')).toHaveValue(/^https?:\/\//)
 })
+
+/**
+ * 受邀方专用加入页：一屏只做"选你自己的 ROM"。
+ * 以前受邀方落在完整的落地页上（营销文案 + 游戏库 + 测试 ROM），反馈是"不知道该点哪"。
+ */
+test('@smoke 受邀方看到专用加入页：显示需要哪份 ROM，且不提供下载', async ({ page }) => {
+  await page.goto('/?core=mock&room=ABCDEF&rom=0123456789abcdef&name=Contra.nes')
+
+  await expect(page.getByTestId('join-screen')).toBeVisible()
+  await expect(page.getByTestId('join-rom-name')).toHaveText('Contra.nes')
+  await expect(page.getByTestId('join-screen')).toContainText('0123456789ab')
+
+  // 落地页上那些与本任务无关的入口不应出现（避免"不知道该点哪"）
+  await expect(page.getByTestId('library')).toHaveCount(0)
+  await expect(page.locator('.hero-lede')).toHaveCount(0)
+
+  // 只有"自己选文件"这一条路，没有下载/同步入口
+  await expect(page.getByTestId('rom-dropzone')).toBeVisible()
+  await expect(page.getByTestId('join-screen')).toContainText('不提供下载')
+})
+
+test('@smoke 邀请页拒绝不匹配的 ROM（并给出两个指纹）', async ({ page }) => {
+  await page.goto('/?core=mock&room=ABCDEF&rom=0123456789abcdef')
+  // 内置测试 ROM 的指纹必然不同
+  await page.getByTestId('load-test-rom').click()
+  await expect(page.getByTestId('rom-error')).toContainText('不一致')
+  await expect(page.getByTestId('rom-error')).toContainText('0123456789ab')
+  await expect(page.getByTestId('lobby')).toHaveCount(0)
+})

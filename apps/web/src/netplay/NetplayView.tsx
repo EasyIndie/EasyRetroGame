@@ -60,6 +60,7 @@ export function NetplayView(props: NetplayViewProps) {
     coreId: props.coreId,
     coreBuildId: props.coreBuildId,
     romSha1: props.rom.sha1,
+    romName: props.rom.name,
     displayName: props.displayName,
     ...(props.initialRoom ? { initialRoom: props.initialRoom } : {}),
   })

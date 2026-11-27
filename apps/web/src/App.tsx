@@ -16,6 +16,7 @@ import {
 import { PlayerView } from './player/PlayerView.tsx'
 import { InputSettings } from './player/InputSettings.tsx'
 import { NetplayView } from './netplay/NetplayView.tsx'
+import { JoinRoom } from './netplay/JoinRoom.tsx'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
 import { LoadingTestRom } from './dev/LoadingTestRom.tsx'
 
@@ -60,6 +61,11 @@ export function App() {
   )
   const expectedRomSha1 = useMemo(
     () => new URLSearchParams(globalThis.location?.search ?? '').get('rom') ?? '',
+    [],
+  )
+  // 邀请链接里带文件名：受邀方据此确认"是不是同一个文件"（文件名只是提示，真正判定靠指纹）
+  const expectedRomName = useMemo(
+    () => new URLSearchParams(globalThis.location?.search ?? '').get('name') ?? '',
     [],
   )
   /** null = 非联机；'' = 联机大厅（未指定房间）；其它 = 直接进该房间 */
@@ -155,12 +161,13 @@ export function App() {
         setBusy(false)
       }
     },
-    [refreshLibrary, store],
+    [expectedRomSha1, refreshLibrary, roomFromUrl, store],
   )
 
   const openStored = useCallback(
     async (meta: StoredRomMeta) => {
       if (!store) return
+      setError(null)
       setBusy(true)
       try {
         const record = await store.get(meta.sha1)
@@ -168,12 +175,19 @@ export function App() {
           setError('本地副本已丢失，请重新拖入 ROM')
           return
         }
+        if (roomFromUrl && expectedRomSha1 && record.sha1 !== expectedRomSha1) {
+          setError(
+            `这份 ROM 与房间要求的不一致（房间：${expectedRomSha1.slice(0, 12)}… / 你选的：${record.sha1.slice(0, 12)}…）。联机必须使用完全相同的 ROM 文件。`,
+          )
+          return
+        }
         setLoaded({ name: record.name, sha1: record.sha1, bytes: record.data })
+        if (roomFromUrl) setNetplayRoom(roomFromUrl)
       } finally {
         setBusy(false)
       }
     },
-    [store],
+    [expectedRomSha1, roomFromUrl, store],
   )
 
   const settings = (
@@ -233,6 +247,24 @@ export function App() {
         />
         {settings}
       </>
+    )
+  }
+
+  // 受邀方且本机还没有这份 ROM：只给一屏"选你的 ROM"，不要塞进落地页（反馈是"不知道该点哪"）
+  if (roomFromUrl && !loaded) {
+    return (
+      <JoinRoom
+        roomCode={roomFromUrl}
+        expectedSha1={expectedRomSha1}
+        expectedName={expectedRomName}
+        autoJoining={Boolean(expectedRomSha1) && library.some((meta) => meta.sha1 === expectedRomSha1)}
+        library={library}
+        busy={busy}
+        error={error}
+        onPick={(file) => void openRom(file)}
+        onPickStored={(meta) => void openStored(meta)}
+        onBack={() => globalThis.history.replaceState(null, '', globalThis.location.pathname)}
+      />
     )
   }
 

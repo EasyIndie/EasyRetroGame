@@ -25,13 +25,15 @@ test.describe('邀请链接 · ROM 解析', () => {
     await expect(guest.getByTestId('rom-dropzone')).toHaveCount(0)
   })
 
-  test('本机缺少该 ROM 时，提示需要的指纹与获取方式', async ({ page }) => {
+  test('本机缺少该 ROM 时，专用加入页显示指纹与"如何拿到自己那份"', async ({ page }) => {
     const fakeSha = 'a'.repeat(40)
     await page.goto(`/?core=mock&room=ABCDEF&rom=${fakeSha}`)
-    const banner = page.getByTestId('join-banner')
-    await expect(banner).toContainText('需要 ROM 指纹')
-    await expect(banner).toContainText('本机没有这份 ROM')
-    await expect(banner).toContainText('隔空投送')
+    const screen = page.getByTestId('join-screen')
+    await expect(screen).toContainText('aaaaaaaaaaaa')
+    // 说明只能用自己的文件（我们不做 ROM 传输/下载）
+    await expect(screen).toContainText('隔空投送')
+    await expect(screen).toContainText('不提供下载')
+    await expect(page.getByTestId('rom-dropzone')).toBeVisible()
   })
 
   test('拖入与房间不一致的 ROM 会被立刻拦下', async ({ page }) => {
