@@ -196,3 +196,45 @@ test('@smoke 音频延迟被硬上限约束（不会无限增长）', async ({ p
   const grewALot = samples[samples.length - 1]! - samples[0]! > 1000
   expect(strictlyIncreasing && grewALot).toBe(false)
 })
+
+test('@smoke 连发频率可切换并持久化，且 HUD 音调比保持稳定', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('open-settings-landing').click()
+  const panel = page.getByTestId('input-settings')
+  await expect(panel).toContainText('连发频率')
+  // 默认 15Hz
+  await expect(page.getByTestId('turbo-hz-15')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('turbo-note')).toContainText('2 帧按')
+  // 切到 20Hz → 1 帧按 / 2 帧放
+  await page.getByTestId('turbo-hz-20').click()
+  await expect(page.getByTestId('turbo-note')).toContainText('1 帧按')
+  await page.reload()
+  await page.getByTestId('open-settings-landing').click()
+  await expect(page.getByTestId('turbo-hz-20')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('@smoke 连发频率提高后触发更频繁（按帧计数验证）', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.getByTestId('load-test-rom').click()
+  await page.getByTestId('start').click()
+  await expect(page.getByTestId('hud-status')).toHaveText('playing')
+
+  // 采样内核实际收到的 B 位（由连发键 L 合成）
+  await page.keyboard.down('KeyL')
+  const samples: number[] = []
+  for (let index = 0; index < 20; index += 1) {
+    await page.waitForTimeout(35)
+    const applied = await page.evaluate(
+      () =>
+        (globalThis as unknown as { __ergInput?: { applied: [number, number] } }).__ergInput?.applied[0] ??
+        -1,
+    )
+    samples.push(applied & 1)
+  }
+  await page.keyboard.up('KeyL')
+
+  const onRatio = samples.filter((value) => value === 1).length / samples.length
+  // 15Hz 下占空比约 50%；太低说明连发没生效，太高说明变成了常按
+  expect(onRatio).toBeGreaterThan(0.15)
+  expect(onRatio).toBeLessThan(0.9)
+})

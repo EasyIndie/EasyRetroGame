@@ -9,6 +9,7 @@ export interface PlayerViewProps {
   profile: InputProfile
   players: PlayerCount
   keyboardPort: KeyboardPort
+  turboHz: number
   onExit(): void
   onOpenSettings(): void
 }
@@ -22,6 +23,7 @@ export function PlayerView(props: PlayerViewProps) {
     profile: props.profile,
     players: props.players,
     keyboardPort: props.keyboardPort,
+    turboHz: props.turboHz,
   })
 
   return (

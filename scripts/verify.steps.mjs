@@ -51,6 +51,12 @@ export const steps = [
     command: ['pnpm', 'determinism'],
   },
   {
+    id: 'turbo-perf',
+    status: 'ready',
+    description: '连发热路径性能守卫（零分配、常量时间）',
+    command: ['node', '--expose-gc', 'packages/testkit/tools/bench-turbo.mjs'],
+  },
+  {
     id: 'audio-sim',
     status: 'ready',
     description: '音频管线闭环仿真（丢帧/补静音/音调比摆动/队列延迟）',

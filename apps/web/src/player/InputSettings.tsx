@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
+  TURBO_HZ_OPTIONS,
+  turboConfigFromHz,
   type InputProfile,
   type JoypadButton,
   type KeyboardPort,
@@ -27,6 +29,8 @@ export interface InputSettingsProps {
   onPlayersChange(count: PlayerCount): void
   keyboardPort: KeyboardPort
   onKeyboardPortChange(port: KeyboardPort): void
+  turboHz: number
+  onTurboHzChange(hz: number): void
 }
 
 /** 面板里展示的按钮（按操作频率排序） */
@@ -56,6 +60,8 @@ export function InputSettings(props: InputSettingsProps) {
     onPlayersChange,
     keyboardPort,
     onKeyboardPortChange,
+    turboHz,
+    onTurboHzChange,
   } = props
   const [listening, setListening] = useState<Listening | null>(null)
 
@@ -245,6 +251,27 @@ export function InputSettings(props: InputSettingsProps) {
             恢复默认（左手 WASD + J/K）
           </button>
         </section>
+
+        <section className="settings-row">
+          <span>连发频率</span>
+          <div className="segmented" role="group" aria-label="连发频率">
+            {TURBO_HZ_OPTIONS.map((hz) => (
+              <button
+                key={hz}
+                type="button"
+                data-testid={`turbo-hz-${hz}`}
+                aria-pressed={turboHz === hz}
+                onClick={() => onTurboHzChange(hz)}
+              >
+                {hz} Hz
+              </button>
+            ))}
+          </div>
+        </section>
+        <p className="note" data-testid="turbo-note">
+          当前连发：{turboHz} Hz（{turboConfigFromHz(turboHz).onFrames} 帧按 /{' '}
+          {turboConfigFromHz(turboHz).offFrames} 帧放）。频率越高触发越密；30Hz 相当于逐帧开火。
+        </p>
 
         <section className="settings-port">
           <h3>手柄（免配置）</h3>

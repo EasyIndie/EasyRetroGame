@@ -25,7 +25,7 @@ export default tseslint.config(
   },
   {
     // 这些文件里含 `page.evaluate()` 的浏览器上下文代码
-    files: ['**/tools/bench-browser.mjs'],
+    files: ['**/tools/bench-browser.mjs', '**/tools/bench-turbo.mjs'],
     languageOptions: {
       globals: {
         performance: 'readonly',

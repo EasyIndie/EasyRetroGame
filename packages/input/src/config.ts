@@ -23,6 +23,7 @@ import {
 export const PROFILE_STORAGE_KEY = 'erg.input.profile.v2'
 export const PLAYERS_STORAGE_KEY = 'erg.input.players.v2'
 export const KEYBOARD_PORT_STORAGE_KEY = 'erg.input.keyboardport.v2'
+export const TURBO_HZ_STORAGE_KEY = 'erg.input.turbohz.v1'
 
 export type PlayerCount = 1 | 2
 
@@ -194,6 +195,23 @@ export function saveKeyboardPort(
 ): void {
   try {
     storage.setItem(KEYBOARD_PORT_STORAGE_KEY, String(port))
+  } catch {
+    /* 忽略 */
+  }
+}
+
+export function loadTurboHz(storage: Pick<Storage, 'getItem'> = globalThis.localStorage): number {
+  try {
+    const raw = Number(storage.getItem(TURBO_HZ_STORAGE_KEY))
+    return Number.isFinite(raw) && raw >= 5 && raw <= 30 ? raw : 15
+  } catch {
+    return 15
+  }
+}
+
+export function saveTurboHz(hz: number, storage: Pick<Storage, 'setItem'> = globalThis.localStorage): void {
+  try {
+    storage.setItem(TURBO_HZ_STORAGE_KEY, String(hz))
   } catch {
     /* 忽略 */
   }

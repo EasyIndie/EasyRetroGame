@@ -8,6 +8,8 @@ import {
   loadKeyboardPort,
   loadPlayerCount,
   loadProfile,
+  loadTurboHz,
+  saveTurboHz,
   saveKeyboardPort,
   savePlayerCount,
 } from '@erg/input'
@@ -31,6 +33,12 @@ export function App() {
   const [profile, setProfile] = useState<InputProfile>(() => loadProfile())
   const [players, setPlayers] = useState<PlayerCount>(() => loadPlayerCount())
   const [keyboardPort, setKeyboardPort] = useState<KeyboardPort>(() => loadKeyboardPort())
+  const [turboHz, setTurboHz] = useState<number>(() => loadTurboHz())
+
+  const changeTurboHz = useCallback((hz: number) => {
+    setTurboHz(hz)
+    saveTurboHz(hz)
+  }, [])
 
   const changePlayers = useCallback((count: PlayerCount) => {
     setPlayers(count)
@@ -111,6 +119,8 @@ export function App() {
       onPlayersChange={changePlayers}
       keyboardPort={keyboardPort}
       onKeyboardPortChange={changeKeyboardPort}
+      turboHz={turboHz}
+      onTurboHzChange={changeTurboHz}
     />
   )
 
@@ -124,6 +134,7 @@ export function App() {
           profile={profile}
           players={players}
           keyboardPort={keyboardPort}
+          turboHz={turboHz}
           onExit={() => setLoaded(null)}
           onOpenSettings={() => setSettingsOpen(true)}
         />

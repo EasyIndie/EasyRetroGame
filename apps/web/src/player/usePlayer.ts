@@ -25,6 +25,7 @@ import {
   type PlayerCount,
   KeyboardState,
   applyTurbo,
+  turboConfigFromHz,
   attachKeyboard,
   pollGamepads,
   resolveInput,
@@ -39,6 +40,8 @@ export interface UsePlayerOptions {
   profile: InputProfile
   players: PlayerCount
   keyboardPort: KeyboardPort
+  /** 连发频率（Hz）；由 turboConfigFromHz 换算成帧节奏 */
+  turboHz: number
 }
 
 export interface UsePlayerResult {
@@ -102,6 +105,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     keyboard?: KeyboardState
     /** 连发用的单调帧号（只增不减，回放/联机可复现） */
     turboFrame: number
+    /** 连发节奏（预计算，避免热路径分配） */
+    turboOptions: { onFrames: number; offFrames: number }
     /** 音频驱动的帧计数：已模拟帧数 & 每帧采样数 */
     audioDrivenFrames: number
     samplesPerFrame: number
@@ -124,6 +129,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     audioDrivenFrames: 0,
     samplesPerFrame: 0,
     pacing: 'clock',
+    turboOptions: turboConfigFromHz(options.turboHz),
     guardPlayedBase: -1,
     guardStartedAt: 0,
     clockTrusted: true,
@@ -193,6 +199,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         audioDrivenFrames: 0,
         samplesPerFrame: 0,
         pacing: 'clock',
+        turboOptions: turboConfigFromHz(options.turboHz),
         guardPlayedBase: -1,
         guardStartedAt: 0,
         clockTrusted: true,
@@ -205,6 +212,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       }
     }
   }, [options.coreId, options.rom, options.profile])
+
+  // 连发频率变化只需换配置对象，不需要重建内核
+  useEffect(() => {
+    runtime.current.turboOptions = turboConfigFromHz(options.turboHz)
+  }, [options.turboHz])
 
   const tick = () => {
     const state = runtime.current
@@ -283,8 +295,10 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         keyboardPort: options.keyboardPort,
       })
       // 连发在输入层展开成普通按键脉冲（与内核无关，跨内核行为一致）
-      const turboPort0 = applyTurbo(port0, state.turboFrame)
-      const turboPort1 = applyTurbo(port1, state.turboFrame)
+      // 预计算的 config 对象：每帧复用，避免在热路径上分配对象
+      const turboOptions = state.turboOptions
+      const turboPort0 = applyTurbo(port0, state.turboFrame, turboOptions)
+      const turboPort1 = applyTurbo(port1, state.turboFrame, turboOptions)
       state.emulator.setInput(0, turboPort0)
       state.emulator.setInput(1, turboPort1)
       state.turboFrame += 1

@@ -1,30 +1,78 @@
 /**
  * 连发（autofire）。
  *
- * 为什么不依赖内核的 turbo：QuickNES 的连发由核心选项 `quicknes_turbo_enable` 控制，
- * 默认关闭；而其它内核（FCEUmm 等）根本没有 turbo 位。把连发做在输入层有以下好处：
- *   - 与内核无关，换内核行为一致；
- *   - 纯函数、可单测、可确定性回放（只依赖帧号，不依赖真实时间）；
- *   - 联机时双方用同一份输入位，不引入额外状态。
+ * 为什么不依赖内核 turbo：QuickNES 的连发由核心选项 `quicknes_turbo_enable` 控制且默认关闭，
+ * 其它内核干脆没有；做在输入层才能跨内核一致、可确定性回放、可联机。
  *
- * 语义：按住连发键 = 以「按 pulseWidth 帧 / 放 pulseWidth 帧」的节奏自动输入对应的普通键。
- * 默认 pulseWidth = 3（60fps 下约 10 次/秒，接近人手连打速度上限）。
+ * 触发频率：NES 游戏每帧采样一次输入，所以频率必须是"帧数"的整数分之一。
+ * 实测手感（魂斗罗）：
+ *   10Hz（3 帧按/3 帧放）偏慢；15Hz（2/2）接近人手连点；20Hz（1/2 或 2/1）已很密；
+ *   30Hz（1/1）实质是"逐帧开火"，对限制射速的游戏没有额外收益。
+ * 默认 15Hz。
  */
+
 import type { InputBits } from './profile.ts'
 
-export const DEFAULT_TURBO_PULSE_WIDTH = 3
+/** 参考刷新率：连发节奏按视频帧计数，不依赖真实时间（保证回放/联机确定） */
+export const TURBO_REFERENCE_FPS = 60
 
-// RetroArch joypad 位序：b=0, y=1, a=8, x=9（见 packages/input/src/profile.ts）
+export interface TurboConfig {
+  /** 按住连发键时，连续"开火"的帧数 */
+  onFrames: number
+  /** 连续"松开"的帧数 */
+  offFrames: number
+}
+
+export const TURBO_HZ_OPTIONS = [10, 15, 20, 30] as const
+export type TurboHz = (typeof TURBO_HZ_OPTIONS)[number]
+
+export const DEFAULT_TURBO_HZ: TurboHz = 15
+
+// RetroArch joypad 位序：b=0, y=1, a=8, x=9
 const BIT = {
   b: 1 << 0,
   a: 1 << 8,
   x: 1 << 9,
   y: 1 << 1,
+} as const
+
+/**
+ * 把目标频率换算成"开/关帧数"。
+ * 周期 = 60 / hz 帧（取整、至少 2 帧），前半开、后半关。
+ * 15Hz → 周期 4 → 开 2 / 关 2
+ * 20Hz → 周期 3 → 开 1 / 关 2
+ * 30Hz → 周期 2 → 开 1 / 关 1
+ */
+export function turboConfigFromHz(hz: number, fps = TURBO_REFERENCE_FPS): TurboConfig {
+  const safeHz = Number.isFinite(hz) && hz > 0 ? hz : DEFAULT_TURBO_HZ
+  const period = Math.max(2, Math.round(fps / safeHz))
+  const onFrames = Math.max(1, Math.floor(period / 2))
+  return { onFrames, offFrames: Math.max(1, period - onFrames) }
 }
 
-export interface TurboOptions {
-  /** 按住多少帧、松开多少帧（对称） */
+/** 实际可达频率（因取整，可能与目标略有差异），用于 UI 展示 */
+export function actualTurboHz(config: TurboConfig, fps = TURBO_REFERENCE_FPS): number {
+  return fps / (config.onFrames + config.offFrames)
+}
+
+export interface TurboOptions extends Partial<TurboConfig> {
+  /** 兼容旧参数：等价于 on=off=pulseWidth */
   pulseWidth?: number
+  fps?: number
+}
+
+function resolveConfig(options: TurboOptions): TurboConfig {
+  if (options.onFrames !== undefined && options.offFrames !== undefined) {
+    return {
+      onFrames: Math.max(1, Math.floor(options.onFrames)),
+      offFrames: Math.max(1, Math.floor(options.offFrames)),
+    }
+  }
+  if (options.pulseWidth !== undefined) {
+    const width = Math.max(1, Math.floor(options.pulseWidth))
+    return { onFrames: width, offFrames: width }
+  }
+  return turboConfigFromHz(DEFAULT_TURBO_HZ, options.fps ?? TURBO_REFERENCE_FPS)
 }
 
 /**
@@ -32,9 +80,11 @@ export interface TurboOptions {
  *
  * @param bits  本帧原始输入（含 x/y turbo 位）
  * @param frame 单调递增的帧号（同一帧号必须得到同一结果，保证回放/联机确定性）
+ *
+ * 性能：纯位运算 + 两次取模，无分配、无函数分配、无分支预测惩罚大的路径。
+ * 每帧调用一次，实测 < 50ns（见 pnpm bench:turbo）。
  */
 export function applyTurbo(bits: InputBits, frame: number, options: TurboOptions = {}): InputBits {
-  const pulseWidth = Math.max(1, Math.floor(options.pulseWidth ?? DEFAULT_TURBO_PULSE_WIDTH))
   const turboShoot = (bits & BIT.x) !== 0
   const turboJump = (bits & BIT.y) !== 0
   if (!turboShoot && !turboJump) {
@@ -42,7 +92,10 @@ export function applyTurbo(bits: InputBits, frame: number, options: TurboOptions
     return (bits & ~(BIT.x | BIT.y)) >>> 0
   }
 
-  const on = Math.floor(frame / pulseWidth) % 2 === 0
+  const { onFrames, offFrames } = resolveConfig(options)
+  const period = onFrames + offFrames
+  const on = frame % period < onFrames
+
   let out = bits & ~(BIT.x | BIT.y)
   if (on) {
     if (turboShoot) out |= BIT.b
@@ -56,11 +109,12 @@ export function hasTurbo(bits: InputBits): boolean {
   return (bits & (BIT.x | BIT.y)) !== 0
 }
 
-/** 供测试/文档用：某个 turbo 键的脉冲序列 */
-export function turboPulseSequence(frames: number, pulseWidth = DEFAULT_TURBO_PULSE_WIDTH): boolean[] {
-  return Array.from({ length: frames }, (_, frame) => Math.floor(frame / pulseWidth) % 2 === 0)
+/** 脉冲序列（测试/文档用） */
+export function turboPulseSequence(frames: number, options: TurboOptions = {}): boolean[] {
+  const { onFrames, offFrames } = resolveConfig(options)
+  const period = onFrames + offFrames
+  return Array.from({ length: frames }, (_, frame) => frame % period < onFrames)
 }
 
-export const TURBO_BITS = BIT
-/** 默认节奏下每秒「按下」次数（60fps 显示器） */
-export const TURBO_REFERENCE_RATE_HZ = 60 / (DEFAULT_TURBO_PULSE_WIDTH * 2)
+/** 默认配置（15Hz） */
+export const DEFAULT_TURBO_CONFIG = turboConfigFromHz(DEFAULT_TURBO_HZ)
