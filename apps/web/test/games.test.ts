@@ -43,8 +43,15 @@ describe('内置免费游戏目录', () => {
     }
   })
 
-  it('至少有 1 款支持双人（联机演示需要）', () => {
-    expect(HOMEBREW_GAMES.some((game) => game.players === 2)).toBe(true)
+  it('每款都支持双人（内置游戏只为"和朋友一起玩"存在）', () => {
+    for (const game of HOMEBREW_GAMES) {
+      expect(game.players, `${game.id} 必须是双人游戏`).toBe(2)
+    }
+  })
+
+  it('目录保持精简（内置位不堆列表）', () => {
+    expect(HOMEBREW_GAMES.length).toBeGreaterThan(0)
+    expect(HOMEBREW_GAMES.length).toBeLessThanOrEqual(2)
   })
 
   it('id 唯一，findGame 可用', () => {

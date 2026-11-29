@@ -1,8 +1,11 @@
 import { resolve } from 'node:path'
 import { type Page, expect, test } from '@playwright/test'
 
-/** 仓库自带的免费游戏文件（用作"用户自己的 ROM"的替代，内容合法且可复现） */
-const SNAKE_ROM = resolve(import.meta.dirname, '../apps/web/public/games/snake.nes')
+/**
+ * "用户自己的 ROM"用仓库里的最小可复现 ROM（fixtures/open/minimal-nrom.nes），
+ * 不依赖内置游戏目录 —— 内置游戏换掉也不会把这里全部拖红。
+ */
+const USER_ROM = resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes')
 
 /**
  * 选完 ROM 会先停在「准备就绪」页（单人 / 联机分叉），测试必须显式选一次。
@@ -14,7 +17,7 @@ async function startBundledGame(page: Page): Promise<void> {
 }
 
 /** 走真实用户路径：选择文件 → 准备就绪 → 单人开始（会写入本机 ROM 库） */
-async function uploadRomAndStart(page: Page, file = SNAKE_ROM, name = 'snake.nes'): Promise<void> {
+async function uploadRomAndStart(page: Page, file = USER_ROM, name = 'minimal-nrom.nes'): Promise<void> {
   await page.setInputFiles('[data-testid=rom-input]', file)
   await expect(page.getByTestId('ready-rom-name')).toContainText(name)
   await page.getByTestId('ready-single').click()
@@ -113,7 +116,7 @@ test('@smoke 播放后可暂停与退出，暂停期间帧不再推进', async (
 
   await page.getByTestId('exit').click()
   await expect(page.getByTestId('rom-dropzone')).toBeVisible()
-  await expect(page.getByTestId('library')).toContainText('snake.nes')
+  await expect(page.getByTestId('library')).toContainText('minimal-nrom.nes')
 })
 
 test('@smoke 按键说明面板可打开，含默认键位与手柄说明', async ({ page }) => {
@@ -409,20 +412,20 @@ test('@smoke 本机 ROM 可以移除（两次点击确认），也能清空缓�
   await page.getByTestId('exit').click()
 
   const library = page.getByTestId('library')
-  await expect(library).toContainText('snake.nes')
+  await expect(library).toContainText('minimal-nrom.nes')
 
   // 第一次点击只是"进入确认态"，不会真的删
   const remove = page.locator('[data-testid^="remove-"]').first()
   const removeId = await remove.getAttribute('data-testid')
   await remove.click()
   await expect(page.getByTestId(removeId!)).toHaveText('确认移除')
-  await expect(library).toContainText('snake.nes')
+  await expect(library).toContainText('minimal-nrom.nes')
 
   await page.getByTestId(removeId!).click()
   await expect(page.getByTestId('library')).toHaveCount(0)
 
   // 重新加回来后"清空本机缓存"同样需要确认（准备页点"换一个 ROM"即可回首页）
-  await page.setInputFiles('[data-testid=rom-input]', SNAKE_ROM)
+  await page.setInputFiles('[data-testid=rom-input]', USER_ROM)
   await expect(page.getByTestId('rom-ready')).toBeVisible()
   await page.getByTestId('ready-back').click()
   await expect(page.getByTestId('library')).toBeVisible()

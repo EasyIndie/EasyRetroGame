@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 
-const SNAKE_ROM = resolve(import.meta.dirname, '../apps/web/public/games/snake.nes')
+const BUILT_IN_ROM = resolve(import.meta.dirname, '../apps/web/public/games/dabg.nes')
 
 /**
  * 内置免费游戏：让"手上没有 ROM 的人"也能零准备开一局。
@@ -16,21 +16,18 @@ test('@smoke 首页直接列出免费游戏，一个按钮即可开玩', async (
   const freeGames = page.getByTestId('free-games')
   await expect(freeGames).toBeVisible()
   await expect(freeGames).toContainText('无需任何文件')
-  await expect(page.getByTestId('game-table-tennis')).toBeVisible()
-  await expect(page.getByTestId('game-falling')).toBeVisible()
-  await expect(page.getByTestId('game-snake')).toBeVisible()
+  await expect(page.getByTestId('game-dabg')).toBeVisible()
+  // 内置位只留双人游戏：卡片上必须标出「双人」
+  await expect(page.getByTestId('game-dabg')).toContainText('双人')
 
-  // 双人游戏要标出来（联机演示优先用它）
-  await expect(page.getByTestId('game-table-tennis')).toContainText('双人')
-
-  await page.getByTestId('play-game-table-tennis').click()
+  await page.getByTestId('play-game-dabg').click()
   await expect(page.getByTestId('player')).toBeVisible()
-  await expect(page.locator('.stage-title strong')).toHaveText('8-Bit Table Tennis')
+  await expect(page.locator('.stage-title strong')).toHaveText('Double Action Blaster Guys')
 })
 
 test('@smoke 免费游戏能真正跑起来（画面有内容）', async ({ page }) => {
   await page.goto('/?core=mock')
-  await page.getByTestId('play-game-snake').click()
+  await page.getByTestId('play-game-dabg').click()
   await page.getByTestId('start').click()
 
   await expect(page.getByTestId('hud-status')).toHaveText('playing')
@@ -63,10 +60,10 @@ test('@smoke 免费游戏能真正跑起来（画面有内容）', async ({ page
 })
 
 test('@smoke 邀请链接带 ?game= 时，打开即进入大厅（不需要任何 ROM 文件）', async ({ page }) => {
-  await page.goto('/?core=mock&game=table-tennis')
+  await page.goto('/?core=mock&game=dabg')
   // 没带房间号：先问单人/联机
   await expect(page.getByTestId('rom-ready')).toBeVisible()
-  await expect(page.getByTestId('ready-rom-name')).toHaveText('8-Bit Table Tennis')
+  await expect(page.getByTestId('ready-rom-name')).toHaveText('Double Action Blaster Guys')
 
   await page.getByTestId('ready-single').click()
   await expect(page.getByTestId('player')).toBeVisible()
@@ -84,7 +81,7 @@ test('@smoke 非法 ?game= 不会白屏', async ({ page }) => {
  */
 test('@smoke 首页各区块对齐（有本机 ROM 时也不错位）', async ({ page }) => {
   await page.goto('/?core=mock')
-  await page.setInputFiles('[data-testid=rom-input]', SNAKE_ROM)
+  await page.setInputFiles('[data-testid=rom-input]', BUILT_IN_ROM)
   await expect(page.getByTestId('rom-ready')).toBeVisible()
   await page.getByTestId('ready-back').click()
 
