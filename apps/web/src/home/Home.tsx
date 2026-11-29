@@ -7,7 +7,7 @@ import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { IconFilePlus, IconLogo } from '../ui/icons.tsx'
 
 export interface HomeProps {
-  /** 内置免费游戏（零准备即可开玩，也是唯一能让"没有 ROM 的人"进来的入口） */
+  /** 内置游戏（零准备即可开玩，也是唯一能让"没有 ROM 的人"进来的入口） */
   games: HomebrewGame[]
   onPlayGame(game: HomebrewGame, mode: 'single' | 'netplay' | 'ask'): void
   library: StoredRomMeta[]
@@ -20,31 +20,70 @@ export interface HomeProps {
   onPick(file: File): void
   onPlay(meta: StoredRomMeta): void
   onNetplay(meta: StoredRomMeta): void
-  onRemove(meta: StoredRomMeta): void
-  onClearLibrary(): void
+  /** 批量移除本机 ROM（多选删除） */
+  onRemoveMany(metas: StoredRomMeta[]): void
   onOpenSettings(): void
 }
 
 /**
- * 首页：只做两件事 —— 拖入 ROM / 直接开一局。
+ * 首页：只有一份游戏列表 + 一个拖拽区。
  *
- * 两种形态（按"手上有没有 ROM"切换），共同点是**只保留一个主要动作**：
- *   1. 首次使用：大标题 + 拖拽区（唯一要做的事）
- *   2. 已有 ROM：把「继续玩」提到第一屏，一行一个「立即游玩」，拖拽区降级为「换一个」
+ * 列表里内置游戏和用户自己的 ROM **混排**，靠标签区分（内置 / 我的 / 双人 / 邀请所需）：
+ * 之前分成"免费游戏"和"继续玩"两块，同一个动作（开一局）出现在两个位置，
+ * 而内置游戏又额外占了一个开发版"试玩"入口 —— 三处入口说的是同一件事，纯冗余。
  *
- * 上一版把"怎么玩""清空缓存""内核信息"都摆在首屏，学习成本高、路径长；
- * 这些信息现在要么进设置，要么只在开发版出现。
+ * 删除改成**管理模式的批量操作**：每行不再挂一个「移除」按钮。
+ * 一是破坏性操作不该和「立即游玩」并排（点了就少一份 ROM，且极易误点）；
+ * 二是第三颗按钮会把两条列表的按钮列撑得不齐 —— 现在每行永远只有两颗按钮。
  */
 export function Home(props: HomeProps) {
   const [dragging, setDragging] = useState(false)
-  /**
-   * 删除是破坏性操作，但**不能藏起来**：
-   * 本地 ROM 是用户自己的文件，必须能自己清掉（隐私/磁盘）。
-   * 做法是"两次点击确认"而不是弹窗：比 confirm() 轻，也不会打断键盘操作。
-   */
-  const [confirming, setConfirming] = useState<string | null>(null)
+  /** 管理模式：勾选行 → 批量删除。内置游戏不可删，所以只对「我的」行显示勾选框 */
+  const [managing, setManaging] = useState(false)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  /** 二次点击确认（不弹窗：不打断键盘操作，也不会遮住列表让人忘了选了什么） */
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const hasLibrary = props.library.length > 0
+
+  const exitManaging = () => {
+    setManaging(false)
+    setSelected(new Set())
+    setConfirmingDelete(false)
+  }
+
+  const toggleSelected = (sha1: string) => {
+    setConfirmingDelete(false)
+    setSelected((current) => {
+      const next = new Set(current)
+      if (next.has(sha1)) next.delete(sha1)
+      else next.add(sha1)
+      return next
+    })
+  }
+
+  const selectedMetas = props.library.filter((meta) => selected.has(meta.sha1))
+
+  const actions = (callbacks: { play: () => void; netplay: () => void; testId?: string }) => (
+    <span className="rom-actions">
+      <button
+        type="button"
+        className="btn-go"
+        onClick={callbacks.play}
+        data-testid={callbacks.testId ? `play-${callbacks.testId}` : undefined}
+      >
+        立即游玩
+      </button>
+      <button
+        type="button"
+        className="btn-ghost"
+        onClick={callbacks.netplay}
+        data-testid={callbacks.testId ? `netplay-${callbacks.testId}` : undefined}
+      >
+        邀请联机
+      </button>
+    </span>
+  )
 
   const dropzone = (
     <div
@@ -91,11 +130,11 @@ export function Home(props: HomeProps) {
       }}
     >
       <div className="dropzone-text">
-        {/* 图标改用"文件 + 加号"：这是"添加本地文件"，不是"下载" */}
+        {/* 图标是"文件 + 加号"：这是"添加本地文件"，不是"下载" */}
         <IconFilePlus className="dropzone-icon" size={26} />
         <div className="dropzone-copy">
           <strong>把 .nes 文件拖到这里，或点击选择文件</strong>
-          <span>支持粘贴：复制文件后按 ⌘/Ctrl + V</span>
+          <span>支持粘贴：复制文件后按 ⌘/Ctrl + V · 文件只在本机解析</span>
         </div>
       </div>
       <div className="dropzone-actions">
@@ -147,142 +186,162 @@ export function Home(props: HomeProps) {
         </h1>
       </section>
 
-      <section className="free-games" data-testid="free-games">
-        <div className="quickstart-head">
-          <h2>免费游戏</h2>
-          <span className="count">无需任何文件</span>
+      <section className="rom-list" data-testid="rom-list">
+        <div className="rom-list-head">
+          <h2>游戏</h2>
+          <span className="count">{props.games.length + props.library.length}</span>
+          {hasLibrary && (
+            <button
+              type="button"
+              className={`btn-quiet manage-toggle${managing ? ' is-on' : ''}`}
+              onClick={() => (managing ? exitManaging() : setManaging(true))}
+              data-testid="manage-roms"
+            >
+              {managing ? '完成' : '管理'}
+            </button>
+          )}
         </div>
+
+        {managing && (
+          <div className="select-bar" data-testid="select-bar">
+            <span className="select-count" data-testid="selected-count">
+              已选 {selected.size} / {props.library.length}
+            </span>
+            <button
+              type="button"
+              className="btn-quiet"
+              data-testid="select-all"
+              onClick={() => {
+                setConfirmingDelete(false)
+                setSelected(
+                  selected.size === props.library.length
+                    ? new Set()
+                    : new Set(props.library.map((meta) => meta.sha1)),
+                )
+              }}
+            >
+              {selected.size === props.library.length ? '取消全选' : '全选'}
+            </button>
+            <button
+              type="button"
+              className={`btn-quiet select-delete${confirmingDelete ? ' confirm' : ''}`}
+              data-testid="delete-selected"
+              disabled={selected.size === 0}
+              onClick={() => {
+                if (!confirmingDelete) {
+                  setConfirmingDelete(true)
+                  return
+                }
+                props.onRemoveMany(selectedMetas)
+                exitManaging()
+              }}
+            >
+              {confirmingDelete ? `确认删除 ${selected.size} 项？` : '删除所选'}
+            </button>
+          </div>
+        )}
+
         <ul>
-          {props.games.map((game) => (
-            <li className="game-card" key={game.id} data-testid={`game-${game.id}`}>
-              <span className="game-info">
-                <strong>{game.title}</strong>
-                <span>
-                  {game.author}
-                  {game.players === 2 && <em className="game-badge">双人</em>}
+          {props.games.map((game) => {
+            const needed = game.sha1 === props.expectedSha1
+            return (
+              <li
+                className={`rom-row${needed ? ' needed' : ''}`}
+                key={`game-${game.id}`}
+                data-testid={`game-${game.id}`}
+              >
+                <span className="rom-info">
+                  <strong>{game.title}</strong>
+                  <span className="rom-meta">
+                    <em className="rom-tag built-in">内置</em>
+                    {game.players === 2 && <em className="rom-tag duo">双人</em>}
+                    {needed && (
+                      <em className="rom-tag go" data-testid="library-needed">
+                        邀请所需
+                      </em>
+                    )}
+                    {game.author} · {(game.bytes / 1024).toFixed(0)}KB
+                  </span>
+                  <span className="rom-blurb">{game.blurb}</span>
                 </span>
-                <span className="game-blurb">{game.blurb}</span>
-              </span>
-              <span className="game-actions">
-                <button
-                  type="button"
-                  className="btn-go"
-                  onClick={() => props.onPlayGame(game, 'single')}
-                  data-testid={`play-game-${game.id}`}
-                >
-                  立即游玩
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => props.onPlayGame(game, 'netplay')}
-                  data-testid={`netplay-game-${game.id}`}
-                >
-                  邀请联机
-                </button>
-              </span>
-            </li>
-          ))}
+                {!managing &&
+                  actions({
+                    play: () => props.onPlayGame(game, 'single'),
+                    netplay: () => props.onPlayGame(game, 'netplay'),
+                    testId: `game-${game.id}`,
+                  })}
+              </li>
+            )
+          })}
+
+          {props.library.map((meta, index) => {
+            const needed = meta.sha1 === props.expectedSha1
+            const short = meta.sha1.slice(0, 8)
+            const isSelected = selected.has(meta.sha1)
+            return (
+              <li
+                className={`rom-row${needed ? ' needed' : ''}${isSelected ? ' is-selected' : ''}`}
+                key={meta.sha1}
+                data-testid={`rom-${short}`}
+              >
+                {managing && (
+                  <input
+                    type="checkbox"
+                    className="rom-check"
+                    checked={isSelected}
+                    onChange={() => toggleSelected(meta.sha1)}
+                    aria-label={`选择 ${meta.name}`}
+                    data-testid={`pick-${short}`}
+                  />
+                )}
+                <span className="rom-info">
+                  <strong>{meta.name}</strong>
+                  <span className="rom-meta">
+                    <em className="rom-tag mine">我的</em>
+                    {needed && (
+                      <em className="rom-tag go" data-testid="library-needed">
+                        邀请所需
+                      </em>
+                    )}
+                    mapper {meta.header.mapper} · {(meta.bytes / 1024).toFixed(0)}KB
+                  </span>
+                </span>
+                {!managing && (
+                  <span className="rom-actions">
+                    <button
+                      type="button"
+                      className="btn-go"
+                      onClick={() => props.onPlay(meta)}
+                      data-testid={`play-${short}`}
+                    >
+                      立即游玩
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => props.onNetplay(meta)}
+                      // 第一条同时作为"用自己的 ROM 联机"的稳定入口（快捷流程依赖它）
+                      data-testid={index === 0 ? 'landing-netplay' : `netplay-${short}`}
+                    >
+                      邀请联机
+                    </button>
+                  </span>
+                )}
+              </li>
+            )
+          })}
         </ul>
       </section>
 
-      {hasLibrary ? (
-        <section className="home-list">
-          <div className="quickstart" data-testid="library">
-            <div className="quickstart-head">
-              <h2>继续玩</h2>
-              <span className="count">{props.library.length}</span>
-              <button
-                type="button"
-                className={`btn-quiet quickstart-clear${confirming === 'clear' ? ' confirm' : ''}`}
-                onClick={() => {
-                  if (confirming === 'clear') {
-                    setConfirming(null)
-                    props.onClearLibrary()
-                    return
-                  }
-                  setConfirming('clear')
-                }}
-                data-testid="clear-library"
-              >
-                {confirming === 'clear' ? '确认清空？' : '清空本机缓存'}
-              </button>
-            </div>
-            <ul>
-              {[...props.library]
-                .sort((left, right) =>
-                  left.sha1 === props.expectedSha1 ? -1 : right.sha1 === props.expectedSha1 ? 1 : 0,
-                )
-                .map((meta, index) => (
-                  <li
-                    className={`quickstart-row${meta.sha1 === props.expectedSha1 ? ' needed' : ''}`}
-                    key={meta.sha1}
-                  >
-                    <span className="quickstart-info">
-                      <strong>{meta.name}</strong>
-                      <span>
-                        mapper {meta.header.mapper} · {(meta.bytes / 1024).toFixed(0)}KB
-                        {meta.sha1 === props.expectedSha1 && (
-                          <em className="needed-badge" data-testid="library-needed">
-                            邀请所需
-                          </em>
-                        )}
-                      </span>
-                    </span>
-                    <span className="quickstart-actions">
-                      <button
-                        type="button"
-                        className="btn-go"
-                        onClick={() => props.onPlay(meta)}
-                        data-testid={`play-${meta.sha1.slice(0, 8)}`}
-                      >
-                        立即游玩
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-ghost"
-                        onClick={() => props.onNetplay(meta)}
-                        // 第一条同时作为"联机开一局"的稳定入口（e2e 与快捷流程依赖它）
-                        data-testid={index === 0 ? 'landing-netplay' : `netplay-${meta.sha1.slice(0, 8)}`}
-                      >
-                        邀请联机
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn-quiet row-remove${confirming === meta.sha1 ? ' confirm' : ''}`}
-                        onClick={() => {
-                          if (confirming === meta.sha1) {
-                            setConfirming(null)
-                            props.onRemove(meta)
-                            return
-                          }
-                          setConfirming(meta.sha1)
-                        }}
-                        title="从本机移除这份 ROM（不会删除你磁盘上的原文件）"
-                        data-testid={`remove-${meta.sha1.slice(0, 8)}`}
-                      >
-                        {confirming === meta.sha1 ? '确认移除' : '移除'}
-                      </button>
-                    </span>
-                  </li>
-                ))}
-            </ul>
-          </div>
-
-          <div className="home-swap">
-            <span className="home-swap-label">换一个 ROM</span>
-            {dropzone}
-          </div>
-        </section>
-      ) : (
-        <section className="home-swap home-own-rom" data-testid="own-rom">
-          <span className="home-swap-label">想玩自己的 ROM？</span>
+      <section className="home-swap" data-testid="own-rom">
+        <span className="home-swap-label">{hasLibrary ? '添加 ROM' : '想玩自己的 ROM？'}</span>
+        {!hasLibrary && (
           <p className="note">
             拖入你自己的 .nes 文件即可，也可以和朋友联机 —— 文件只在本机解析，<strong>永不上传</strong>。
           </p>
-          {dropzone}
-        </section>
-      )}
+        )}
+        {dropzone}
+      </section>
 
       {props.busy && <p className="hint">处理中…</p>}
       {props.error && (
@@ -294,19 +353,6 @@ export function Home(props: HomeProps) {
       {SHOW_TEST_TOOLS && (
         <div className="dev-tools">
           <span className="dev-tools-label">开发</span>
-          <button
-            type="button"
-            className="link"
-            // 保留原 testid：e2e 与截图工具用它进入"选完 ROM"的流程
-            data-testid="load-test-rom"
-            disabled={props.busy}
-            onClick={() => {
-              const game = props.games[0]
-              if (game) props.onPlayGame(game, 'ask')
-            }}
-          >
-            试玩内置游戏（{props.games[0]?.title ?? '无'}）
-          </button>
           <span className="dev-tools-meta" data-testid="build-meta">
             内核 {props.coreId}
           </span>

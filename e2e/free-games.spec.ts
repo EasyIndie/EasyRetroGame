@@ -13,9 +13,8 @@ const BUILT_IN_ROM = resolve(import.meta.dirname, '../apps/web/public/games/dabg
 test('@smoke 首页直接列出免费游戏，一个按钮即可开玩', async ({ page }) => {
   await page.goto('/?core=mock')
 
-  const freeGames = page.getByTestId('free-games')
-  await expect(freeGames).toBeVisible()
-  await expect(freeGames).toContainText('无需任何文件')
+  const list = page.getByTestId('rom-list')
+  await expect(list).toBeVisible()
   await expect(page.getByTestId('game-dabg')).toBeVisible()
   // 内置位只留双人游戏：卡片上必须标出「双人」
   await expect(page.getByTestId('game-dabg')).toContainText('双人')
@@ -72,7 +71,7 @@ test('@smoke 邀请链接带 ?game= 时，打开即进入大厅（不需要任�
 test('@smoke 非法 ?game= 不会白屏', async ({ page }) => {
   await page.goto('/?core=mock&game=does-not-exist')
   await expect(page.getByTestId('home')).toBeVisible()
-  await expect(page.getByTestId('free-games')).toBeVisible()
+  await expect(page.getByTestId('rom-list')).toBeVisible()
 })
 
 /**
@@ -85,13 +84,13 @@ test('@smoke 首页各区块对齐（有本机 ROM 时也不错位）', async ({
   await expect(page.getByTestId('rom-ready')).toBeVisible()
   await page.getByTestId('ready-back').click()
 
-  await expect(page.getByTestId('library')).toBeVisible()
+  await expect(page.getByTestId('rom-list')).toBeVisible()
   const edges = await page.evaluate(() => {
     const pick = (selector: string): number | null => {
       const element = document.querySelector(selector)
       return element ? Math.round(element.getBoundingClientRect().x) : null
     }
-    return [pick('.home-intro'), pick('.free-games'), pick('.home-list'), pick('.dev-tools')]
+    return [pick('.home-intro'), pick('.rom-list'), pick('.home-swap'), pick('.dev-tools')]
   })
   expect(new Set(edges).size).toBe(1)
 })

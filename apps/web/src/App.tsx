@@ -429,15 +429,9 @@ export function App() {
           setNetplayRoom('')
           void openStored(meta)
         }}
-        onRemove={(meta) => {
+        onRemoveMany={(metas) => {
           void (async () => {
-            await store?.remove(meta.sha1)
-            await refreshLibrary()
-          })()
-        }}
-        onClearLibrary={() => {
-          void (async () => {
-            await store?.clear()
+            for (const meta of metas) await store?.remove(meta.sha1)
             await refreshLibrary()
           })()
         }}

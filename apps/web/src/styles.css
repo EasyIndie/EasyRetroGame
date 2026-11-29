@@ -1523,9 +1523,8 @@ button:disabled,
  * 两块内容的左边缘就错开一截，看起来"不整齐"。
  */
 .home-intro,
-.free-games,
-.home-list,
-.home-own-rom,
+.rom-list,
+.home-swap,
 .dev-tools {
   width: min(720px, 100%);
   margin-inline: auto;
@@ -1641,83 +1640,189 @@ input[type='file'] {
 }
 
 .dev-tools-meta {
-  margin-left: auto;
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 10.5px;
 }
 
-/* 本机 ROM：一行一个"开始"，点击即开 */
-.quickstart {
+/* ---------- 游戏列表：内置游戏与「我的 ROM」混排，靠标签区分 ---------- */
+
+.rom-list {
   display: grid;
   gap: 8px;
 }
 
-.quickstart-head {
+.rom-list-head {
   display: flex;
   align-items: baseline;
   gap: 8px;
 }
 
-.quickstart-head h2 {
+.rom-list-head h2 {
   font-size: 14px;
 }
 
-.quickstart-head .count {
-  color: var(--muted);
+.rom-list-head .count {
+  color: var(--accent);
   font-size: 11.5px;
 }
 
-.quickstart ul {
+.manage-toggle {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.manage-toggle.is-on {
+  border-color: var(--border-strong);
+  color: var(--fg);
+}
+
+.rom-list ul {
   display: grid;
   gap: 6px;
 }
 
-.quickstart-row {
+/* 每行永远只有两颗按钮（删除已收进管理模式的批量操作），
+   所以内置行与「我的」行的按钮列天然对齐 */
+.rom-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 14px;
+  padding: 11px 14px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--panel);
-  transition: border-color 120ms ease;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
 }
 
-.quickstart-row:hover {
+.rom-row:hover {
   border-color: var(--border-strong);
 }
 
-.quickstart-row.needed {
+.rom-row.needed {
   border-color: rgb(110 231 135 / 35%);
   background: linear-gradient(180deg, rgb(110 231 135 / 7%), transparent);
 }
 
-.quickstart-info {
+.rom-row.is-selected {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: var(--danger-soft);
+}
+
+.rom-info {
   display: grid;
-  gap: 1px;
+  gap: 2px;
+  flex: 1;
   min-width: 0;
 }
 
-.quickstart-info strong {
+.rom-info strong {
   overflow: hidden;
-  font-size: 13px;
+  font-size: 13.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.quickstart-info span {
+.rom-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 10.5px;
 }
 
-.quickstart-actions {
+.rom-tag {
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-family: var(--font-ui, inherit);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.rom-tag.built-in {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.rom-tag.mine {
+  border-color: var(--border);
+  background: rgb(255 255 255 / 4%);
+  color: var(--fg-dim);
+}
+
+.rom-tag.duo {
+  color: var(--muted);
+}
+
+.rom-tag.go {
+  background: rgb(110 231 135 / 14%);
+  color: #6ee787;
+}
+
+.rom-blurb {
+  color: var(--fg-dim);
+  font-size: 11.5px;
+}
+
+.rom-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   flex: none;
+}
+
+/* 两行按钮宽度一致，视觉上成一列 */
+.rom-actions .btn-go,
+.rom-actions .btn-ghost {
+  min-width: 84px;
+  justify-content: center;
+}
+
+/* 管理模式的勾选框：原生控件够用，只调尺寸与对齐 */
+.rom-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--danger);
+  cursor: pointer;
+}
+
+.select-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-elev);
+  font-size: 11.5px;
+}
+
+.select-count {
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.select-delete {
+  margin-left: auto;
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger);
+}
+
+.select-delete:disabled {
+  border-color: var(--border);
 }
 
 .home-foot {
@@ -2176,26 +2281,19 @@ input[type='file'] {
     display: none;
   }
 
-  .quickstart-row {
+  .rom-row {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
   }
 
-  .quickstart-actions {
+  .rom-actions {
     justify-content: flex-end;
   }
 }
 
-/* 首页：已有 ROM 时的形态 —— 列表居中、拖拽区降级为次要入口 */
-.home-list {
-  display: grid;
-  gap: 14px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
-}
-
-.home-list .dropzone {
+/* 首页：拖拽区永远排在列表下面，作为次要入口 */
+.home-swap .dropzone {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2205,32 +2303,32 @@ input[type='file'] {
   text-align: left;
 }
 
-.home-list .dropzone-icon {
+.home-swap .dropzone-icon {
   flex: none;
   width: 30px;
   height: 30px;
   font-size: 14px;
 }
 
-.home-list .dropzone-text {
+.home-swap .dropzone-text {
   justify-items: start;
   flex: 1;
   min-width: 0;
 }
 
-.home-list .dropzone-text strong {
+.home-swap .dropzone-text strong {
   font-size: 12.5px;
 }
 
-.home-list .dropzone-text span {
+.home-swap .dropzone-text span {
   font-size: 11px;
 }
 
-.home-list .dropzone-actions {
+.home-swap .dropzone-actions {
   flex: none;
 }
 
-.home-list .btn-play {
+.home-swap .btn-play {
   height: 30px;
   padding: 0 13px;
   font-size: 12px;
@@ -2248,21 +2346,7 @@ input[type='file'] {
   text-transform: uppercase;
 }
 
-/* 删除/清空：默认低调，确认态变红（两次点击，避免误删） */
-.quickstart-clear {
-  margin-left: auto;
-  height: 24px;
-  padding: 0 8px;
-  font-size: 11px;
-}
-
-.row-remove {
-  height: 28px;
-  padding: 0 10px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
+/* 删除确认态变红（两次点击，避免误删） */
 button.confirm {
   border-color: color-mix(in srgb, var(--danger) 55%, transparent);
   background: var(--danger-soft);
@@ -2285,10 +2369,6 @@ button.confirm:hover:not(:disabled) {
 @media (width <= 720px) {
   .theme-toggle-label {
     display: none;
-  }
-
-  .quickstart-clear {
-    font-size: 10.5px;
   }
 }
 
@@ -2341,41 +2421,26 @@ button {
   }
 
   /* 首页：拖拽区改上下排，按钮拉满 */
-  .home-list .dropzone,
+  .home-swap .dropzone,
   .home-hero .dropzone {
     display: grid;
     justify-items: center;
     gap: 8px;
   }
 
-  .home-list .dropzone-text {
+  .home-swap .dropzone-text {
     justify-items: center;
     text-align: center;
   }
 
-  .home-list .dropzone-actions,
+  .home-swap .dropzone-actions,
   .home-hero .dropzone-actions {
     width: 100%;
   }
 
-  .home-list .dropzone-actions .btn-play,
+  .home-swap .dropzone-actions .btn-play,
   .home-hero .dropzone-actions .btn-play {
     width: 100%;
-  }
-
-  /* 本机 ROM 行：主按钮吃掉剩余宽度，其余保持胶囊 */
-  .quickstart-actions {
-    display: flex;
-    width: 100%;
-    gap: 6px;
-  }
-
-  .quickstart-actions .btn-go {
-    flex: 1;
-  }
-
-  .quickstart-actions .btn-ghost {
-    flex: none;
   }
 
   /* 手机竖屏：给画面一个下限高度，剩下的让页面滚动 */
@@ -2404,11 +2469,11 @@ button {
     font-size: 12.5px;
   }
 
-  .quickstart-row {
+  .rom-row {
     padding: 8px 10px;
   }
 
-  .quickstart-info strong {
+  .rom-info strong {
     font-size: 12.5px;
   }
 }
@@ -2427,7 +2492,7 @@ button:disabled,
 
 /* 触屏：取消 hover 的"抬起"错觉，加大点击反馈 */
 @media (hover: none) {
-  .quickstart-row:hover {
+  .rom-row:hover {
     border-color: var(--border);
   }
 
@@ -2760,94 +2825,44 @@ button:disabled,
 
 /* 全屏下键位提示保留：正打着的时候最需要它；空间不够时由窄屏规则自己收敛 */
 
-/* ---------- 首页：内置免费游戏（零准备即可开玩） ---------- */
-
-.free-games {
-  display: grid;
-  gap: 8px;
-}
-
-.free-games .quickstart-head .count {
-  color: var(--accent);
-}
-
-.free-games ul {
-  display: grid;
-  gap: 8px;
-}
-
-.game-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--panel);
-  transition: border-color 120ms ease;
-}
-
-.game-card:hover {
-  border-color: var(--border-strong);
-}
-
-.game-info {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.game-info strong {
-  font-size: 13.5px;
-}
-
-.game-info > span {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.game-blurb {
-  color: var(--fg-dim) !important;
-  font-size: 11.5px !important;
-}
-
-.game-badge {
-  margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 600;
-}
-
-.game-actions {
-  display: flex;
-  gap: 6px;
-  flex: none;
-}
-
-.home-own-rom {
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
-}
-
 @media (width <= 720px) {
-  .free-games,
-  .home-own-rom {
-    width: 100%;
-  }
-
-  .game-card {
+  .rom-row {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
   }
 
-  .game-actions .btn-go {
+  /* 管理模式下的行只有"勾选框 + 信息"：勾选框留在标题左侧，不要单独占一行 */
+  .rom-row:has(.rom-check) {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+  }
+
+  .rom-actions {
+    width: 100%;
+  }
+
+  .rom-actions .btn-go {
     flex: 1;
+    min-width: 0;
+  }
+
+  .rom-actions .btn-ghost {
+    min-width: 0;
+  }
+
+  .rom-check {
+    align-self: flex-start;
+  }
+
+  .select-bar {
+    flex-wrap: wrap;
+  }
+
+  .select-delete {
+    margin-left: 0;
+    width: 100%;
   }
 }
 
@@ -2932,9 +2947,8 @@ button:disabled,
   background: color-mix(in srgb, var(--accent) 8%, var(--bg-elev));
 }
 
-/* 紧凑形态（已有 ROM 时）：图标与按钮同一行 */
-.home-list .dropzone,
-.home-own-rom .dropzone {
+/* 拖拽区宽屏一行、窄屏上下排 */
+.home-swap .dropzone {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2943,20 +2957,17 @@ button:disabled,
 }
 
 @media (width <= 720px) {
-  .home-list .dropzone,
-  .home-own-rom .dropzone {
+  .home-swap .dropzone {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
   }
 
-  .home-list .dropzone .dropzone-actions,
-  .home-own-rom .dropzone .dropzone-actions {
+  .home-swap .dropzone .dropzone-actions {
     width: 100%;
   }
 
-  .home-list .dropzone .btn-play,
-  .home-own-rom .dropzone .btn-play {
+  .home-swap .dropzone .btn-play {
     width: 100%;
   }
 }

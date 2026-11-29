@@ -26,14 +26,13 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
     const guest = await context.newPage()
 
     await host.goto('/?core=mock&transport=broadcast')
-    await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('ready-back').click()
-    await host.getByTestId('landing-netplay').click()
+    // 内置双人游戏：「邀请联机」直接进大厅（不再有开发版"试玩"入口）
+    await host.getByTestId('netplay-game-dabg').click()
     await host.getByTestId('lobby-create').click()
     const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
 
-    await guest.goto(`/?core=mock&room=${roomCode}&transport=broadcast`)
-    await guest.getByTestId('load-test-rom').click()
+    // 邀请链接自带 &game=<内置游戏>：受邀方零点击进大厅，不需要任何文件
+    await guest.goto(`/?core=mock&room=${roomCode}&transport=broadcast&game=dabg`)
     await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
 
     // 双方都必须能看到对方的准备状态（曾经完全看不到，导致不知道在等谁）
@@ -61,8 +60,8 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
     await expect.poll(async () => frameOf(guest), { timeout: 25000 }).toBeGreaterThan(120)
     const [hostFrame, guestFrame] = await Promise.all([frameOf(host), frameOf(guest)])
     expect(Math.abs(hostFrame - guestFrame)).toBeLessThanOrEqual(12)
-    await expect(host.getByTestId('netplay-sync')).toContainText('desync 0')
-    await expect(guest.getByTestId('netplay-sync')).toContainText('desync 0')
+    await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
+    await expect(guest.getByTestId('netplay-sync')).toContainText('不同步 0')
 
     await context.close()
   })
@@ -79,9 +78,8 @@ test.describe('netplay · 双实例 WebRTC', () => {
 
     // 房主：加载 ROM → 点"联机开一局" → 建房
     await host.goto('/?core=mock')
-    await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('ready-back').click()
-    await host.getByTestId('landing-netplay').click()
+    // 内置双人游戏：「邀请联机」直接进大厅（不再有开发版"试玩"入口）
+    await host.getByTestId('netplay-game-dabg').click()
     await host.getByTestId('lobby-create').click()
     const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
     expect(roomCode).toMatch(/^[A-Z0-9]{6}$/)
@@ -113,7 +111,7 @@ test.describe('netplay · 双实例 WebRTC', () => {
     expect(Math.abs(hostFrame - guestFrame)).toBeLessThanOrEqual(12)
 
     // 不允许出现 desync
-    await expect(host.getByTestId('netplay-sync')).toContainText('desync 0')
+    await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
 
     await hostContext.close()
     await guestContext.close()
@@ -133,14 +131,12 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
     const guest = await context.newPage()
 
     await host.goto('/?core=mock&transport=relay')
-    await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('ready-back').click()
-    await host.getByTestId('landing-netplay').click()
+    // 内置双人游戏：「邀请联机」直接进大厅（不再有开发版"试玩"入口）
+    await host.getByTestId('netplay-game-dabg').click()
     await host.getByTestId('lobby-create').click()
     const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
 
-    await guest.goto(`/?core=mock&room=${roomCode}&transport=relay`)
-    await guest.getByTestId('load-test-rom').click()
+    await guest.goto(`/?core=mock&room=${roomCode}&transport=relay&game=dabg`)
     await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
     // 双方都必须能看到对方的准备状态（曾经完全看不到，导致不知道在等谁）
     await expect(host.getByTestId('peer-ready-peer')).toHaveText('未准备')
@@ -165,7 +161,7 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
     }
     await expect.poll(async () => frameOf(host), { timeout: 25000 }).toBeGreaterThan(120)
     await expect.poll(async () => frameOf(guest), { timeout: 25000 }).toBeGreaterThan(120)
-    await expect(host.getByTestId('netplay-sync')).toContainText('desync 0')
+    await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
 
     // 对局中也能打开按键设置（曾经完全无法调整）
     await host.getByTestId('netplay-settings').click()
@@ -197,14 +193,13 @@ test.describe('netplay · P2P 失败自动降级', () => {
     const guest = await context.newPage()
 
     await host.goto('/?core=mock')
-    await host.getByTestId('load-test-rom').click()
-    await host.getByTestId('ready-back').click()
-    await host.getByTestId('landing-netplay').click()
+    // 内置双人游戏：「邀请联机」直接进大厅（不再有开发版"试玩"入口）
+    await host.getByTestId('netplay-game-dabg').click()
     await host.getByTestId('lobby-create').click()
     const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
 
-    await guest.goto(`/?core=mock&room=${roomCode}`)
-    await guest.getByTestId('load-test-rom').click()
+    // 邀请链接自带 &game=<内置游戏>：受邀方零点击进大厅
+    await guest.goto(`/?core=mock&room=${roomCode}&game=dabg`)
     await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
     await host.getByTestId('lobby-ready').click()
     await guest.getByTestId('lobby-ready').click()

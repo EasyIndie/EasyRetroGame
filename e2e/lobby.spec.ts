@@ -29,7 +29,7 @@ test('@smoke 受邀方看到专用加入页：显示需要哪份 ROM，且不提
   await expect(page.getByTestId('join-screen')).toContainText('0123456789ab')
 
   // 落地页上那些与本任务无关的入口不应出现（避免"不知道该点哪"）
-  await expect(page.getByTestId('library')).toHaveCount(0)
+  await expect(page.getByTestId('rom-list')).toHaveCount(0)
   await expect(page.locator('.hero-lede')).toHaveCount(0)
 
   // 只有"自己选文件"这一条路，没有下载/同步入口
