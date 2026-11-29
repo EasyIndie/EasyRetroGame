@@ -11,25 +11,24 @@
 ```bash
 corepack enable pnpm
 pnpm install
-pnpm dev        # 本机 http://127.0.0.1:5173
-pnpm dev:lan    # 局域网 https://<本机IP>:5173（自签证书，供其它设备访问）
+pnpm serve      # 构建 + 启动唯一服务：https://<本机IP>:4173
 pnpm verify     # 单命令全量校验
 ```
 
-局域网必须用 HTTPS：Web Crypto（ROM 指纹）与 AudioWorklet 都要求安全上下文，
-`http://192.168.x.x` 会导致"ROM 校验失败 / 没有声音"。首次访问需在浏览器里信任自签证书。
+`pnpm serve` 是**一个进程、一个端口**：页面与联机信令（`/signal`）同源，不需要反向代理。
+必须用 HTTPS —— Web Crypto（ROM 指纹）与 AudioWorklet 都要求安全上下文，
+`http://192.168.x.x` 会变成"ROM 校验失败 / 没有声音"。首次访问点一次"继续访问"信任自签证书
+（证书自动生成在 `.erg/`；换网段后删掉它重新生成，或设 `ERG_TLS_CERT` / `ERG_TLS_KEY` 用正式证书）。
+
+开发时用 `pnpm dev`（Vite HMR，http://127.0.0.1:5173）；联机调试再单独起信令
+`pnpm --filter @erg/server dev`（默认 :8787，Vite 会把 `/signal` 代理过去）。
 
 ## 联机（MVP）
 
-```bash
-pnpm --filter @erg/server dev   # 信令服务 :8787（房间 + 信令转发，不接触 ROM/画面）
-pnpm dev:lan                    # 页面 https://<本机IP>:5173
-# 或一条命令起两个：
-pnpm dev:all
-```
-
-流程：房主「联机开一局」→ 创建房间 → 复制邀请链接 → 好友打开链接（**各自提供同一份 ROM**）
-→ 双方「准备开始」→ 开局。HUD 会显示帧号、输入延迟、RTT、卡顿比例与 desync 次数。
+流程：房主「邀请联机」→ 创建房间 → 复制邀请链接 → 好友打开链接
+（内置游戏零准备；玩自己的 ROM 则**各自提供同一份文件**）
+→ 双方「准备开始」→ 开局。开开发者模式（`Ctrl/⌘ + Alt + Shift + D`）可看到
+帧号、输入延迟、RTT、卡顿比例与 desync 次数。
 
 - 联机只交换**按键与状态摘要**，不传 ROM、不传画面（服务端也拒绝二进制帧）。
 - 双端 ROM 指纹（SHA-1）与内核构建（`coreBuildId`）必须一致，大厅会直接提示不一致的原因。

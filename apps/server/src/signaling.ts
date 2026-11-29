@@ -9,6 +9,7 @@
  * MVP 形态：单进程 + 内存房间（无 Redis、无数据库），进程重启即清空。
  */
 import { createHash, randomUUID } from 'node:crypto'
+import type { Server as HttpServer } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
   type HelloMessage,
@@ -71,20 +72,52 @@ export interface SignalingServer {
 
 const DEFAULT_TTL_MS = 1000 * 60 * 60
 
+/**
+ * 两种启动方式：
+ *   1. 独立端口（测试/开发）：`createSignalingServer({ port })`
+ *   2. 挂在已有的 HTTP(S) 服务器上（正式部署，单进程单端口）：
+ *      `createSignalingServer({ port: 0, attachTo: server, path: '/signal' })`
+ *
+ * 第二种是正式形态：页面与信令同源。
+ *   好处 1：不需要反向代理，也就不存在"代理忘了配 WebSocket"这种部署事故；
+ *   好处 2：线上只有**一个**进程、一个端口要管。
+ */
 export function createSignalingServer(
-  options: ServerOptions & { port: number; host?: string },
+  options: ServerOptions & {
+    port: number
+    host?: string
+    /** 复用已有服务器（单端口部署）：此时 port 只用于上报 */
+    attachTo?: HttpServer
+    /** attachTo 模式下监听的路径（默认 /signal） */
+    path?: string
+  },
 ): Promise<SignalingServer> {
   const ttl = options.roomTtlMs ?? DEFAULT_TTL_MS
   const maxPeers = options.maxPeers ?? 2
   const maxBytes = options.maxMessageBytes ?? 64 * 1024
   const log = options.onLog ?? (() => {})
+  const attachPath = options.path ?? '/signal'
 
   const rooms = new Map<string, Room>()
-  const wss = new WebSocketServer({
-    port: options.port,
-    host: options.host ?? '0.0.0.0',
-    maxPayload: maxBytes,
-  })
+  const wss = options.attachTo
+    ? new WebSocketServer({ noServer: true, maxPayload: maxBytes })
+    : new WebSocketServer({
+        port: options.port,
+        host: options.host ?? '0.0.0.0',
+        maxPayload: maxBytes,
+      })
+
+  if (options.attachTo) {
+    const server = options.attachTo
+    server.on('upgrade', (request, socket, head) => {
+      const url = new URL(request.url ?? '/', 'http://placeholder')
+      if (url.pathname !== attachPath) {
+        socket.destroy()
+        return
+      }
+      wss.handleUpgrade(request, socket, head, (client) => wss.emit('connection', client, request))
+    })
+  }
 
   /** 每个连接当前所在的房间与身份 */
   const sessions = new WeakMap<WebSocket, { room: string; peerId: PeerId }>()
@@ -312,20 +345,23 @@ export function createSignalingServer(
     })
   })
 
+  const close = () =>
+    new Promise<void>((done) => {
+      clearInterval(timer)
+      for (const client of wss.clients) client.terminate()
+      wss.close(() => done())
+    })
+
+  // 挂在现有服务器上：没有自己的 listening 事件，立刻可用
+  if (options.attachTo) {
+    return Promise.resolve({ port: options.port, rooms, close })
+  }
+
   return new Promise((resolve, rejectPromise) => {
     wss.once('listening', () => {
       const address = wss.address()
       const port = typeof address === 'object' && address ? address.port : options.port
-      resolve({
-        port,
-        rooms,
-        close: () =>
-          new Promise<void>((done) => {
-            clearInterval(timer)
-            for (const client of wss.clients) client.terminate()
-            wss.close(() => done())
-          }),
-      })
+      resolve({ port, rooms, close })
     })
     wss.once('error', rejectPromise)
   })

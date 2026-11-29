@@ -3,8 +3,10 @@ import { type Page, expect, test } from '@playwright/test'
 /**
  * 真浏览器双实例联机验收（需要信令服务 + WebRTC）。
  *
- *   ERG_NETPLAY=1 pnpm --filter @erg/server dev   # 终端 A：信令
- *   ERG_NETPLAY=1 pnpm e2e                        # 终端 B
+ *   pnpm --filter @erg/server dev     # 终端 A：信令（Vite dev 会把 /signal 代理过去）
+ *   ERG_NETPLAY=1 pnpm e2e            # 终端 B
+ *
+ * 正式形态（单进程单端口）用 `pnpm serve`：页面与 /signal 同源，本条用例的协议路径完全相同。
  *
  * 默认跳过：CI 没有 STUN/TURN 与稳定信令环境，联机的确定性由
  * packages/netplay 的仿真测试保证；这条用例用于真机/局域网验收。

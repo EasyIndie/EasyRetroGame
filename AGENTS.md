@@ -34,9 +34,9 @@ pnpm install     # 首次
 pnpm verify      # format + lint + typecheck + unit + e2e-smoke(chromium)
 pnpm verify --strict   # M3 之后使用：pending 也算失败
 ERG_E2E_NO_WEBKIT=1 pnpm e2e  # 某台机器未装 webkit 时临时降级
-pnpm dev:lan                  # 局域网调试（HTTPS + 0.0.0.0，勿用于 e2e）
-pnpm --filter @erg/server dev # 信令服务（联机必需，:8787）
-pnpm dev:all                  # 同时起信令 + 局域网页面
+pnpm serve                    # 唯一服务：构建 + 静态页面 + 信令（https://<IP>:4173，单进程单端口）
+pnpm serve:only               # 同上但不重新构建（复用现有 dist）
+pnpm --filter @erg/server dev # 只起信令 :8787（开发时配合 pnpm dev 用）
 ERG_NETPLAY=1 pnpm e2e        # 含联机用例（需信令服务在跑）
 ```
 

@@ -1390,3 +1390,32 @@ Alter Ego 等无可再分发许可、Galaxy Patrol 头信息与文件长度不�
 - 开发者工具条里写明关闭方式：`⌘/Ctrl + Alt + Shift + D`（开了要知道怎么退）。
 - 门禁：`prod-ui` 改为断言"页面上没有开关 + 快捷键能开/能关"；e2e 同一条用例也走快捷键，
   并断言全站 `role="switch"` 数量为 0（防止开关又被加回来）。
+
+## 收敛成一个服务进程（2026-11）
+
+用户要求：_"现在起了几个服务，先停掉，统一使用一个。"_
+
+之前要三样东西同时在跑：Vite dev（5173）、Vite preview（4173）、信令服务（8787），
+页面靠 Vite 的 `/signal` 代理去连信令 —— 换台机器/换个部署环境就忘配代理，联机直接不通。
+
+现在只有 **`pnpm serve`**：一个进程、一个端口。
+
+```
+https://<本机IP>:4173/          前端（apps/web/dist 静态产物 + SPA 回退）
+wss://<本机IP>:4173/signal      信令（同源，连代理都不需要了）
+```
+
+实现要点：
+
+- `apps/server/src/main.ts` 变成唯一入口：HTTPS 静态服务器（MIME / 长缓存 / SPA 回退 /
+  跨源隔离头）+ 把信令挂在同一个 server 上；
+- `createSignalingServer` 新增 `attachTo` / `path` 选项（`WebSocketServer({ noServer: true })`
+  - 自己处理 `upgrade`），既能独立端口跑（测试用），也能挂在已有服务器上（正式形态）；
+- TLS：默认用 `openssl` 生成自签证书并缓存在 `.erg/`（已 gitignore），
+  换网段就删掉重新生成，或用 `ERG_TLS_CERT` / `ERG_TLS_KEY` 指正式证书；
+- 脚本：`pnpm serve`（构建 + 启动）、`pnpm serve:only`（复用现有 dist）；
+  删掉 `preview:lan` 与 `dev:all`（后者就是"起两个服务"，与本次目标相反）；
+- `pnpm dev`（Vite HMR）保留给开发与 e2e，联机调试时才需要另起 `@erg/server dev`。
+
+已实测（单进程单端口）：首页正常 → 内置游戏用真内核开局 → 建房 →
+另一浏览器开邀请链接 → 双方准备 → `同步正常`，全程无 404、无页面报错。

@@ -35,3 +35,6 @@ test-results/
 playwright-report/
 blob-report/
 .playwright/
+
+# 本机自签证书缓存（pnpm serve 自动生成）
+.erg/
