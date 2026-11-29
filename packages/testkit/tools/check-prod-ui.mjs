@@ -115,9 +115,15 @@ try {
 } finally {
   await browser.close()
   try {
-    process.kill(-preview, 'SIGTERM')
+    process.kill(-preview.pid, 'SIGTERM')
   } catch {
     // 预览进程可能已经退出
+  }
+  // pnpm 会再套一层 node：整组杀掉，否则 4179 会一直挂着（下次跑起不来）
+  try {
+    execFileSync('pkill', ['-f', `vite preview --port ${PORT}`], { stdio: 'ignore' })
+  } catch {
+    // 没有匹配进程
   }
 }
 
