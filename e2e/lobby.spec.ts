@@ -22,7 +22,7 @@ test('@smoke 邀请链接：打开后提示加入房间，给 ROM 后进入大�
  * 以前受邀方落在完整的落地页上（营销文案 + 游戏库 + 测试 ROM），反馈是"不知道该点哪"。
  */
 test('@smoke 受邀方看到专用加入页：显示需要哪份 ROM，且不提供下载', async ({ page }) => {
-  await page.goto('/?core=mock&room=ABCDEF&rom=0123456789abcdef&name=Contra.nes')
+  await page.goto('/?core=mock&room=ABCDEF&rom=0123456789abcdef0123456789abcdef01234567&name=Contra.nes')
 
   await expect(page.getByTestId('join-screen')).toBeVisible()
   await expect(page.getByTestId('join-rom-name')).toHaveText('Contra.nes')
@@ -38,7 +38,7 @@ test('@smoke 受邀方看到专用加入页：显示需要哪份 ROM，且不提
 })
 
 test('@smoke 邀请页拒绝不匹配的 ROM（并给出两个指纹）', async ({ page }) => {
-  await page.goto('/?core=mock&room=ABCDEF&rom=0123456789abcdef')
+  await page.goto('/?core=mock&room=ABCDEF&rom=0123456789abcdef0123456789abcdef01234567')
   // 内置测试 ROM 的指纹必然不同
   await page.getByTestId('load-test-rom').click()
   await expect(page.getByTestId('rom-error')).toContainText('不一致')

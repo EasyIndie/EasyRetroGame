@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { computeRomSha1, createRomStore, validateRom } from '@erg/rom'
+import { computeRomSha1, validateRom } from '@erg/rom'
 import type { StoredRomMeta } from '@erg/rom'
 import {
   type InputProfile,
@@ -22,6 +22,9 @@ import { HOMEBREW_GAMES, findGame, type HomebrewGame } from './games/catalog.ts'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
 import { Home } from './home/Home.tsx'
 import { installDevModeShortcut, isDevMode } from './dev/devmode.ts'
+import { displayName } from './app/display-name.ts'
+import { readUrlParams } from './app/url-params.ts'
+import { useRomLibrary } from './app/useRomLibrary.ts'
 
 interface LoadedRom {
   name: string
@@ -31,52 +34,23 @@ interface LoadedRom {
   gameId?: string
 }
 
-/**
- * 昵称：默认用 ROM 指纹前 4 位（同一 ROM 的两个人会撞名），
- * 因此拼上每位玩家本机的随机后缀——大厅里同名的两个人无法分辨谁是谁。
- */
-function displayName(sha1: string): string {
-  const key = 'erg.player-tag'
-  let tag = globalThis.localStorage?.getItem(key) ?? ''
-  if (!tag) {
-    tag = String(Math.floor(1000 + Math.random() * 9000))
-    try {
-      globalThis.localStorage?.setItem(key, tag)
-    } catch {
-      // 隐私模式下 localStorage 不可用：退化为本次会话内的随机后缀
-    }
-  }
-  return `玩家-${sha1.slice(0, 4)}${tag.slice(-2)}`
-}
-
 export function App() {
   const [loaded, setLoaded] = useState<LoadedRom | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [library, setLibrary] = useState<StoredRomMeta[]>([])
   const [busy, setBusy] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [profile, setProfile] = useState<InputProfile>(() => loadProfile())
   const [players, setPlayers] = useState<PlayerCount>(() => loadPlayerCount())
   const [keyboardPort, setKeyboardPort] = useState<KeyboardPort>(() => loadKeyboardPort())
   const [turboHz, setTurboHz] = useState<number>(() => loadTurboHz())
-  const roomFromUrl = useMemo(
-    () => new URLSearchParams(globalThis.location?.search ?? '').get('room') ?? '',
-    [],
-  )
-  const expectedRomSha1 = useMemo(
-    () => new URLSearchParams(globalThis.location?.search ?? '').get('rom') ?? '',
-    [],
-  )
+  // 一次解析全部 URL 参数（邀请码/指纹/文件名/内置游戏）—— 规则见 app/url-params.ts
+  const urlParams = useMemo(() => readUrlParams(globalThis.location?.search), [])
+  const roomFromUrl = urlParams.room
+  const expectedRomSha1 = urlParams.romSha1
   // 邀请链接里带文件名：受邀方据此确认"是不是同一个文件"（文件名只是提示，真正判定靠指纹）
-  const expectedRomName = useMemo(
-    () => new URLSearchParams(globalThis.location?.search ?? '').get('name') ?? '',
-    [],
-  )
+  const expectedRomName = urlParams.romName
   /** 邀请链接里的内置游戏 id（`?game=`）：受邀方无需任何文件即可加入 */
-  const gameFromUrl = useMemo(
-    () => new URLSearchParams(globalThis.location?.search ?? '').get('game') ?? '',
-    [],
-  )
+  const gameFromUrl = urlParams.game
   /** null = 非联机；'' = 联机大厅（未指定房间）；其它 = 直接进该房间 */
   const [netplayRoom, setNetplayRoom] = useState<string | null>(roomFromUrl ? roomFromUrl : null)
   /**
@@ -126,43 +100,28 @@ export function App() {
       return 'unknown'
     }
   }, [coreId])
-  const store = useMemo(() => {
-    try {
-      return createRomStore()
-    } catch {
-      return null // 隐私模式等场景：降级为"本次可玩、不保存"
-    }
-  }, [])
-
-  const refreshLibrary = useCallback(async () => {
-    if (!store) return
-    setLibrary(await store.list())
-  }, [store])
-
-  useEffect(() => {
-    void refreshLibrary()
-  }, [refreshLibrary])
+  const libraryStore = useRomLibrary()
+  const library = libraryStore.entries
 
   /**
    * 受邀者「零点击进房」：邀请链接带 ROM 指纹，本机 IndexedDB 里若有同一份，
    * 直接载入并进入大厅，不需要再拖文件。
    */
   useEffect(() => {
-    if (!joinCode || !expectedRomSha1 || !store || loaded) return
+    if (!joinCode || !expectedRomSha1 || !libraryStore.available || loaded) return
     let cancelled = false
     void (async () => {
-      const list = await store.list()
-      const hit = list.find((meta) => meta.sha1 === expectedRomSha1)
+      const hit = await libraryStore.find(expectedRomSha1)
       if (!hit || cancelled) return
-      const record = await store.get(hit.sha1)
-      if (!record || cancelled) return
-      setLoaded({ name: record.name, sha1: record.sha1, bytes: record.data })
+      const bytes = await libraryStore.read(hit.sha1)
+      if (!bytes || cancelled) return
+      setLoaded({ name: hit.name, sha1: hit.sha1, bytes })
       setNetplayRoom(joinCode)
     })()
     return () => {
       cancelled = true
     }
-  }, [expectedRomSha1, joinCode, loaded, store])
+  }, [expectedRomSha1, joinCode, loaded, libraryStore])
 
   const openRom = useCallback(
     async (file: File) => {
@@ -183,8 +142,10 @@ export function App() {
           )
           return
         }
-        await store?.put({ sha1, name: file.name, bytes: bytes.byteLength, header: validation.header }, bytes)
-        await refreshLibrary()
+        await libraryStore.put(
+          { sha1, name: file.name, bytes: bytes.byteLength, header: validation.header },
+          bytes,
+        )
         if (joinCode) {
           // 受邀进房：不用再问"单人还是联机"
           setLoaded({ name: file.name, sha1, bytes })
@@ -207,33 +168,33 @@ export function App() {
         setBusy(false)
       }
     },
-    [expectedRomSha1, joinCode, refreshLibrary, store],
+    [expectedRomSha1, joinCode, libraryStore],
   )
 
   const openStored = useCallback(
     async (meta: StoredRomMeta) => {
-      if (!store) return
+      if (!libraryStore.available) return
       setError(null)
       setBusy(true)
       try {
-        const record = await store.get(meta.sha1)
-        if (!record) {
+        const data = await libraryStore.read(meta.sha1)
+        if (!data) {
           setError('本地副本已丢失，请重新拖入 ROM')
           return
         }
-        if (joinCode && expectedRomSha1 && record.sha1 !== expectedRomSha1) {
+        if (joinCode && expectedRomSha1 && meta.sha1 !== expectedRomSha1) {
           setError(
-            `这份 ROM 与房间要求的不一致（房间：${expectedRomSha1.slice(0, 12)}… / 你选的：${record.sha1.slice(0, 12)}…）。联机必须使用完全相同的 ROM 文件。`,
+            `这份 ROM 与房间要求的不一致（房间：${expectedRomSha1.slice(0, 12)}… / 你选的：${meta.sha1.slice(0, 12)}…）。联机必须使用完全相同的 ROM 文件。`,
           )
           return
         }
-        setLoaded({ name: record.name, sha1: record.sha1, bytes: record.data })
+        setLoaded({ name: meta.name, sha1: meta.sha1, bytes: data })
         if (joinCode) setNetplayRoom(joinCode)
       } finally {
         setBusy(false)
       }
     },
-    [expectedRomSha1, joinCode, store],
+    [expectedRomSha1, joinCode, libraryStore],
   )
 
   /**
@@ -434,10 +395,7 @@ export function App() {
           void openStored(meta)
         }}
         onRemoveMany={(metas) => {
-          void (async () => {
-            for (const meta of metas) await store?.remove(meta.sha1)
-            await refreshLibrary()
-          })()
+          void libraryStore.removeMany(metas.map((meta) => meta.sha1))
         }}
         onOpenSettings={() => setSettingsOpen(true)}
       />

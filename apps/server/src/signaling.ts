@@ -60,6 +60,12 @@ export interface ServerOptions {
   maxPeers?: number
   /** 单条消息最大字节数（防止有人用信令通道传大文件） */
   maxMessageBytes?: number
+  /** 同时存在的房间上限（防止有人脚本无限建房把内存吃光） */
+  maxRooms?: number
+  /** 单个连接每窗口允许的消息数（基础限速，挡住批量刷包） */
+  maxMessagesPerWindow?: number
+  /** 限速窗口（毫秒） */
+  rateWindowMs?: number
   /** 允许的来源（浏览器直连时需要） */
   onLog?: (event: string, detail?: Record<string, unknown>) => void
 }
@@ -71,6 +77,11 @@ export interface SignalingServer {
 }
 
 const DEFAULT_TTL_MS = 1000 * 60 * 60
+/** 房间上限：单进程 MVP 够用即可，超出直接拒绝（宁可"稍后再试"也不要被内存打死） */
+const DEFAULT_MAX_ROOMS = 200
+/** 限速：正常操作是每秒 <10 条（ping 每 2s 一次）；给到 60 条/秒已经很宽松 */
+const DEFAULT_MAX_MESSAGES_PER_WINDOW = 120
+const DEFAULT_RATE_WINDOW_MS = 2000
 
 /**
  * 两种启动方式：
@@ -95,6 +106,9 @@ export function createSignalingServer(
   const ttl = options.roomTtlMs ?? DEFAULT_TTL_MS
   const maxPeers = options.maxPeers ?? 2
   const maxBytes = options.maxMessageBytes ?? 64 * 1024
+  const maxRooms = options.maxRooms ?? DEFAULT_MAX_ROOMS
+  const maxMessagesPerWindow = options.maxMessagesPerWindow ?? DEFAULT_MAX_MESSAGES_PER_WINDOW
+  const rateWindowMs = options.rateWindowMs ?? DEFAULT_RATE_WINDOW_MS
   const log = options.onLog ?? (() => {})
   const attachPath = options.path ?? '/signal'
 
@@ -177,6 +191,11 @@ export function createSignalingServer(
         reject(socket, 'room', '房间不存在或已过期')
         return
       }
+      if (rooms.size >= maxRooms) {
+        // 不清理的话，一个脚本就能把进程内存吃光（房间靠 TTL 回收，但可以瞬间创建无数个）
+        reject(socket, 'full', '服务器房间已满，请稍后再试')
+        return
+      }
       room = {
         code,
         host: message.peer.peerId,
@@ -246,6 +265,9 @@ export function createSignalingServer(
     }
   }
 
+  /** 每连接的限速窗口（惰性重建，避免为每个连接存一个定时器） */
+  const rateState = new WeakMap<WebSocket, { windowStart: number; count: number }>()
+
   wss.on('connection', (socket: WebSocket) => {
     // ws 在超过 maxPayload 时会直接抛 RangeError（连接被强制关闭）：
     // 必须自己接住，否则会成为未捕获异常把进程带崩。
@@ -259,6 +281,20 @@ export function createSignalingServer(
     })
 
     socket.on('message', (data: unknown, isBinary: boolean) => {
+      // 限速：窗口内超量直接断开。放在最前面，二进制/超大帧也要计入（否则刷大包绕过）
+      const now = Date.now()
+      const rate = rateState.get(socket)
+      if (!rate || now - rate.windowStart >= rateWindowMs) {
+        rateState.set(socket, { windowStart: now, count: 1 })
+      } else {
+        rate.count += 1
+        if (rate.count > maxMessagesPerWindow) {
+          log('socket.rate_limited', { count: rate.count })
+          socket.close(1008, 'too many messages')
+          return
+        }
+      }
+
       const session = sessions.get(socket)
       if (isBinary) {
         reject(socket, 'room', '本服务只接受 JSON 信令，不接受二进制数据')

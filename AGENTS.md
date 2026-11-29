@@ -89,4 +89,4 @@ pnpm fixtures:build      # 生成无版权争议的测试 ROM（不入库）
 ## 8. 当前阶段
 
 MVP（允许一把梭哈）：主干开发，3 个里程碑 `M1 单人可玩` → `M2 联机可玩` → `M3 可验收`。
-进度见 `docs/m1-progress.md`。v0.1.0 之后转入规范流程（issue → task → failing test → PR → 门禁 → 5 分钟人工验收）。
+进度见 `docs/log/2026-11-m1.md`。v0.1.0 之后转入规范流程（issue → task → failing test → PR → 门禁 → 5 分钟人工验收）。

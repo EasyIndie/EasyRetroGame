@@ -1,7 +1,7 @@
 /**
  * 播放器编排：内核 + 帧时钟 + 渲染 + 音频 + 输入。
  *
- * MVP 决策（记录在 docs/m1-progress.md）：模拟在主线程运行。
+ * MVP 决策（记录在 docs/log/2026-11-m1.md）：模拟在主线程运行。
  * 依据：QuickNES 实测 runFrame p95 = 0.14ms，占 16.7ms 帧预算的 1%，
  * 上 Worker 的收益远小于复杂度（OffscreenCanvas 兼容、内存拷贝、调试成本）。
  * 调度逻辑已抽在 `@erg/av` 的 FrameClock 里，v0.2 迁到 Worker 是机械改动。
@@ -31,6 +31,7 @@ import {
   resolveInput,
 } from '@erg/input'
 import { loadEmulator } from './loadCore.ts'
+import { HUD_INTERVAL_MS, emptyHud, p95, pushSample } from './hud-sample.ts'
 import type { HudSnapshot, PlayerStatus } from './types.ts'
 
 export interface UsePlayerOptions {
@@ -74,44 +75,12 @@ export interface UsePlayerResult {
   muted: boolean
 }
 
-const HUD_INTERVAL_MS = 250
-const STAGE_SAMPLE_LIMIT = 240
-
-function pushSample(samples: number[], value: number): void {
-  samples.push(value)
-  if (samples.length > STAGE_SAMPLE_LIMIT) samples.shift()
-}
-
 export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [status, setStatus] = useState<PlayerStatus>('loading')
   const [error, setError] = useState<string | undefined>(undefined)
   const [muted, setMutedState] = useState(false)
-  const [hud, setHud] = useState<HudSnapshot>({
-    fps: 0,
-    frameTimeMs: 0,
-    droppedFrames: 0,
-    audioLevel: 0,
-    audioTarget: 0,
-    underruns: 0,
-    audioChunks: 0,
-    audioContext: '',
-    audioLatencyMs: 0,
-    audioQueueMs: 0,
-    audioOutputMs: 0,
-    audioResyncs: 0,
-    audioDropped: 0,
-    audioShortages: 0,
-    audioRatio: 1,
-    pacing: 'clock',
-    audioPlayedFrames: 0,
-    stageEmulateMs: 0,
-    stageRenderMs: 0,
-    stageAudioMs: 0,
-    inputDelayFrames: 0,
-    scale: 1,
-    backend: '-',
-  })
+  const [hud, setHud] = useState<HudSnapshot>(emptyHud)
 
   const runtime = useRef<{
     emulator?: Emulator
@@ -141,6 +110,12 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     fpsCounter: { frames: number; since: number }
     muted: boolean
     audioError: string | undefined
+    /**
+     * e2e/调试用的输入快照：**一个对象，反复改写**。
+     * 之前每帧 `globalThis.__ergInput = { ..., raw: [..], applied: [..] }`
+     * 会稳定产生 3 个垃圾对象（60fps × 3），既浪费 GC，也让"零分配热路径"这条自述不成立。
+     */
+    inputProbe: { frame: number; raw: [number, number]; applied: [number, number] }
   }>({
     stage: { emulate: [], render: [], audio: [] },
     turboFrame: 0,
@@ -157,6 +132,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     muted: false,
     raf: undefined,
     audioError: undefined,
+    inputProbe: { frame: 0, raw: [0, 0], applied: [0, 0] },
   })
 
   // 初始化内核与渲染器（异步），失败时把原因展示给用户
@@ -213,6 +189,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       state.audio?.dispose().catch(() => {})
       state.renderer?.dispose()
       state.emulator?.destroy()
+      const inputProbe = { frame: 0, raw: [0, 0] as [number, number], applied: [0, 0] as [number, number] }
       runtime.current = {
         stage: { emulate: [], render: [], audio: [] },
         turboFrame: 0,
@@ -229,10 +206,14 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         muted: false,
         raf: undefined,
         audioError: undefined,
+        inputProbe,
       }
+      ;(globalThis as unknown as { __ergInput?: typeof inputProbe }).__ergInput = inputProbe
     }
     // 注意：这里**不能**把 options.profile 放进依赖。
     // 否则在设置面板里改一个键位就会重建内核、重载 ROM —— 表现为"改键后必须重开游戏"。
+    // 它们只在初始化时读一次，之后由下面两个 effect 增量更新（e2e「改键立即生效」守着这个不变量）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上：改键/改连发不能重建运行时
   }, [options.coreId, options.rom])
 
   // 改键只换绑定，不重建内核（键盘是"某个玩家的设备"，换的是映射表）
@@ -360,12 +341,13 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       state.emulator.setInput(1, turboPort1)
       state.turboFrame += 1
 
-      // 调试/自动化钩子：e2e 与 HUD 需要能直接看到"内核实际收到的位"
-      ;(globalThis as unknown as { __ergInput?: unknown }).__ergInput = {
-        frame: state.turboFrame,
-        raw: [port0, port1],
-        applied: [turboPort0, turboPort1],
-      }
+      // 调试/自动化钩子：e2e 与 HUD 需要直接看到"内核实际收到的位"
+      const probe = state.inputProbe
+      probe.frame = state.turboFrame
+      probe.raw[0] = port0
+      probe.raw[1] = port1
+      probe.applied[0] = turboPort0
+      probe.applied[1] = turboPort1
 
       const emulateStarted = performance.now()
       let frame = state.emulator.runFrame()
@@ -397,17 +379,12 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     // HUD 节流更新，避免每帧触发 React 渲染
     const elapsed = now - state.fpsCounter.since
     if (elapsed >= HUD_INTERVAL_MS) {
-      const sorted = [...state.lastFrameMs].sort((a, b) => a - b)
-      const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0
+      // 百分位统一走 @erg/telemetry（hud-sample.ts）：HUD 与 CI 门禁算的是同一套数
+      const frameP95 = p95(state.lastFrameMs)
       const audio = state.audio?.stats
-      const stageP95 = (samples: number[]) => {
-        if (samples.length === 0) return 0
-        const sorted = [...samples].sort((a, b) => a - b)
-        return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0
-      }
       setHud({
         fps: (state.fpsCounter.frames * 1000) / elapsed,
-        frameTimeMs: p95,
+        frameTimeMs: frameP95,
         droppedFrames: state.clock.droppedFrames,
         audioLevel: audio?.level ?? state.audioRing?.level ?? 0,
         audioTarget: audio?.targetLevel ?? 0,
@@ -423,9 +400,9 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         pacing: state.pacing,
         audioDropped: audio?.droppedFrames ?? 0,
         audioPlayedFrames: audio?.playedFrames ?? 0,
-        stageEmulateMs: stageP95(state.stage.emulate),
-        stageRenderMs: stageP95(state.stage.render),
-        stageAudioMs: stageP95(state.stage.audio),
+        stageEmulateMs: p95(state.stage.emulate),
+        stageRenderMs: p95(state.stage.render),
+        stageAudioMs: p95(state.stage.audio),
         ...(state.audioError ? { audioError: state.audioError } : {}),
         inputDelayFrames: 0,
         scale: state.renderer.stats.scale,

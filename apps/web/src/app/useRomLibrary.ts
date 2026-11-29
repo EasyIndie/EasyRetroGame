@@ -1,0 +1,81 @@
+/**
+ * 本机 ROM 库（IndexedDB）的读写封装。
+ *
+ * 从 `App` 里抽出来的原因：`App` 同时管路由、加载、联机编排，已经很长；
+ * 而"库"是一个边界清晰、可单独讨论的东西（隐私模式下降级、写入后刷新、
+ * 批量删除、按指纹命中）。抽出来之后 `App` 只关心"库是谁、怎么变"。
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { type StoredRomMeta, createRomStore } from '@erg/rom'
+
+export interface RomLibrary {
+  entries: StoredRomMeta[]
+  /** IndexedDB 不可用（隐私模式等）：本次可玩但不落盘 */
+  available: boolean
+  refresh(): Promise<void>
+  /** 写入一份 ROM（同名/同指纹覆盖），并刷新列表 */
+  put(meta: Omit<StoredRomMeta, 'addedAt'>, bytes: Uint8Array): Promise<void>
+  /** 取回内容；本地副本丢失时返回 null */
+  read(sha1: string): Promise<Uint8Array | null>
+  /** 批量移除（管理模式的"删除所选"） */
+  removeMany(sha1s: readonly string[]): Promise<void>
+  /** 按指纹找条目（受邀方零点击进房用） */
+  find(sha1: string): Promise<StoredRomMeta | null>
+}
+
+export function useRomLibrary(): RomLibrary {
+  const store = useMemo(() => {
+    try {
+      return createRomStore()
+    } catch {
+      return null // 隐私模式等场景：降级为"本次可玩、不保存"
+    }
+  }, [])
+  const [entries, setEntries] = useState<StoredRomMeta[]>([])
+
+  const refresh = useCallback(async () => {
+    if (!store) return
+    setEntries(await store.list())
+  }, [store])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  const put = useCallback(
+    async (meta: Omit<StoredRomMeta, 'addedAt'>, bytes: Uint8Array) => {
+      await store?.put(meta, bytes)
+      await refresh()
+    },
+    [store, refresh],
+  )
+
+  const read = useCallback(
+    async (sha1: string) => {
+      if (!store) return null
+      const record = await store.get(sha1)
+      return record?.data ?? null
+    },
+    [store],
+  )
+
+  const removeMany = useCallback(
+    async (sha1s: readonly string[]) => {
+      if (!store) return
+      for (const sha1 of sha1s) await store.remove(sha1)
+      await refresh()
+    },
+    [store, refresh],
+  )
+
+  const find = useCallback(
+    async (sha1: string) => {
+      if (!store) return null
+      const list = await store.list()
+      return list.find((meta) => meta.sha1 === sha1) ?? null
+    },
+    [store],
+  )
+
+  return { entries, available: store !== null, refresh, put, read, removeMany, find }
+}

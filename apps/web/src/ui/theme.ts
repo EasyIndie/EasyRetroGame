@@ -12,7 +12,9 @@
 export type ThemeChoice = 'auto' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
 
-const STORAGE_KEY = 'erg.theme'
+import { STORAGE_KEYS } from './storage-keys.ts'
+
+const STORAGE_KEY = STORAGE_KEYS.theme
 
 const listeners = new Set<() => void>()
 

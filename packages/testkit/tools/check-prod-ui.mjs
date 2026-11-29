@@ -14,12 +14,10 @@
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { connect as netConnect } from 'node:net'
 import { chromium } from '@playwright/test'
-
-// eslint 的 Node 环境未声明全局 fetch（Node 18+ 才有）；本脚本按需显式取用
-const fetchUrl = globalThis.fetch
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
@@ -40,28 +38,38 @@ if (!existsSync(resolve(ROOT, 'apps/web/dist/index.html'))) {
   process.exit(1)
 }
 
-const preview = spawn(
-  'pnpm',
-  ['--filter', '@erg/web', 'exec', 'vite', 'preview', '--port', String(PORT), '--strictPort'],
-  { cwd: ROOT, stdio: 'ignore', detached: true },
-)
+/**
+ * 起的是**真正的部署形态**（`apps/server/src/main.ts`：HTTPS 静态 + /signal 同端口），
+ * 而不是 `vite preview` —— 门禁要验证的是"发出去的那一份"，包括 MIME、SPA 回退、缓存头。
+ */
+const preview = spawn(process.execPath, [join(ROOT, 'apps/server/src/main.ts')], {
+  cwd: ROOT,
+  stdio: 'ignore',
+  detached: true,
+  env: { ...process.env, ERG_PORT: String(PORT) },
+})
 preview.unref()
 
-const base = `http://127.0.0.1:${PORT}`
+const base = `https://127.0.0.1:${PORT}`
 const browser = await chromium.launch({ channel: 'chromium' })
 try {
-  // 等预览服务器就绪
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    try {
-      const response = await fetchUrl(base)
-      if (response.ok) break
-    } catch {
-      // 还没起来
-    }
+  // 等服务器就绪（自签证书，fetch 会因证书失败 → 用 TCP 探活）
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const up = await new Promise((done) => {
+      const socket = netConnect({ port: PORT, host: '127.0.0.1' }, () => {
+        socket.end()
+        done(true)
+      })
+      socket.on('error', () => done(false))
+    })
+    if (up) break
     await new Promise((r) => setTimeout(r, 250))
   }
 
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 900 },
+    ignoreHTTPSErrors: true,
+  })
   await page.goto(`${base}/?core=mock`)
   await page.waitForTimeout(600)
 
@@ -119,9 +127,8 @@ try {
   } catch {
     // 预览进程可能已经退出
   }
-  // pnpm 会再套一层 node：整组杀掉，否则 4179 会一直挂着（下次跑起不来）
   try {
-    execFileSync('pkill', ['-f', `vite preview --port ${PORT}`], { stdio: 'ignore' })
+    execFileSync('pkill', ['-f', 'apps/server/src/main.ts'], { stdio: 'ignore' })
   } catch {
     // 没有匹配进程
   }

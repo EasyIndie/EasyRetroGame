@@ -14,6 +14,7 @@ import {
   decode,
   encode,
 } from '@erg/protocol'
+import { retryDelayMs, shouldRetry } from './reconnect.ts'
 
 export interface SignalingEvents {
   onOpen?(): void
@@ -131,9 +132,10 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
 
     socket.onclose = () => {
       events.onClose?.()
-      if (closedByUser || !pendingHello || retries >= 5) return
+      // 重连策略见 reconnect.ts（纯函数，有单测）：用户主动关闭 / 没进过房 / 超过上限都不重连
+      if (!shouldRetry({ closedByUser, hasPendingHello: pendingHello !== null, retries })) return
       retries += 1
-      setTimeout(connect, Math.min(4000, 300 * 2 ** retries))
+      setTimeout(connect, retryDelayMs(retries))
     }
 
     socket.onerror = () => {

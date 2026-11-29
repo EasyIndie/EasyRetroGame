@@ -6,7 +6,7 @@
 
 ## 非目标
 
-- 不上 Worker（依据：runFrame p95 = 0.14ms，占帧预算 1%，见 docs/m1-progress.md）。
+- 不上 Worker（依据：runFrame p95 = 0.14ms，占帧预算 1%，见 docs/log/2026-11-m1.md）。
 - 不做 CRT 着色器/滤镜链（MVP 只要整数缩放的清晰像素）。
 - 不做音频后端的自动切换（AudioWorklet 不可用则静音降级，不退回 ScriptProcessor）。
 

@@ -116,8 +116,23 @@ export function NetplayView(props: NetplayViewProps) {
 
   const remotePeerId = lobby.peers.find((peer) => peer.peerId !== lobby.peerId)?.peerId
 
+  /**
+   * 把 lobby 的字段解构成局部量：回调里只认这些值，依赖数组才写得准。
+   * （直接在依赖里写 `lobby` 会让回调每次渲染都重建；只写 `lobby.xxx` 时 lint 又只能报"少了 lobby"。）
+   */
+  const {
+    start: lobbyStart,
+    isHost: lobbyIsHost,
+    slot: lobbySlot,
+    signalingChannel: lobbySignalingChannel,
+    relayChannel: lobbyRelayChannel,
+    rttMs: lobbyRttMs,
+    roomCode: lobbyRoomCode,
+    peerId: lobbyPeerId,
+  } = lobby
+
   const startMatch = useCallback(async () => {
-    if (!lobby.start || !remotePeerId || starting) return
+    if (!lobbyStart || !remotePeerId || starting) return
     setStarting(true)
     setError(undefined)
     try {
@@ -132,10 +147,10 @@ export function NetplayView(props: NetplayViewProps) {
       let transportLabel: 'P2P' | '中继' | '本机' = 'P2P'
 
       if (mode === 'broadcast') {
-        transport = createBroadcastTransport({ channel: lobby.roomCode, selfId: lobby.peerId })
+        transport = createBroadcastTransport({ channel: lobbyRoomCode, selfId: lobbyPeerId })
         transportLabel = '本机'
       } else if (mode === 'relay') {
-        transport = createRelayTransport({ channel: lobby.relayChannel(remotePeerId), to: remotePeerId })
+        transport = createRelayTransport({ channel: lobbyRelayChannel(remotePeerId), to: remotePeerId })
         transportLabel = '中继'
       } else {
         // 构造与连接都要在 try 里：某些环境（浏览器策略、隐私插件、无 WebRTC 的内核）
@@ -143,8 +158,8 @@ export function NetplayView(props: NetplayViewProps) {
         let p2p: ReturnType<typeof createWebRtcTransport> | undefined
         try {
           p2p = createWebRtcTransport({
-            role: lobby.isHost ? 'host' : 'guest',
-            signaling: lobby.signalingChannel(remotePeerId),
+            role: lobbyIsHost ? 'host' : 'guest',
+            signaling: lobbySignalingChannel(remotePeerId),
             iceServers: parseIceServers(params.get('ice')),
             connectTimeoutMs: 8000,
             onQuality: (quality) => {
@@ -167,7 +182,7 @@ export function NetplayView(props: NetplayViewProps) {
             }已自动切换到中继模式。`,
           )
           transport = createRelayTransport({
-            channel: lobby.relayChannel(remotePeerId),
+            channel: lobbyRelayChannel(remotePeerId),
             to: remotePeerId,
           })
           transportLabel = '中继'
@@ -197,19 +212,19 @@ export function NetplayView(props: NetplayViewProps) {
 
       // 中继模式比 P2P 多一跳：按 2×（客户端↔服务器 RTT）估算对端往返；
       // 服务端下发的是保守默认值，这里用实测值覆盖，否则会持续卡帧（实测卡顿 84%）。
-      const relayRtt = lobby.rttMs * 2
+      const relayRtt = lobbyRttMs * 2
       // 中继比 P2P 多一跳，且服务端转发有调度抖动：在实测 RTT 之外再加 1 帧余量。
       // 否则延迟会正好落在临界点上（实测 RTT 17ms → 2 帧，卡顿率 4% 且频繁显示"等待对方输入"）。
       const initialDelay =
         transportLabel === '中继'
           ? Math.min(12, recommendInputDelay({ rttMs: Math.max(relayRtt, 60) }) + 1)
-          : lobby.start.inputDelay
+          : lobbyStart.inputDelay
 
       const session = new NetplaySession({
         emulator,
         transport,
-        localSlot: (lobby.slot ?? 0) as 0 | 1,
-        players: lobby.start.players,
+        localSlot: (lobbySlot ?? 0) as 0 | 1,
+        players: lobbyStart.players,
         coreBuildId: props.coreBuildId,
         inputDelay: initialDelay,
         transportKind: transportLabel === '中继' ? 'relay' : 'p2p',
@@ -308,12 +323,17 @@ export function NetplayView(props: NetplayViewProps) {
       setStarting(false)
     }
   }, [
-    lobby.start,
-    lobby.isHost,
-    lobby.slot,
-    lobby.signalingChannel,
+    lobbyStart,
+    lobbyIsHost,
+    lobbySlot,
+    lobbySignalingChannel,
+    lobbyRelayChannel,
+    lobbyRttMs,
+    lobbyRoomCode,
+    lobbyPeerId,
     props.coreBuildId,
     props.coreId,
+    props.profile,
     props.rom.bytes,
     remotePeerId,
     starting,

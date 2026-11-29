@@ -1,33 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PeerSummary, RoomMessage, SignalPayload, Slot } from '@erg/protocol'
+import type { PeerSummary, RoomMessage, SignalPayload } from '@erg/protocol'
 import { generateRoomCode, comparePeerIdentity } from '@erg/protocol'
 import { createSignalingClient } from './signalingClient.ts'
+import {
+  type LobbyState,
+  applyBye,
+  applyError,
+  applyReject,
+  applyRoom,
+  applyStart,
+  beginJoin,
+  blendRtt,
+  inviteLink,
+  resetForLeave,
+} from './lobby-state.ts'
 
-export type LobbyPhase = 'idle' | 'connecting' | 'waiting' | 'ready' | 'starting' | 'error'
-
-export interface LobbyState {
-  phase: LobbyPhase
-  roomCode: string
-  peerId: string
-  slot: Slot | null
-  /** 所有玩家的槽位（peerId → 0=P1 / 1=P2） */
-  slots: Record<string, Slot>
-  isHost: boolean
-  peers: PeerSummary[]
-  message: string | undefined
-  /** 复制到剪贴板的邀请链接 */
-  inviteUrl: string
-  /** 到信令服务器的 RTT（毫秒，用于估计中继模式的端到端延迟） */
-  rttMs: number
-  /** 每个人的准备状态（peerId → 是否已准备） */
-  ready: Record<string, boolean>
-  /** 自己是否已准备 */
-  selfReady: boolean
-  /** 对端（邀请方或受邀方）是否已准备 */
-  peerReady: boolean
-  /** 对局开始参数（由服务端下发） */
-  start: { startFrame: number; inputDelay: number; players: 1 | 2 } | undefined
-}
+export type { LobbyPhase, LobbyState } from './lobby-state.ts'
+export { inviteLink } from './lobby-state.ts'
 
 export interface UseLobbyOptions {
   coreId: string
@@ -62,18 +51,14 @@ export interface UseLobbyResult extends LobbyState {
   }
 }
 
-/**
- * 邀请链接：房间码 + ROM 指纹（本机有同一份 → 零点击进大厅）+ 文件名（帮助对方找文件）。
- * 只带"指纹"和"文件名"，**不**带任何内容 —— 见 ADR 0003。
- */
-export function inviteLink(code: string, sha1: string, name?: string, gameId?: string): string {
-  const params = new URLSearchParams({ room: code, rom: sha1 })
-  if (name) params.set('name', name)
-  if (gameId) params.set('game', gameId)
-  return `${globalThis.location?.origin ?? ''}/?${params.toString()}`
-}
-
 export function useLobby(options: UseLobbyOptions): UseLobbyResult {
+  /**
+   * 信令客户端只创建一次，但邀请链接需要**最新的** ROM 信息。
+   * 之前直接在创建回调里读 `options.*` 并空依赖 —— lint 抓不到，靠人记；
+   * 现在显式走 ref：回调永远读到最新值，同时客户端不会被重建（重连会打断建房）。
+   */
+  const optionsRef = useRef(options)
+  optionsRef.current = options
   const relayHandlers = useRef(new Set<(from: string, payload: string) => void>())
 
   const [state, setState] = useState<LobbyState>({
@@ -111,52 +96,19 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     if (clientRef.current) return clientRef.current
     const client = createSignalingClient({
       onOpen: () => setState((previous) => (previous.phase === 'connecting' ? previous : { ...previous })),
-      onRoom: (room: RoomMessage) => {
-        const host = room.host === room.you
-        setState((previous) => ({
-          ...previous,
-          phase: room.state === 'playing' ? 'starting' : room.peers.length >= 2 ? 'ready' : 'waiting',
-          roomCode: room.room,
-          peerId: room.you,
-          slot: room.slots[room.you] ?? null,
-          slots: room.slots,
-          isHost: host,
-          peers: room.peers,
-          ready: room.ready ?? {},
-          selfReady: room.ready?.[room.you] ?? false,
-          peerReady: Object.entries(room.ready ?? {}).some(([peerId, value]) => peerId !== room.you && value),
-          message: undefined,
-          // 邀请链接带 ROM 指纹：受邀方若本机已有同一份 ROM，可零点击直接进大厅
-          inviteUrl: inviteLink(room.room, options.romSha1, options.romName, options.gameId),
-        }))
-      },
-      onStart: (start) =>
-        setState((previous) => ({
-          ...previous,
-          phase: 'starting',
-          start,
-          message: undefined,
-        })),
+      // 状态推导全在纯函数里（见 lobby-state.ts）：这里只负责转发最新 ROM 信息
+      onRoom: (room: RoomMessage) => setState((previous) => applyRoom(previous, room, optionsRef.current)),
+      onStart: (start) => setState((previous) => applyStart(previous, start)),
       onSignal: (from, payload) => {
         for (const handler of signalHandlers.current) handler(from, payload)
       },
-      onRtt: (rtt) =>
-        setState((previous) => ({
-          ...previous,
-          rttMs: previous.rttMs === 0 ? rtt : Math.round(previous.rttMs * 0.7 + rtt * 0.3),
-        })),
+      onRtt: (rtt) => setState((previous) => ({ ...previous, rttMs: blendRtt(previous.rttMs, rtt) })),
       onRelay: (from, payload) => {
         for (const handler of relayHandlers.current) handler(from, payload)
       },
-      onReject: (code, detail) =>
-        setState((previous) => ({ ...previous, phase: 'error', message: `${detail}（${code}）` })),
-      onBye: (peerId, reason) =>
-        setState((previous) => ({
-          ...previous,
-          peers: previous.peers.filter((peer) => peer.peerId !== peerId),
-          message: reason === 'left' ? '对端已离开' : `对端断开：${reason}`,
-        })),
-      onError: (message) => setState((previous) => ({ ...previous, message })),
+      onReject: (code, detail) => setState((previous) => applyReject(previous, code, detail)),
+      onBye: (peerId, reason) => setState((previous) => applyBye(previous, peerId, reason)),
+      onError: (message) => setState((previous) => applyError(previous, message)),
     })
     clientRef.current = client
     return client
@@ -170,26 +122,14 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   const createRoom = useCallback(() => {
     const client = ensureClient()
     const code = generateRoomCode()
-    setState((previous) => ({
-      ...previous,
-      phase: 'connecting',
-      roomCode: code,
-      isHost: true,
-      inviteUrl: inviteFor(code),
-    }))
+    setState((previous) => beginJoin(previous, code, true, inviteFor(code)))
     client.join({ room: code, peer: selfSummary, create: true })
   }, [ensureClient, inviteFor, selfSummary])
 
   const joinRoom = useCallback(
     (code: string) => {
       const client = ensureClient()
-      setState((previous) => ({
-        ...previous,
-        phase: 'connecting',
-        roomCode: code,
-        isHost: false,
-        inviteUrl: inviteFor(code),
-      }))
+      setState((previous) => beginJoin(previous, code, false, inviteFor(code)))
       client.join({ room: code, peer: selfSummary, create: false })
     },
     [ensureClient, inviteFor, selfSummary],
@@ -204,18 +144,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   const leave = useCallback(() => {
     clientRef.current?.leave()
     clientRef.current = null
-    setState((previous) => ({
-      ...previous,
-      phase: 'idle',
-      peers: [],
-      slot: null,
-      slots: {},
-      ready: {},
-      selfReady: false,
-      peerReady: false,
-      start: undefined,
-      message: undefined,
-    }))
+    setState((previous) => resetForLeave(previous))
   }, [])
 
   const onSignal = useCallback((handler: (from: string, payload: SignalPayload) => void) => {

@@ -88,6 +88,70 @@ async function connect(port: number): Promise<TestClient> {
   }
 }
 
+describe('signaling server · 资源上限（防止被一个脚本打垮）', () => {
+  it('房间数超过上限后拒绝新房间（已有的不受影响）', async () => {
+    const limited = await createSignalingServer({ port: 0, host: '127.0.0.1', maxRooms: 1 })
+    try {
+      const first = await connect(limited.port)
+      first.send({
+        t: 'hello',
+        v: PROTOCOL_VERSION,
+        room: generateRoomCode(),
+        peer: peer('host'),
+        create: true,
+      })
+      await first.waitFor('room')
+
+      const second = await connect(limited.port)
+      second.send({
+        t: 'hello',
+        v: PROTOCOL_VERSION,
+        room: generateRoomCode(),
+        peer: peer('host2'),
+        create: true,
+      })
+      const rejected = await second.waitFor('reject')
+      expect(rejected.code).toBe('full')
+      expect(rejected.detail).toContain('房间已满')
+      // 已有房间仍然可用
+      expect(limited.rooms.size).toBe(1)
+      first.close()
+      second.close()
+    } finally {
+      await limited.close()
+    }
+  })
+
+  it('单连接消息过多会被断开（限速窗口内超量）', async () => {
+    const limited = await createSignalingServer({
+      port: 0,
+      host: '127.0.0.1',
+      maxMessagesPerWindow: 5,
+      rateWindowMs: 5000,
+    })
+    try {
+      const client = await connect(limited.port)
+      client.send({
+        t: 'hello',
+        v: PROTOCOL_VERSION,
+        room: generateRoomCode(),
+        peer: peer('host'),
+        create: true,
+      })
+      await client.waitFor('room')
+      // 连发 ping：超过 5 条后服务端应主动关闭
+      for (let index = 0; index < 20; index += 1) {
+        client.send({ t: 'ping', v: PROTOCOL_VERSION, id: index, at: Date.now() })
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(client.socket.readyState).toBe(client.socket.CLOSED)
+      client.close()
+    } finally {
+      await limited.close()
+    }
+  })
+})
+
 describe('signaling server', () => {
   let server: SignalingServer
 

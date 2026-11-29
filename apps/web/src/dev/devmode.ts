@@ -19,7 +19,9 @@
  * 现在 dev 与正式**是同一份代码、同一个判断**，区别只有这个开关。
  */
 
-const STORAGE_KEY = 'erg.devmode'
+import { STORAGE_KEYS } from '../ui/storage-keys.ts'
+
+const STORAGE_KEY = STORAGE_KEYS.devMode
 const URL_PARAM = 'dev'
 
 const listeners = new Set<() => void>()

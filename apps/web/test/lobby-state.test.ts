@@ -1,0 +1,197 @@
+import { describe, expect, it } from 'vitest'
+import type { PeerSummary, RoomMessage } from '@erg/protocol'
+import {
+  applyBye,
+  applyReject,
+  applyRoom,
+  applyStart,
+  beginJoin,
+  blendRtt,
+  inviteLink,
+  phaseForRoom,
+  resetForLeave,
+} from '../src/netplay/lobby-state.ts'
+
+/**
+ * 大厅状态机（纯函数）。
+ *
+ * 这些断言以前只能靠"起两个浏览器 + 信令服务"的 e2e 去覆盖，而那条 e2e 默认被 skip，
+ * 于是"准备状态看不见""阶段推导错"这类问题只能靠人肉点。现在可以在 node 里秒级验证。
+ */
+
+const invite = { romSha1: 'a'.repeat(40), romName: 'contra.nes' }
+
+const peer = (peerId: string, displayName = peerId): PeerSummary => ({
+  peerId,
+  displayName,
+  romSha1: 'a'.repeat(40),
+  coreId: 'quicknes',
+  coreBuildId: 'build',
+})
+
+const baseState = () => ({
+  phase: 'idle' as const,
+  roomCode: '',
+  peerId: '',
+  slot: null,
+  slots: {},
+  isHost: false,
+  peers: [],
+  message: undefined,
+  inviteUrl: '',
+  rttMs: 0,
+  ready: {},
+  selfReady: false,
+  peerReady: false,
+  start: undefined,
+})
+
+const room = (overrides: Partial<RoomMessage>): RoomMessage => ({
+  t: 'room',
+  v: 1,
+  room: 'ABC123',
+  you: 'p1',
+  host: 'p1',
+  peers: [peer('p1')],
+  state: 'waiting',
+  slots: { p1: 0 },
+  ready: { p1: false },
+  ...overrides,
+})
+
+describe('阶段推导', () => {
+  it('一个人在大厅：waiting（不是 ready）', () => {
+    expect(phaseForRoom({ state: 'waiting', peers: [peer('p1')] })).toBe('waiting')
+  })
+
+  it('两个人到齐但都没准备：ready（可开始准备），不是 starting', () => {
+    // 曾经把 peers>=2 也算成"已准备"，导致大厅看不出谁准备了
+    expect(phaseForRoom({ state: 'waiting', peers: [peer('p1'), peer('p2')] })).toBe('ready')
+  })
+
+  it('服务端说 playing：starting', () => {
+    expect(phaseForRoom({ state: 'playing', peers: [peer('p1'), peer('p2')] })).toBe('starting')
+  })
+})
+
+describe('applyRoom', () => {
+  it('房主判定、槽位、邀请链接都按房间快照更新', () => {
+    const next = applyRoom(baseState(), room({}), invite)
+    expect(next.phase).toBe('waiting')
+    expect(next.roomCode).toBe('ABC123')
+    expect(next.isHost).toBe(true)
+    expect(next.slot).toBe(0)
+    expect(next.inviteUrl).toContain('room=ABC123')
+    expect(next.inviteUrl).toContain(`rom=${'a'.repeat(40)}`)
+    expect(next.inviteUrl).toContain('name=contra.nes')
+  })
+
+  it('受邀方不是房主', () => {
+    const next = applyRoom(baseState(), room({ you: 'p2', host: 'p1', slots: { p1: 0, p2: 1 } }), invite)
+    expect(next.isHost).toBe(false)
+    expect(next.slot).toBe(1)
+  })
+
+  it('自己的准备状态与"对端是否已准备"分别推导（两人不能混成一个字段）', () => {
+    const bothWaiting = applyRoom(
+      baseState(),
+      room({ peers: [peer('p1'), peer('p2')], slots: { p1: 0, p2: 1 }, ready: { p1: false, p2: false } }),
+      invite,
+    )
+    expect(bothWaiting.selfReady).toBe(false)
+    expect(bothWaiting.peerReady).toBe(false)
+
+    const peerReady = applyRoom(
+      baseState(),
+      room({ peers: [peer('p1'), peer('p2')], slots: { p1: 0, p2: 1 }, ready: { p1: false, p2: true } }),
+      invite,
+    )
+    expect(peerReady.selfReady).toBe(false)
+    expect(peerReady.peerReady).toBe(true)
+
+    const selfReady = applyRoom(
+      baseState(),
+      room({ peers: [peer('p1'), peer('p2')], slots: { p1: 0, p2: 1 }, ready: { p1: true, p2: false } }),
+      invite,
+    )
+    expect(selfReady.selfReady).toBe(true)
+    expect(selfReady.peerReady).toBe(false)
+  })
+
+  it('收到房间快照会清掉旧的错误提示', () => {
+    const next = applyRoom({ ...baseState(), message: '信令连接异常' }, room({}), invite)
+    expect(next.message).toBeUndefined()
+  })
+})
+
+describe('RTT 平滑', () => {
+  it('第一次采样直接采用（0 不会把结果永远压住）', () => {
+    expect(blendRtt(0, 40)).toBe(40)
+  })
+
+  it('之后按 0.7/0.3 平滑，且取整', () => {
+    expect(blendRtt(100, 200)).toBe(130)
+    expect(blendRtt(100, 0)).toBe(70)
+  })
+})
+
+describe('离开 / 拒绝 / 对端离开', () => {
+  it('离开后回到干净状态，但保留房间码方便再进', () => {
+    const inRoom = applyRoom(
+      baseState(),
+      room({ peers: [peer('p1'), peer('p2')], ready: { p1: true, p2: true } }),
+      invite,
+    )
+    const left = resetForLeave(inRoom)
+    expect(left.phase).toBe('idle')
+    expect(left.roomCode).toBe('ABC123')
+    expect(left.peers).toEqual([])
+    expect(left.ready).toEqual({})
+    expect(left.selfReady).toBe(false)
+    expect(left.start).toBeUndefined()
+  })
+
+  it('被拒绝时进入 error 且带上 code', () => {
+    const next = applyReject(baseState(), 'rom', '双方 ROM 不一致')
+    expect(next.phase).toBe('error')
+    expect(next.message).toBe('双方 ROM 不一致（rom）')
+  })
+
+  it('对端离开：从 peers 里移除，并给出可读提示', () => {
+    const inRoom = applyRoom(baseState(), room({ peers: [peer('p1'), peer('p2')] }), invite)
+    const after = applyBye(inRoom, 'p2', 'left')
+    expect(after.peers.map((item) => item.peerId)).toEqual(['p1'])
+    expect(after.message).toBe('对端已离开')
+
+    const dropped = applyBye(inRoom, 'p2', 'network')
+    expect(dropped.message).toBe('对端断开：network')
+  })
+
+  it('开局后阶段变成 starting 并保存参数', () => {
+    const next = applyStart(baseState(), { startFrame: 0, inputDelay: 4, players: 2 })
+    expect(next.phase).toBe('starting')
+    expect(next.start?.inputDelay).toBe(4)
+  })
+})
+
+describe('建房/加入', () => {
+  it('先进入 connecting（真正进房间等服务端快照，不本地假装已就绪）', () => {
+    const next = beginJoin(baseState(), 'ABC123', true, inviteLink('ABC123', invite.romSha1))
+    expect(next.phase).toBe('connecting')
+    expect(next.roomCode).toBe('ABC123')
+    expect(next.isHost).toBe(true)
+  })
+})
+
+describe('邀请链接', () => {
+  it('只带房间码、指纹、文件名与内置游戏 id，不带任何内容', () => {
+    const url = inviteLink('ABC123', 'b'.repeat(40), 'Contra.nes', 'dabg')
+    const params = new URLSearchParams(url.split('?')[1] ?? '')
+    expect(params.get('room')).toBe('ABC123')
+    expect(params.get('rom')).toBe('b'.repeat(40))
+    expect(params.get('name')).toBe('Contra.nes')
+    expect(params.get('game')).toBe('dabg')
+    // 参数只有这 4 个：多一点都可能是在往外带东西
+    expect([...params.keys()].sort()).toEqual(['game', 'name', 'rom', 'room'])
+  })
+})

@@ -4,7 +4,7 @@
  * 设计要点：
  *   - 上层只看到 `Emulator` 契约，看不到 libretro 的 C ABI 与 emscripten glue；
  *   - 回调签名首位是返回类型（`retro_input_state_t` = 'iiiii'），写错会在 retro_run
- *     抛 "null function or function signature mismatch"（见 docs/m1-progress.md）；
+ *     抛 "null function or function signature mismatch"（见 docs/log/2026-11-m1.md）；
  *   - `retro_system_av_info` 的 fps/sample_rate 是 double（偏移 24/32，共 40 字节）。
  */
 import {

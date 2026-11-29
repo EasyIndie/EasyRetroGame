@@ -35,8 +35,8 @@ export const steps = [
   {
     id: 'unit',
     status: 'ready',
-    description: 'Vitest 单元测试（纯 Node、无外网）',
-    command: ['vitest', 'run'],
+    description: 'Vitest 单元测试（纯 Node、无外网）+ 覆盖率阈值',
+    command: ['vitest', 'run', '--coverage'],
   },
   {
     id: 'cores',
@@ -82,8 +82,9 @@ export const steps = [
   },
   {
     id: 'rom-egress',
-    status: 'pending',
+    status: 'ready',
     step: 22,
-    description: '法务安全：断言出站流量不含 ROM 字节',
+    description: '法务安全：出站流量不含 ROM 内容（任意 32 字节窗口）',
+    command: ['node', 'packages/testkit/tools/check-rom-egress.mjs'],
   },
 ]

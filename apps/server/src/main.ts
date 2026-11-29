@@ -17,9 +17,11 @@
  * 约束（ADR 0003 不变）：本进程**永不接触 ROM 内容**，只做房间与信令转发。
  */
 import { execFileSync } from 'node:child_process'
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { networkInterfaces } from 'node:os'
+import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createSignalingServer } from './signaling.ts'
@@ -46,6 +48,9 @@ const MIME: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
 }
+
+/** 值得 gzip 的类型（wasm/nes 已是压缩格式，再压基本无收益） */
+const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg', '.txt', '.map'])
 
 function lanAddress(): string {
   for (const list of Object.values(networkInterfaces())) {
@@ -148,18 +153,47 @@ const server = createServer({ cert: tls.cert, key: tls.key }, (request, response
 
   const ext = extname(filePath)
   const immutable = pathname.startsWith('/assets/')
-  response.writeHead(200, {
+  const body = readFileSync(filePath)
+  const etag = `"${createHash('sha1').update(body).digest('base64').slice(0, 20)}"`
+
+  const headers: Record<string, string> = {
     'content-type': MIME[ext] ?? 'application/octet-stream',
-    // 带 hash 的产物可以长缓存；入口页必须每次校验
+    // 带 hash 的产物可以长缓存；入口页必须每次校验（配合下面的 ETag → 304）
     'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    etag,
     // 内核是 wasm，跨源隔离能省掉 SharedArrayBuffer 的兼容麻烦
     'cross-origin-opener-policy': 'same-origin',
     'cross-origin-embedder-policy': 'require-corp',
     'cross-origin-resource-policy': 'cross-origin',
     // 不乱猜类型：/games/*.nes 之类必须是下载/字节流，不能被执行成脚本
     'x-content-type-options': 'nosniff',
-  })
-  createReadStream(filePath).pipe(response)
+  }
+
+  // 二次访问直接 304：比"每次都传 338KB JS"省得多，也不会像长缓存那样发版后卡住旧代码
+  if (request.headers['if-none-match'] === etag) {
+    response.writeHead(304, headers)
+    response.end()
+    return
+  }
+
+  /**
+   * 预压缩：产物是固定的，启动时不值得为几十个文件各建一个 worker。
+   * 文本类（js/css/html/json/svg/nes 清单）压缩比通常 3~4 倍；
+   * wasm/nes 本身已压缩过，跳过以免白烧 CPU。
+   */
+  const compressible = COMPRESSIBLE.has(ext) && body.byteLength > 1024
+  const accepts = String(request.headers['accept-encoding'] ?? '')
+  const useGzip = compressible && /\bgzip\b/.test(accepts)
+  if (useGzip) {
+    headers['content-encoding'] = 'gzip'
+    headers['vary'] = 'accept-encoding'
+    // 让缓存键区分压缩与未压缩版本
+    headers['etag'] = `${etag.slice(0, -1)}-gz"`
+  }
+  const payload = useGzip ? gzipSync(body, { level: 6 }) : body
+  headers['content-length'] = String(payload.byteLength)
+  response.writeHead(200, headers)
+  response.end(payload)
 })
 
 const signaling = await createSignalingServer({
