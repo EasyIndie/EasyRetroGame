@@ -64,7 +64,6 @@ if (actualCommit !== core.commit) {
  * 补丁：在**临时副本**上打，`~/.erg/cores` 里的上游源码保持干净。
  * 这样"上游 commit + 我们的补丁"才是完整的构建输入，也方便审计"我们到底改了上游什么"。
  */
-const patchDir = join(PKG_DIR, 'patches')
 const patchPaths = (core.patches ?? []).map((name) => join(PKG_DIR, name))
 for (const patchPath of patchPaths) {
   if (!existsSync(patchPath)) {
