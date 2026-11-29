@@ -16,7 +16,8 @@ test('@smoke 真内核：内置游戏用 QuickNES 跑起来并持续出帧', asy
   await page.goto('/') // 不带 ?core=mock → 真内核
   await page.getByTestId('rom-list').waitFor()
 
-  await page.locator('[data-testid^="play-game-"]').first().click()
+  // 用 DABG：标题画面是大片浅蓝 + 红字，非黑像素占比有意义（乒乓球多为黑底）
+  await page.getByTestId('play-game-dabg').click()
   await expect(page.getByTestId('player')).toBeVisible({ timeout: 30_000 })
 
   // wasm 编译 + 首帧在慢机器上可能吃几秒，给足余量

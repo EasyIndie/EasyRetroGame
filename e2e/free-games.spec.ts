@@ -15,13 +15,15 @@ test('@smoke 首页直接列出免费游戏，一个按钮即可开玩', async (
 
   const list = page.getByTestId('rom-list')
   await expect(list).toBeVisible()
+  // 两款都是双人：一款"按一下就能打"，一款"一个人也能玩"
+  await expect(page.getByTestId('game-table-tennis')).toBeVisible()
+  await expect(page.getByTestId('game-table-tennis')).toContainText('双人')
   await expect(page.getByTestId('game-dabg')).toBeVisible()
-  // 内置位只留双人游戏：卡片上必须标出「双人」
   await expect(page.getByTestId('game-dabg')).toContainText('双人')
 
-  await page.getByTestId('play-game-dabg').click()
+  await page.getByTestId('play-game-table-tennis').click()
   await expect(page.getByTestId('player')).toBeVisible()
-  await expect(page.locator('.stage-title strong')).toHaveText('Double Action Blaster Guys')
+  await expect(page.locator('.stage-title strong')).toHaveText('8-Bit Table Tennis')
 })
 
 test('@smoke 免费游戏能真正跑起来（画面有内容）', async ({ page }) => {

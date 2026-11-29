@@ -37,11 +37,38 @@ export interface HomebrewGame {
 
 export const HOMEBREW_GAMES: HomebrewGame[] = [
   {
+    /**
+     * 第一印象首选：**按一下 Start 就能打**。
+     *
+     * 内置位要同时满足"一个人点进来"和"两个人一起玩"两种场景：
+     * 这一款负责后者 —— 打开就是球场、没有菜单迷宫，适合"发条链接，5 秒开打"。
+     */
+    id: 'table-tennis',
+    title: '8-Bit Table Tennis',
+    author: 'Michael Billington',
+    players: 2,
+    blurb: '双人乒乓球：上下移动、A 键发球，先到 11 分获胜（按 Start 直接开打）。',
+    file: '/games/table-tennis.nes',
+    sha1: 'ddd61f415e365646e96054de77a4b1d1d7d06790',
+    bytes: 40976,
+    license: { spdx: 'MIT', file: '/games/licenses/table-tennis.txt' },
+    source: {
+      repo: 'mike42/8bit-table-tennis',
+      ref: 'v1.0',
+      url: 'https://github.com/mike42/8bit-table-tennis',
+    },
+  },
+  {
+    /**
+     * 一个人也能玩的那一款：52 关 + 关卡编辑器，双人同屏是合作模式。
+     *
+     * 为什么需要它：只有 Pong 的话，"一个人点进来"看到的是一场没人陪的比赛。
+     */
     id: 'dabg',
     title: 'Double Action Blaster Guys',
     author: 'NovaSquirrel',
     players: 2,
-    blurb: '双人横版街机射击：52 关、25 种敌人，和朋友一起清场（自带关卡编辑器）。',
+    blurb: '横版街机射击：52 关、25 种敌人。一个人也能玩，两个人是同屏合作。',
     file: '/games/dabg.nes',
     sha1: '76d4a2216426654d734bbdce9b487a9b3bc1d98d',
     bytes: 32784,

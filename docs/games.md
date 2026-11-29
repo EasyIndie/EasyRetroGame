@@ -19,11 +19,23 @@ BYO ROM 是唯一能站住的法律立场（见 `docs/adr/0003-rom-legal-boundar
 
 校验由 `apps/web/test/games.test.ts` 自动执行（文件哈希、mapper、许可证、双人、目录规模）。
 
-## 已收录（1 款）
+## 已收录（2 款，各解决一个问题）
 
-| 游戏                       | 作者         | 人数 | 大小  | 许可证 | 上游（可审计）                                 |
-| -------------------------- | ------------ | ---- | ----- | ------ | ---------------------------------------------- |
-| Double Action Blaster Guys | NovaSquirrel | 2    | 32 KB | Zlib   | https://github.com/NovaSquirrel/DABG (5ecc60b) |
+| 游戏                       | 作者               | 人数 | 大小  | 许可证 | 上游（可审计）                                     |
+| -------------------------- | ------------------ | ---- | ----- | ------ | -------------------------------------------------- |
+| 8-Bit Table Tennis         | Michael Billington | 2    | 40 KB | MIT    | https://github.com/mike42/8bit-table-tennis (v1.0) |
+| Double Action Blaster Guys | NovaSquirrel       | 2    | 32 KB | Zlib   | https://github.com/NovaSquirrel/DABG (5ecc60b)     |
+
+**为什么是这两款**：内置位要同时服务两种第一印象 ——
+
+| 场景           | 需要什么                       | 用哪一款                                      |
+| -------------- | ------------------------------ | --------------------------------------------- |
+| 点进来看一眼   | **按一下就能玩**、没有菜单迷宫 | 8-Bit Table Tennis（Start → 直接开打）        |
+| 一个人先玩起来 | 有内容、能玩下去               | Double Action Blaster Guys（52 关，单人可玩） |
+| 拉朋友一起     | 两人同屏、规则一眼懂           | 两款都支持（乒乓球对战 / DABG 合作）          |
+
+之前只留 DABG：它内容最厚，但**进游戏要过四层菜单**（标题 → 主菜单 → 选人数 → 选难度），
+新用户第一分钟就在找"怎么开始"。乒乓球把这一段压成了一次 Start。
 
 许可证全文随文件一起分发：`apps/web/public/games/licenses/dabg.txt`（zlib，Copyright 2012-2014 NovaSquirrel）。
 

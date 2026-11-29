@@ -441,8 +441,9 @@ test('@smoke 管理模式可多选删除本机 ROM，内置游戏不可删', asy
 
   await page.getByTestId('delete-selected').click()
   await expect(list).not.toContainText('minimal-nrom.nes')
-  // 内置游戏还在（它从来不在可删除集合里）
-  await expect(list.locator('.rom-row')).toHaveCount(1)
+  // 内置游戏还在（它们从来不在可删除集合里）：行数应等于目录里内置游戏的款数
+  const builtIn = await page.locator('[data-testid^="game-"]').count()
+  await expect(list.locator('.rom-row')).toHaveCount(builtIn)
   await expect(list).toContainText('内置')
   // 没有「我的 ROM」了，管理入口随之消失
   await expect(page.getByTestId('manage-roms')).toHaveCount(0)
