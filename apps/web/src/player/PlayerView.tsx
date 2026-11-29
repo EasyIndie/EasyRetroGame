@@ -15,7 +15,7 @@ import {
   IconVolume,
   IconVolumeOff,
 } from '../ui/icons.tsx'
-import { SHOW_METRICS, SHOW_TEST_TOOLS } from '../dev/env.ts'
+import { useDevMode } from '../dev/useDevMode.ts'
 
 export interface PlayerViewProps {
   coreId: string
@@ -43,6 +43,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
  * 运行指标与内核信息只在开发版出现（正式版玩家不需要，也不应该看到）。
  */
 export function PlayerView(props: PlayerViewProps) {
+  const dev = useDevMode()
   const { coreId, rom, romName, onExit, onOpenSettings } = props
   const player = usePlayer({
     coreId,
@@ -184,11 +185,11 @@ export function PlayerView(props: PlayerViewProps) {
           <KeyHints profile={props.profile} />
         </div>
         <div className="stage-meta">
-          {SHOW_METRICS && (
+          {dev && (
             <>
               <span className="chip">{props.players === 1 ? '单人' : '双人'}</span>
               <span className="chip">连发 {props.turboHz}Hz</span>
-              {SHOW_TEST_TOOLS && <DevBadge />}
+              {dev && <DevBadge />}
               <button
                 type="button"
                 className="btn-quiet"
@@ -203,7 +204,7 @@ export function PlayerView(props: PlayerViewProps) {
         </div>
       </div>
 
-      {SHOW_METRICS && <Hud hud={player.hud} status={player.status} expanded={hudExpanded} />}
+      {dev && <Hud hud={player.hud} status={player.status} expanded={hudExpanded} />}
     </div>
   )
 }

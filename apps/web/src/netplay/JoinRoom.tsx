@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
 import { LoadingTestRom } from '../dev/LoadingTestRom.tsx'
-import { SHOW_TEST_TOOLS } from '../dev/env.ts'
+import { useDevMode } from '../dev/useDevMode.ts'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { IconFilePlus } from '../ui/icons.tsx'
 
@@ -34,6 +34,7 @@ export interface JoinRoomProps {
  * 我们只负责把它和房间对上号。
  */
 export function JoinRoom(props: JoinRoomProps) {
+  const dev = useDevMode()
   const [dragging, setDragging] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -125,9 +126,7 @@ export function JoinRoom(props: JoinRoomProps) {
                     onChange={(event) => takeFiles(event.target.files)}
                   />
                 </label>
-                {SHOW_TEST_TOOLS && (
-                  <LoadingTestRom disabled={props.busy} onLoad={(file) => props.onPick(file)} />
-                )}
+                {dev && <LoadingTestRom disabled={props.busy} onLoad={(file) => props.onPick(file)} />}
               </div>
             </section>
 

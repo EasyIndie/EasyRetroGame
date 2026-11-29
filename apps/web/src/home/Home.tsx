@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
-import { SHOW_TEST_TOOLS } from '../dev/env.ts'
+import { setDevMode } from '../dev/devmode.ts'
+import { useDevMode } from '../dev/useDevMode.ts'
 import type { HomebrewGame } from '../games/catalog.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
@@ -37,6 +38,7 @@ export interface HomeProps {
  * 二是第三颗按钮会把两条列表的按钮列撑得不齐 —— 现在每行永远只有两颗按钮。
  */
 export function Home(props: HomeProps) {
+  const dev = useDevMode()
   const [dragging, setDragging] = useState(false)
   /** 管理模式：勾选行 → 批量删除。内置游戏不可删，所以只对「我的」行显示勾选框 */
   const [managing, setManaging] = useState(false)
@@ -350,17 +352,34 @@ export function Home(props: HomeProps) {
         </p>
       )}
 
-      {SHOW_TEST_TOOLS && (
-        <div className="dev-tools">
-          <span className="dev-tools-label">开发</span>
+      {dev && (
+        <div className="dev-tools" data-testid="dev-tools">
+          <span className="dev-tools-label">开发者</span>
           <span className="dev-tools-meta" data-testid="build-meta">
             内核 {props.coreId}
+          </span>
+          <span className="dev-tools-hint">
+            指标与测试入口已开启 · 关闭可用下方开关或 <code>?dev=0</code>
           </span>
         </div>
       )}
 
       <footer className="home-foot">
         <span>ROM 不出设备 · 无账号 · 无上传接口</span>
+        <button
+          type="button"
+          className="dev-switch"
+          role="switch"
+          aria-checked={dev}
+          onClick={() => setDevMode(!dev)}
+          title="显示运行指标、内核标识与测试入口（和 Chrome 的开发者模式类似）"
+          data-testid="dev-mode-toggle"
+        >
+          <span className="dev-switch-track" aria-hidden="true">
+            <span className="dev-switch-knob" />
+          </span>
+          开发者模式
+        </button>
       </footer>
     </main>
   )

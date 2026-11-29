@@ -1344,3 +1344,36 @@ Alter Ego 等无可再分发许可、Galaxy Patrol 头信息与文件长度不�
   不再依赖被删掉的开发按钮；
 - 顺带修掉 `netplay.spec` 里过期的 `desync 0` 断言（HUD 早已改成中文「不同步 0」），
   现在 `ERG_NETPLAY=1` 下 4 项里 3 项通过，剩 1 项是本机 Chromium 的 WebRTC 直连超时（环境限制，非本次改动）。
+
+## 开发者模式：从构建期常量改成运行时开关（2026-11）
+
+用户要求：_"现在不准备区分是否是开发环境了，想通过添加开发者模式来进行处理，类似 chrome 一样的。"_
+
+### 之前的问题
+
+`dev/env.ts` 用 `import.meta.env.DEV` 在**构建期**决定一切：开发版有测试入口与指标，正式版没有。
+代价：
+
+- 同一份产物没法验证正式行为，只能重新 build；
+- 线上出问题时**没有"打开开发者模式看一眼"这条路**（而这正是最省事的排查手段）；
+- 想让人看指标，只能让他跑 dev server —— 可能根本不是同一份代码。
+
+### 现在
+
+- 新增 `apps/web/src/dev/devmode.ts` + `useDevMode.ts`：localStorage（`erg.devmode`）单一来源，
+  `useSyncExternalStore` 订阅，`storage` 事件跨标签页同步；`?dev=1` / `?dev=0` 可直接切换并落盘。
+- 开关位置：**首页底部** + **设置面板底部**（游戏内也能关），带 `role="switch"` 与 `aria-checked`。
+- 打开后：`开发者` 标签、内核标识、FPS / 帧耗时 / 音频延迟 / 卡顿 / desync / RTT、
+  `?core=mock` 生效、受邀加入页出现"用测试 ROM 试玩"；关闭后全部**不进 DOM**。
+- `dev/env.ts` 删除；所有 `SHOW_METRICS` / `SHOW_TEST_TOOLS` / `IS_DEV` 改为 `useDevMode()`
+  （`App` 里选内核走同步的 `isDevMode()`）。
+
+### 测试跟着改
+
+- `playwright.config.ts` 用 `storageState` 给所有 e2e 上下文预置 `erg.devmode=1`
+  （用例仍写 `?core=mock`，不用每处加参数）；
+- 用例「开发者模式打开时显示「开发者」标签，关掉后一并消失」：开 → 标签/工具条出现，
+  关 → 全部消失，再开 → 立刻回来（无需刷新）；
+- `prod-ui` 门禁扩到 **21 项**：默认无标签/无内核信息/忽略 `?core=mock`；
+  **点开关后立刻出现**、刷新后保持、关掉后消失、`?dev=1` / `?dev=0` 都生效。
+  这条是这次改动的核心保证：功能只在开关后面，而开关必须在正式版里可点。

@@ -21,7 +21,7 @@ import { RomReady } from './home/RomReady.tsx'
 import { HOMEBREW_GAMES, findGame, type HomebrewGame } from './games/catalog.ts'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
 import { Home } from './home/Home.tsx'
-import { IS_DEV } from './dev/env.ts'
+import { isDevMode } from './dev/devmode.ts'
 
 interface LoadedRom {
   name: string
@@ -115,7 +115,8 @@ export function App() {
   // `?core=mock` 仅供开发/e2e；正式版一律使用真实内核（避免发布版出现伪造画面）
   const coreId = useMemo(() => {
     const requested = requestedCore()
-    return requested === 'mock' && !IS_DEV ? 'quicknes' : requested
+    // `?core=mock` 是伪造内核：只在开发者模式打开时生效，避免线上被一个 URL 变成假画面
+    return requested === 'mock' && !isDevMode() ? 'quicknes' : requested
   }, [])
   const coreBuildId = useMemo(() => {
     if (coreId === 'mock') return 'mock'

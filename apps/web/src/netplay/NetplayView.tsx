@@ -28,7 +28,7 @@ import { KeyHints } from '../ui/KeyHints.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { FullscreenToggle } from '../ui/FullscreenToggle.tsx'
 import { IconClose, IconKeyboard } from '../ui/icons.tsx'
-import { SHOW_METRICS } from '../dev/env.ts'
+import { useDevMode } from '../dev/useDevMode.ts'
 import { useLobby } from './useLobby.ts'
 
 export interface NetplayViewProps {
@@ -64,6 +64,7 @@ interface LiveSession {
  * 因此 ROM 指纹与 coreBuildId 必须完全一致（大厅阶段已比对）。
  */
 export function NetplayView(props: NetplayViewProps) {
+  const dev = useDevMode()
   const lobby = useLobby({
     coreId: props.coreId,
     coreBuildId: props.coreBuildId,
@@ -407,7 +408,7 @@ export function NetplayView(props: NetplayViewProps) {
 
       <div className="stage-bar stage-bar-bottom stage-sync" data-testid="netplay-sync">
         <span className={live && live.desyncs === 0 ? 'sync-ok' : 'sync-bad'}>{statusText}</span>
-        {SHOW_METRICS && (
+        {dev && (
           <>
             <span>帧 {live?.frame ?? 0}</span>
             <span>输入延迟 {live?.inputDelay ?? lobby.start.inputDelay} 帧</span>

@@ -36,6 +36,8 @@ for (const viewport of VIEWPORTS) {
   // 注意：这段在浏览器里执行，ESLint 的 Node 环境不认识 window/localStorage。
   await page.addInitScript(() => {
     globalThis.localStorage.setItem('erg.theme', 'dark')
+    // 开发者模式：截图里要包含指标面板，才能对比"指标长什么样"
+    globalThis.localStorage.setItem('erg.devmode', '1')
   })
   const tag = viewport.name
 

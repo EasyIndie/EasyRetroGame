@@ -16,6 +16,23 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:5173',
     trace: 'on-first-retry',
+    /**
+     * e2e 默认打开「开发者模式」（运行时的 localStorage 开关，`erg.devmode=1`）。
+     *
+     * 以前靠构建期 `import.meta.env.DEV` 自动开启，现在没有这层区别了：
+     * 测试要用的 `?core=mock`、指标面板、内置测试 ROM 全部挂在这个开关后面，
+     * 所以在浏览器上下文初始化时直接把它打开——用例本身不用每处都写一遍。
+     * 想验证"关掉开发者模式后是什么样"的用例，自己 `localStorage.clear()` 即可。
+     */
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: 'http://127.0.0.1:5173',
+          localStorage: [{ name: 'erg.devmode', value: '1' }],
+        },
+      ],
+    },
   },
   projects: [
     // channel: 'chromium' 使用完整浏览器二进制（不依赖 chromium-headless-shell 额外下载）

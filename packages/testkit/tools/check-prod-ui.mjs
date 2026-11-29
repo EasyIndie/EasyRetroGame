@@ -2,10 +2,11 @@
 /**
  * 正式版界面门禁：断言"只有玩家相关内容"。
  *
- * 为什么要有这一步：开发版与正式版是同一套代码，`SHOW_METRICS` / `SHOW_TEST_TOOLS`
- * 这类开关一旦写错（或有人图省事绕过），发布出去的页面上就会出现
- * FPS、desync、内核构建号、"用测试 ROM 试玩"——玩家看不懂，也会误导。
- * 视觉回归靠人眼不可靠，这里用构建产物做机器判定。
+ * 现在是**运行时开发者模式**（跟 Chrome 类似，默认关闭），所以这里断言两件事：
+ *   1. 默认（没开开发者模式）的正式版只有玩家内容：没有 FPS / desync / 内核构建号、
+ *      `?core=mock` 不生效；
+ *   2. 打开开关后这些东西**立刻**出现（而不是靠重新构建），关掉后又消失，
+ *      且状态刷新后保持 —— 否则"线上排查时打不开开发者模式"等于没有这个功能。
  *
  * 用法：
  *   node packages/testkit/tools/check-prod-ui.mjs        # 自动 build + preview + 断言
@@ -67,7 +68,7 @@ try {
   const count = (testId) => page.locator(`[data-testid="${testId}"]`).count()
 
   record('首页存在', (await count('home')) === 1)
-  record('没有「开发」标签', (await count('dev-badge')) === 0)
+  record('没有「开发者」标签', (await count('dev-badge')) === 0)
   record('没有测试 ROM 入口', (await count('load-test-rom')) === 0)
   record('没有内核/构建信息', (await count('build-meta')) === 0)
 
@@ -76,9 +77,38 @@ try {
     record(`首页不含调试信息「${word}」`, !text.includes(word), text.slice(0, 80))
   }
 
-  // ?core=mock 在正式版必须被忽略（否则发布版会出现伪造画面）
+  // ?core=mock 在默认状态下必须被忽略（否则一个 URL 就能让发布版出现伪造画面）
   const body = await page.textContent('body')
-  record('正式版忽略 ?core=mock', !(body ?? '').includes('mock'))
+  record('默认忽略 ?core=mock', !(body ?? '').includes('mock'))
+
+  // 打开运行时开发者模式：调试信息应该立刻出现
+  const toggle = page.getByTestId('dev-mode-toggle')
+  record('首页底部有「开发者模式」开关', (await toggle.count()) === 1)
+  await toggle.click()
+  await page.waitForTimeout(300)
+  record('打开后出现「开发者」标签', (await count('dev-badge')) === 1)
+  record('打开后显示内核标识', (await count('build-meta')) === 1)
+  record('打开后显示开发者工具条', (await count('dev-tools')) === 1)
+  record('开关状态可读', (await toggle.getAttribute('aria-checked')) === 'true')
+
+  // 刷新后保持（存 localStorage），不需要重新构建
+  await page.reload()
+  await page.waitForTimeout(500)
+  record('刷新后开发者模式保持开启', (await count('dev-badge')) === 1)
+
+  // 关掉：回到干净的玩家界面
+  await page.getByTestId('dev-mode-toggle').click()
+  await page.waitForTimeout(300)
+  record('关闭后「开发者」标签消失', (await count('dev-badge')) === 0)
+  record('关闭后内核标识消失', (await count('build-meta')) === 0)
+
+  // ?dev=0 也能关（远程指导别人关掉时用）
+  await page.goto(`${base}/?dev=1`)
+  await page.waitForTimeout(400)
+  record('?dev=1 可直接打开', (await count('dev-badge')) === 1)
+  await page.goto(`${base}/?dev=0`)
+  await page.waitForTimeout(400)
+  record('?dev=0 可直接关闭', (await count('dev-badge')) === 0)
 
   await page.close()
 } finally {
