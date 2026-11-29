@@ -7,10 +7,8 @@
  *   2. 存档可恢复：存 → 跑 3 帧 → 恢复 → 再跑 3 帧，帧序列与最终状态必须一致；
  *   3. 结果与 `golden/` 基准一致（除非显式 --update）。
  *
- * 覆盖两款 ROM：
- *   1. `minimal-nrom`：我们自己生成的最小 ROM（保证"内核本身"确定）；
- *   2. 内置游戏 `Super Tilt Bro`：真实商业级复杂度 + 自定义 mapper 682，
- *      证明"联机时两个人跑同一份 ROM 会逐帧对齐"这件事对**真的游戏**成立。
+ * 覆盖 `minimal-nrom`：我们自己生成的最小 ROM（保证"内核本身"确定）。
+ * 真实游戏的确定性由 e2e「联机双实例」与用户实测覆盖。
  *
  * 用法：pnpm determinism [--update] [--frames N] [--core quicknes]
  */
@@ -117,14 +115,7 @@ const core = manifest.cores[coreId]
 if (!core) throw new Error(`manifest 中没有 ${coreId}，先执行 pnpm cores:build ${coreId}`)
 
 /** 被测 ROM 列表：名字 + 字节（golden 文件名用它做后缀） */
-const ROM_SET = [
-  { slug: 'minimal-nrom', name: 'minimal-nrom.nes', bytes: buildTestRom() },
-  {
-    slug: 'super-tilt-bro',
-    name: 'super-tilt-bro.nes',
-    bytes: new Uint8Array(readFileSync(join(ROOT, 'apps/web/public/games/super-tilt-bro.nes'))),
-  },
-]
+const ROM_SET = [{ slug: 'minimal-nrom', name: 'minimal-nrom.nes', bytes: buildTestRom() }]
 
 let failed = false
 

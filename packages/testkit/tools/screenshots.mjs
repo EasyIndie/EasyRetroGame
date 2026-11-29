@@ -113,7 +113,7 @@ for (const viewport of VIEWPORTS) {
   written.push(homeLibrary)
 
   // 8. 联机大厅（用内置双人游戏发起，无需任何 ROM 文件）
-  await page.getByTestId('netplay-game-super-tilt-bro').click()
+  await page.getByTestId('netplay-game-dabg').click()
   await page.waitForTimeout(200)
   const lobbyIdle = join(OUT, `${tag}-08-lobby-idle.png`)
   await page.screenshot({ path: lobbyIdle })
