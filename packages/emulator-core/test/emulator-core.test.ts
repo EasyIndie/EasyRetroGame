@@ -25,7 +25,9 @@ describe('内核选项（overscan）', () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const { loadCoreFromDisk } = await import('../src/node.ts')
-    const rom = new Uint8Array(readFileSync(resolve(import.meta.dirname, '../../../fixtures/open/minimal-nrom.nes')))
+    const rom = new Uint8Array(
+      readFileSync(resolve(import.meta.dirname, '../../../fixtures/open/minimal-nrom.nes')),
+    )
     const { emulator } = await loadCoreFromDisk({ coreId: 'quicknes', onAudio: () => {} })
     const av = emulator.loadRom(rom)
     expect({ width: av.width, height: av.height }).toEqual({ width: 256, height: 224 })

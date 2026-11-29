@@ -39,7 +39,10 @@ for (const [coreId, entry] of Object.entries(manifest.cores)) {
     continue
   }
 
-  const expectedBuildId = computeBuildId(definition, (definition.patches ?? []).map((name) => `${name.split('/').pop()}:${sha256Of(join(PKG_DIR, name))}`))
+  const expectedBuildId = computeBuildId(
+    definition,
+    (definition.patches ?? []).map((name) => `${name.split('/').pop()}:${sha256Of(join(PKG_DIR, name))}`),
+  )
   if (entry.buildId !== expectedBuildId) {
     errors.push(`${coreId}: buildId 与定义不符（manifest=${entry.buildId} 期望=${expectedBuildId}）`)
   }

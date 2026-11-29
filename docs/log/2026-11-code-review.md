@@ -268,3 +268,18 @@ quicknes_use_overscan_v = disabled  → 纵向仍然裁掉那 8+8 行（NES 上�
 5. 性能：`perf-budget` 跑这款 1MB ROM（帧成本、内存）；
 6. 已知局限：ESP/WiFi 寄存器按"没有模块"处理（本地对战不需要）；扫描线 IRQ 只做了"不触发"，
    若画面出现分屏撕裂，需要补 IRQ。
+
+### 集成结果（继续做的 1~5 步）
+
+1. **ROM 白名单**：`@erg/rom` 本来就解析 NES 2.0 头，只是 `SUPPORTED_MAPPERS` 里没有 682 —— 加上。
+2. **入库**：`apps/web/public/games/super-tilt-bro.nes`（1MB，WTFPL，许可证文本随文件分发），
+   catalog 里排第一（主推），单测校验 sha1/字节数/许可证/mapper。
+3. **golden**：`determinism` 现在跑**两款** ROM（最小测试 ROM + Super Tilt Bro），
+   各 3 次逐位一致 + 存档恢复一致；golden 文件名带 ROM slug。
+4. **联机实测**：两个标签页、同一份内置 ROM、broadcast 传输 → 双方 `同步正常`、desync 0，
+   画面是同一场对局（截图确认）。架构没变：只换内核补丁，握手校验自动拦住版本不一致。
+5. **性能**：`perf-budget` 跑的正是主推游戏 —— 60fps、帧间隔 p95 22ms、模拟 0.6ms、堆 39MB。
+
+顺手修掉一个自己引入的回归：`@erg/server dev` 在上一次"统一单进程"改造后误绑 4173 并且去服务静态文件，
+导致开发时 `/signal` 代理连不上（信令 EADDRINUSE）。现在 `ERG_SIGNAL_ONLY=1` 只起信令（8787），
+`pnpm serve` 才是单进程形态。

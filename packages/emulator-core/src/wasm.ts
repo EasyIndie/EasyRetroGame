@@ -26,8 +26,10 @@ const RETRO_ENVIRONMENT_GET_VARIABLE = 15
 
 function coreDebugEnabled(): boolean {
   try {
-    return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
-      ?.ERG_CORE_DEBUG === '1'
+    return (
+      (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+        ?.ERG_CORE_DEBUG === '1'
+    )
   } catch {
     return false
   }

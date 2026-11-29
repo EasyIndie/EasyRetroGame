@@ -1,0 +1,27 @@
+{
+  "core": "quicknes",
+  "coreBuildId": "72e44487fde55459",
+  "coreCommit": "26bb785c9deddb66a17717b21bb4e328f03ade32",
+  "emsdkVersion": "3.1.64",
+  "rom": {
+    "name": "super-tilt-bro.nes",
+    "sha256": "d07f2d1937a0edd6a945174c93ca5683eeedd20c35a5e6cb488e6629f4bc094b",
+    "bytes": 1048592
+  },
+  "inputScript": "b-right-hold-15",
+  "result": {
+    "frames": 300,
+    "av": {
+      "width": 256,
+      "height": 224,
+      "fps": 60,
+      "sampleRate": 48000
+    },
+    "frameBufferHash": "fc0da9e9bbfbbb4105fab5a1e7795cd9efd1964eaf0d78a8f3fe5ead87a0f6c7",
+    "audioHash": "60c14df934d44c56f77eb57d4f161407afa34fc3aa7c47c063d412df8bcdef1c",
+    "audioBytes": 977804,
+    "stateHash": "d1e17be966c35ef7d6d268ccb2244a884c2dad3958fd855c2f7ca377cfd1822d",
+    "stateBytes": 20993,
+    "uniqueFrames": 123
+  }
+}

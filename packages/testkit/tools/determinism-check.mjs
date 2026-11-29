@@ -7,6 +7,11 @@
  *   2. 存档可恢复：存 → 跑 3 帧 → 恢复 → 再跑 3 帧，帧序列与最终状态必须一致；
  *   3. 结果与 `golden/` 基准一致（除非显式 --update）。
  *
+ * 覆盖两款 ROM：
+ *   1. `minimal-nrom`：我们自己生成的最小 ROM（保证"内核本身"确定）；
+ *   2. 内置游戏 `Super Tilt Bro`：真实商业级复杂度 + 自定义 mapper 682，
+ *      证明"联机时两个人跑同一份 ROM 会逐帧对齐"这件事对**真的游戏**成立。
+ *
  * 用法：pnpm determinism [--update] [--frames N] [--core quicknes]
  */
 import { createHash } from 'node:crypto'
@@ -41,7 +46,7 @@ const INPUT_SCRIPT = {
 const sha256 = (data) => createHash('sha256').update(data).digest('hex')
 const rollup = (hexes) => sha256(hexes.join('\n'))
 
-async function runOnce() {
+async function runOnce(rom) {
   const audioHash = createHash('sha256')
   let audioBytes = 0
   const { emulator, buildId } = await loadCoreFromDisk({
@@ -53,7 +58,7 @@ async function runOnce() {
     },
   })
 
-  const av = emulator.loadRom(buildTestRom())
+  const av = emulator.loadRom(rom)
   const frameHashes = []
   for (let frame = 0; frame < frames; frame += 1) {
     emulator.setInput(0, INPUT_SCRIPT.bitsForFrame(frame))
@@ -111,71 +116,84 @@ const manifest = readManifest()
 const core = manifest.cores[coreId]
 if (!core) throw new Error(`manifest 中没有 ${coreId}，先执行 pnpm cores:build ${coreId}`)
 
-const rom = buildTestRom()
-const romSha256 = sha256(rom)
-const goldenPath = join(GOLDEN_DIR, `${coreId}-${core.buildId}-minimal-nrom.json`)
-
-console.log(`▶ determinism · ${core.label} buildId=${core.buildId} · minimal-nrom.nes`)
-console.log(`  frames=${frames} · input=${INPUT_SCRIPT.name} · romSha256=${romSha256.slice(0, 16)}…`)
-
-const runs = [await runOnce(), await runOnce(), await runOnce()]
-const [a, b, c] = runs
-const same = (key) => a.result[key] === b.result[key] && b.result[key] === c.result[key]
-
-const checks = [
-  ['帧缓冲哈希 3 次一致', same('frameBufferHash')],
-  ['音频哈希 3 次一致', same('audioHash')],
-  ['存档哈希 3 次一致', same('stateHash')],
-  ['存档恢复：帧序列一致', a.restore.framesEqual],
-  ['存档恢复：后续状态一致', a.restore.stateEqual],
-  ['画面确实在变化', a.result.uniqueFrames > 1],
+/** 被测 ROM 列表：名字 + 字节（golden 文件名用它做后缀） */
+const ROM_SET = [
+  { slug: 'minimal-nrom', name: 'minimal-nrom.nes', bytes: buildTestRom() },
+  {
+    slug: 'super-tilt-bro',
+    name: 'super-tilt-bro.nes',
+    bytes: new Uint8Array(readFileSync(join(ROOT, 'apps/web/public/games/super-tilt-bro.nes'))),
+  },
 ]
 
-const golden = {
-  core: coreId,
-  coreBuildId: core.buildId,
-  coreCommit: core.upstream.commit,
-  emsdkVersion: manifest.emsdkVersion,
-  rom: { name: 'minimal-nrom.nes', sha256: romSha256, bytes: rom.byteLength },
-  inputScript: INPUT_SCRIPT.name,
-  result: a.result,
-}
-
 let failed = false
-for (const [label, ok] of checks) {
-  console.log(`  ${ok ? '✓' : '✗'} ${label}`)
-  if (!ok) failed = true
-}
 
-if (update) {
-  mkdirSync(GOLDEN_DIR, { recursive: true })
-  writeFileSync(goldenPath, `${JSON.stringify(golden, null, 2)}\n`)
-  console.log(`  ✓ golden 已写入 ${goldenPath.replace(`${ROOT}/`, '')}`)
-} else if (!existsSync(goldenPath)) {
-  console.log(`  ✗ 缺少 golden：${goldenPath.replace(`${ROOT}/`, '')}（用 pnpm determinism --update 生成）`)
-  failed = true
-} else {
-  const expected = JSON.parse(readFileSync(goldenPath, 'utf8'))
-  const mismatched = []
-  for (const key of Object.keys(golden.result)) {
-    const actual = JSON.stringify(golden.result[key])
-    const want = JSON.stringify(expected.result?.[key])
-    if (actual !== want) mismatched.push(`${key}: golden=${want} actual=${actual}`)
+for (const rom of ROM_SET) {
+  const romSha256 = sha256(rom.bytes)
+  const goldenPath = join(GOLDEN_DIR, `${coreId}-${core.buildId}-${rom.slug}.json`)
+
+  console.log(`\n▶ determinism · ${core.label} buildId=${core.buildId} · ${rom.name}`)
+  console.log(`  frames=${frames} · input=${INPUT_SCRIPT.name} · romSha256=${romSha256.slice(0, 16)}…`)
+
+  const runs = [await runOnce(rom.bytes), await runOnce(rom.bytes), await runOnce(rom.bytes)]
+  const [a, b, c] = runs
+  const same = (key) => a.result[key] === b.result[key] && b.result[key] === c.result[key]
+
+  const checks = [
+    ['帧缓冲哈希 3 次一致', same('frameBufferHash')],
+    ['音频哈希 3 次一致', same('audioHash')],
+    ['存档哈希 3 次一致', same('stateHash')],
+    ['存档恢复：帧序列一致', a.restore.framesEqual],
+    ['存档恢复：后续状态一致', a.restore.stateEqual],
+    ['画面确实在变化', a.result.uniqueFrames > 1],
+  ]
+
+  const golden = {
+    core: coreId,
+    coreBuildId: core.buildId,
+    coreCommit: core.upstream.commit,
+    emsdkVersion: manifest.emsdkVersion,
+    rom: { name: rom.name, sha256: romSha256, bytes: rom.bytes.byteLength },
+    inputScript: INPUT_SCRIPT.name,
+    result: a.result,
   }
-  if (expected.coreBuildId !== golden.coreBuildId) mismatched.push('coreBuildId 不同（内核被替换或重编过）')
-  if (expected.rom?.sha256 !== romSha256) mismatched.push('rom.sha256 不同（测试 ROM 被改动）')
-  if (mismatched.length > 0) {
-    console.log('  ✗ 与 golden 不一致：')
-    for (const item of mismatched) console.log(`    - ${item}`)
+
+  for (const [label, ok] of checks) {
+    console.log(`  ${ok ? '✓' : '✗'} ${label}`)
+    if (!ok) failed = true
+  }
+
+  if (update) {
+    mkdirSync(GOLDEN_DIR, { recursive: true })
+    writeFileSync(goldenPath, `${JSON.stringify(golden, null, 2)}\n`)
+    console.log(`  ✓ golden 已写入 ${goldenPath.replace(`${ROOT}/`, '')}`)
+  } else if (!existsSync(goldenPath)) {
+    console.log(`  ✗ 缺少 golden：${goldenPath.replace(`${ROOT}/`, '')}（用 pnpm determinism --update 生成）`)
     failed = true
   } else {
-    console.log(`  ✓ 与 golden 一致（${goldenPath.replace(`${ROOT}/`, '')}）`)
+    const expected = JSON.parse(readFileSync(goldenPath, 'utf8'))
+    const mismatched = []
+    for (const key of Object.keys(golden.result)) {
+      const actual = JSON.stringify(golden.result[key])
+      const want = JSON.stringify(expected.result?.[key])
+      if (actual !== want) mismatched.push(`${key}: golden=${want} actual=${actual}`)
+    }
+    if (expected.coreBuildId !== golden.coreBuildId) mismatched.push('coreBuildId 不同（内核被替换或重编过）')
+    if (expected.rom?.sha256 !== romSha256) mismatched.push('rom.sha256 不同（ROM 被改动）')
+    if (mismatched.length > 0) {
+      console.log('  ✗ 与 golden 不一致：')
+      for (const item of mismatched) console.log(`    - ${item}`)
+      failed = true
+    } else {
+      console.log(`  ✓ 与 golden 一致（${goldenPath.replace(`${ROOT}/`, '')}）`)
+    }
   }
+
+  console.log(`  frameBuffer=${golden.result.frameBufferHash.slice(0, 16)}…`)
+  console.log(`  audio      =${golden.result.audioHash.slice(0, 16)}…`)
+  console.log(`  state      =${golden.result.stateHash.slice(0, 16)}… (${golden.result.stateBytes}B)`)
+  console.log(`  uniqueFrames=${golden.result.uniqueFrames}/${golden.result.frames}`)
 }
 
-console.log(`\n  frameBuffer=${golden.result.frameBufferHash.slice(0, 16)}…`)
-console.log(`  audio      =${golden.result.audioHash.slice(0, 16)}…`)
-console.log(`  state      =${golden.result.stateHash.slice(0, 16)}… (${golden.result.stateBytes}B)`)
-console.log(`  uniqueFrames=${golden.result.uniqueFrames}/${golden.result.frames}`)
 console.log(failed ? '\ndeterminism FAILED\n' : '\ndeterminism OK\n')
 process.exit(failed ? 1 : 0)

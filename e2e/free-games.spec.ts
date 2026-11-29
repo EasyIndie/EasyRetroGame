@@ -15,15 +15,17 @@ test('@smoke 首页直接列出免费游戏，一个按钮即可开玩', async (
 
   const list = page.getByTestId('rom-list')
   await expect(list).toBeVisible()
-  // 两款都是双人：一款"按一下就能打"，一款"一个人也能玩"
+  // 三款都是双人：主推大乱斗（自定义 mapper），另有"按一下就能打"和"一个人也能玩"
+  await expect(page.getByTestId('game-super-tilt-bro')).toBeVisible()
+  await expect(page.getByTestId('game-super-tilt-bro')).toContainText('双人')
   await expect(page.getByTestId('game-table-tennis')).toBeVisible()
   await expect(page.getByTestId('game-table-tennis')).toContainText('双人')
   await expect(page.getByTestId('game-dabg')).toBeVisible()
   await expect(page.getByTestId('game-dabg')).toContainText('双人')
 
-  await page.getByTestId('play-game-table-tennis').click()
+  await page.getByTestId('play-game-super-tilt-bro').click()
   await expect(page.getByTestId('player')).toBeVisible()
-  await expect(page.locator('.stage-title strong')).toHaveText('8-Bit Table Tennis')
+  await expect(page.locator('.stage-title strong')).toHaveText('Super Tilt Bro.')
 })
 
 test('@smoke 免费游戏能真正跑起来（画面有内容）', async ({ page }) => {
@@ -61,10 +63,10 @@ test('@smoke 免费游戏能真正跑起来（画面有内容）', async ({ page
 })
 
 test('@smoke 邀请链接带 ?game= 时，打开即进入大厅（不需要任何 ROM 文件）', async ({ page }) => {
-  await page.goto('/?core=mock&game=dabg')
+  await page.goto('/?core=mock&game=super-tilt-bro')
   // 没带房间号：先问单人/联机
   await expect(page.getByTestId('rom-ready')).toBeVisible()
-  await expect(page.getByTestId('ready-rom-name')).toHaveText('Double Action Blaster Guys')
+  await expect(page.getByTestId('ready-rom-name')).toHaveText('Super Tilt Bro.')
 
   await page.getByTestId('ready-single').click()
   await expect(page.getByTestId('player')).toBeVisible()

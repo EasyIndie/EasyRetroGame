@@ -34,7 +34,7 @@ describe('内置免费游戏目录', () => {
   })
 
   it('每款游戏都带许可证文件，且许可证允许再分发', () => {
-    const allowed = ['MIT', 'Zlib', 'CC0-1.0', 'Unlicense']
+    const allowed = ['MIT', 'Zlib', 'CC0-1.0', 'Unlicense', 'WTFPL']
     for (const game of HOMEBREW_GAMES) {
       expect(allowed).toContain(game.license.spdx)
       const text = readFileSync(join(PUBLIC_DIR, game.license.file), 'utf8')
@@ -51,7 +51,7 @@ describe('内置免费游戏目录', () => {
 
   it('目录保持精简（内置位不堆列表）', () => {
     expect(HOMEBREW_GAMES.length).toBeGreaterThan(0)
-    expect(HOMEBREW_GAMES.length).toBeLessThanOrEqual(2)
+    expect(HOMEBREW_GAMES.length).toBeLessThanOrEqual(3)
   })
 
   it('id 唯一，findGame 可用', () => {

@@ -38,6 +38,31 @@ export interface HomebrewGame {
 export const HOMEBREW_GAMES: HomebrewGame[] = [
   {
     /**
+     * 主推：**这一个是"让用户爱上产品"的那款**。
+     *
+     * NES 上的大乱斗：两个人各控制一个角色，把对方打出屏幕。规则三秒看懂、单局一分钟、
+     * 双人对抗天然适合"发条链接和朋友开一局"。作者以 WTFPL 发布，允许再分发。
+     *
+     * 技术前提：它用的是 Rainbow 板（mapper 682），QuickNES 原本不支持 ——
+     * 我们以内核补丁的形式补上了（`packages/emulator-core/patches/quicknes-mapper170.patch`）。
+     */
+    id: 'super-tilt-bro',
+    title: 'Super Tilt Bro.',
+    author: 'Sylvain Gadrat',
+    players: 2,
+    blurb: 'NES 大乱斗：把对手打出屏幕就赢。规则三秒看懂，两个人一条链接就能开打。',
+    file: '/games/super-tilt-bro.nes',
+    sha1: '29b2564ba03f9f10876fa92700468b4a4a10f8a8',
+    bytes: 1048592,
+    license: { spdx: 'WTFPL', file: '/games/licenses/super-tilt-bro.txt' },
+    source: {
+      repo: 'sgadrat/super-tilt-bro',
+      ref: 'master',
+      url: 'https://github.com/sgadrat/super-tilt-bro',
+    },
+  },
+  {
+    /**
      * 第一印象首选：**按一下 Start 就能打**。
      *
      * 内置位要同时满足"一个人点进来"和"两个人一起玩"两种场景：
