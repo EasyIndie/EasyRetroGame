@@ -117,12 +117,20 @@ if (!existsSync(join(DIST, 'index.html'))) {
 const tls = ensureCert()
 
 const server = createServer({ cert: tls.cert, key: tls.key }, (request, response) => {
-  const url = new URL(request.url ?? '/', 'https://placeholder')
-  const pathname = decodeURIComponent(url.pathname)
-
   const send404 = () => {
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
     response.end('Not Found')
+  }
+
+  // 畸形 URL（例如 `/%E0%A4%A`）会让 decodeURIComponent 抛错。
+  // 这里不接住的话，一个普通 GET 就能把整个服务进程打挂 —— 单进程部署等于全站下线。
+  let pathname: string
+  try {
+    pathname = decodeURIComponent(new URL(request.url ?? '/', 'https://placeholder').pathname)
+  } catch {
+    response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+    response.end('Bad Request')
+    return
   }
 
   // 规范化路径，杜绝 `..` 穿越到 dist 之外
@@ -148,6 +156,8 @@ const server = createServer({ cert: tls.cert, key: tls.key }, (request, response
     'cross-origin-opener-policy': 'same-origin',
     'cross-origin-embedder-policy': 'require-corp',
     'cross-origin-resource-policy': 'cross-origin',
+    // 不乱猜类型：/games/*.nes 之类必须是下载/字节流，不能被执行成脚本
+    'x-content-type-options': 'nosniff',
   })
   createReadStream(filePath).pipe(response)
 })

@@ -11,6 +11,9 @@ coverage/
 *.unf
 *.unif
 *.nes.zip
+# 例外：内置免费游戏是**我们自己有权分发**的作品（见 docs/games.md，逐款记 sha1 与许可证）。
+# 不加这一行，clone 下来就没有内置游戏，首页"开一局"直接 404。
+!apps/web/public/games/*.nes
 fixtures/private/
 roms/
 
