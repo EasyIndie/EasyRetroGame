@@ -1,0 +1,188 @@
+diff --git a/nes_emu/Nes_Mapper.cpp b/nes_emu/Nes_Mapper.cpp
+index 0ea3b0b..405d5fb 100644
+--- a/nes_emu/Nes_Mapper.cpp
++++ b/nes_emu/Nes_Mapper.cpp
+@@ -68,6 +68,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA */
+ #include "mappers/mapper152.hpp"
+ #include "mappers/mapper154.hpp"
+ #include "mappers/mapper156.hpp"
++#include "mappers/mapper170.hpp"
+ #include "mappers/mapper180.hpp"
+ #include "mappers/mapper184.hpp"
+ #include "mappers/mapper190.hpp"
+@@ -286,6 +287,7 @@ Nes_Mapper* Nes_Mapper::create( Nes_Cart const* cart, Nes_Core* emu )
+     case 152: mapper = new Mapper152(); break;
+     case 154: mapper = new Mapper154(); break;
+     case 156: mapper = new Mapper156(); break;
++    case 170: mapper = new Mapper170(); break;
+     case 180: mapper = new Mapper180(); break;
+     case 184: mapper = new Mapper184(); break;
+     case 190: mapper = new Mapper190(); break;
+diff --git a/nes_emu/mappers/mapper170.hpp b/nes_emu/mappers/mapper170.hpp
+new file mode 100644
+index 0000000..cc35fdd
+--- /dev/null
++++ b/nes_emu/mappers/mapper170.hpp
+@@ -0,0 +1,162 @@
++/* Mapper 170 - "Rainbow" board (Super Tilt Bro / homebrew carts)
++ *
++ * 目标：**只实现本地对战需要的那部分**，让带 Rainbow 板头的 ROM 能在普通模拟器里跑起来。
++ * 不实现（也不打算实现）的部分：ESP/WiFi 无线模块、扩展音源、扫描线 IRQ 的精确时序。
++ * 这些在本地对局里用不到；用到时按"没有这个硬件"处理，行为仍然确定（同样的输入 → 同样的输出），
++ * 这是联机锁步同步的前提。
++ *
++ * 寄存器布局来自 Super Tilt Bro 的公开文档与源码：
++ *   documentation/rainbow_configuration.rst
++ *   game/rainbow_lib_declarations.asm
++ *
++ * 内存模型：
++ *   $8000-$BFFF  16KB 可换 bank（寄存器 $4108/$4118）
++ *   $C000-$FFFF  16KB 固定 bank（寄存器 $410D/$411D）
++ *   $6000-$7FFF  FPGA RAM 8KB（这里用内核自带的 SRAM）
++ *   $4800-$4FFF  FPGA RAM 最后 2KB 的镜像（RX/TX 缓冲区在这里）
++ *
++ * 许可证：与本文件所在的 QuickNES libretro 移植一致（GPL-2.0-or-later），
++ * 参见仓库根目录的 LICENSE。
++ */
++
++#pragma once
++
++#include <string.h>
++
++#include "Nes_Mapper.h"
++
++class Mapper170 : public Nes_Mapper {
++public:
++	Mapper170()
++	{
++		register_state( regs, sizeof regs );
++		register_state( &wifi_conf, 1 );
++		register_state( &mapped_bank_8000, 1 );
++		register_state( &mapped_bank_c000, 1 );
++	}
++
++	virtual void reset_state()
++	{
++		memset( regs, 0, sizeof regs );
++		// 上电时 $C000 必须指向**最后一个** 16KB bank：
++		// 复位向量在那一 bank 的末尾，指错就跳到垃圾代码（表现为"没有任何写入、黑屏"）。
++		// 寄存器 5（$410C/$411C，索引 4）对应 $C000。
++		// 上电：PRG 32K 模式，$8000-$FFFF = 文件前 32KB（FCEUX 的 682 实现同样如此，
++		// 复位向量就在这 32KB 的末尾；用错模式会直接跳到垃圾代码）。
++		prg_mode = 0;
++		regs[0] = 0;
++		regs[1] = 0;
++		wifi_conf = 0;
++	}
++
++	virtual void apply_mapping()
++	{
++
++		enable_sram();
++		intercept_writes( 0x4100, 0x100 ); // mapper 寄存器
++		intercept_reads( 0x4100, 0x100 );
++		intercept_reads( 0x4800, 0x800 );  // FPGA RAM 的 2KB 镜像
++		intercept_writes( 0x4800, 0x800 ); // RX/TX 缓冲区
++		mirror_horiz();
++
++		mapped_bank_8000 = bank_of( 0 );
++		mapped_bank_c000 = bank_of( 4 );
++		if ( prg_mode == 0 )
++		{
++			// 32K 模式：整块 $8000-$FFFF 用 bank 0 起的 32KB
++			set_prg_bank( 0x8000, bank_32k, bank_of( 0 ) >> 1 );
++		}
++		else
++		{
++			set_prg_bank( 0x8000, bank_16k, mapped_bank_8000 );
++			set_prg_bank( 0xC000, bank_16k, mapped_bank_c000 );
++		}
++		set_chr_bank( 0x0000, bank_8k, 0 ); // CHR RAM，不做 bank 切换
++	}
++
++	virtual void write( nes_time_t, nes_addr_t, int ) { }
++
++	virtual bool write_intercepted( nes_time_t, nes_addr_t addr, int data )
++	{
++		// $4800-$4FFF：RX/TX 缓冲区（镜像到 $7800-$7FFF 的最后 2KB）
++		if ( addr >= 0x4800 && addr < 0x5000 )
++		{
++			mirror[( addr - 0x4800 ) & 0x7FF] = (uint8_t) data;
++			return true;
++		}
++
++		if ( addr < 0x4100 || addr > 0x41FF )
++			return false;
++
++
++		switch ( addr )
++		{
++		case 0x4108: case 0x4109: case 0x410A: case 0x410B:
++		case 0x410C: case 0x410D: case 0x410E: case 0x410F:
++		case 0x4118: case 0x4119: case 0x411A: case 0x411B:
++		case 0x411C: case 0x411D: case 0x411E: case 0x411F:
++			regs[addr - 0x4108 >= 0x10 ? ( addr - 0x4118 ) * 2 + 1 : ( addr - 0x4108 ) * 2] = (uint8_t) data;
++			mapped_bank_8000 = bank_of( 0 );
++			mapped_bank_c000 = bank_of( 4 );
++			set_prg_bank( 0x8000, bank_16k, mapped_bank_8000 );
++			set_prg_bank( 0xC000, bank_16k, mapped_bank_c000 );
++			return true;
++
++		case 0x4100: // PRG banking mode：支持 32K（上电默认）与 16K+16K
++			prg_mode = (uint8_t) ( data & 0x07 );
++			apply_mapping();
++			return true;
++		case 0x4120: // CHR control：CHR RAM，忽略
++		case 0x4190: // WIFI_CONF：只记录，不真的启用 ESP
++			if ( addr == 0x4190 )
++				wifi_conf = (uint8_t) data;
++			return true;
++
++		default:
++			return true; // 其余寄存器（IRQ/音源/窗口分割）按"写入即忽略"处理
++		}
++	}
++
++	virtual int read( nes_time_t time, nes_addr_t addr )
++	{
++		// FPGA RAM 的 2KB 镜像（RX/TX 缓冲区）
++		if ( addr >= 0x4800 && addr < 0x5000 )
++			return mirror[( addr - 0x4800 ) & 0x7FF];
++
++		if ( addr >= 0x4100 && addr <= 0x41FF )
++		{
++			switch ( addr )
++			{
++			case 0x4160: return MAPPER_VERSION;    // 固件/板卡版本：让 ROM 认为硬件存在
++			case 0x4161: return 0;                 // IRQ status：无中断
++			case 0x4190: return wifi_conf;         // WIFI_CONF 回读
++			case 0x4191: return 0;                 // WIFI_RX：bit7=0 → 没有来自 ESP 的消息
++			case 0x4158: case 0x4159: return 0;    // CPU cycle counter：恒 0
++			default: return 0;
++			}
++		}
++
++		return Nes_Mapper::read( time, addr );
++	}
++
++private:
++	/** 15 位 bank 号：高字节在 $4108+i，低字节在 $4118+i */
++	int bank_of( int index ) const
++	{
++		int hi = regs[index * 2 + 0] & 0x7F;
++		int lo = regs[index * 2 + 1];
++		return ( hi << 8 ) | lo;
++	}
++
++	/** 8 个 bank 寄存器，每个两字节（hi, lo） */
++	uint8_t regs [16] = {};
++	uint8_t wifi_conf = 0;
++	uint8_t prg_mode = 0;
++	uint8_t mapped_bank_8000 = 0;
++	uint8_t mapped_bank_c000 = 0;
++	uint8_t mirror [0x800] = {};
++
++public:
++	/** ROM 通过 $4160 读取它；非 0 即认为 Rainbow 板存在 */
++	enum { MAPPER_VERSION = 1 };
++};

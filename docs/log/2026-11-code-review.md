@@ -227,3 +227,44 @@ quicknes_use_overscan_v = disabled  → 纵向仍然裁掉那 8+8 行（NES 上�
 - `golden/` 因帧尺寸变化重新生成（这是**预期变更**，属于"golden 变更需 review"那条红线，
   变化点只有 av 宽与 frameBuffer 哈希）；
 - `mock` 内核同步改为 256×224，避免"假内核"和"真内核"在契约测试里各说各话。
+
+---
+
+## 追加：给内核加 mapper 170（Rainbow）——可行性验证结果
+
+目标：让 **Super Tilt Bro**（WTFPL，双人乱斗，itch 4.57 分）能在我们的内核栈里跑起来。
+先做半天可行性验证，结论：**能跑**。
+
+### 做出来的东西
+
+- `packages/emulator-core/patches/quicknes-mapper170.patch`：给 QuickNES 增加 mapper 170 的最小实现
+  （PRG bank 切换 / CHR-RAM / 镜像 / FPGA RAM 镜像 / 寄存器读写），
+  上游源码保持干净 —— 补丁在**临时副本**里打，`~/.erg/cores` 不动；
+- `coreBuildId` 现在把**补丁内容哈希**算进去（此前改了内核源码而 buildId 不变，
+  联机会误判"内核一致"，这是最危险的一种静默漂移）。
+
+### 踩到的三个坑（都已在补丁里注释）
+
+1. **上电不是 16K+16K 模式**：Rainbow 上电是 PRG **32K 模式、bank 0**（FCEUX 的 682 实现同样如此）。
+   按 UNROM 习惯默认"最后一个 16K"会跳到垃圾代码 —— 表现为黑屏、连寄存器都不写。
+2. **固定 bank 是 35，不是 63**：这个 ROM 的固定 bank 在文件里位于第 35 个 16K，
+   ROM 自己会在 `mapper_init` 里写 $410C/$411C = 35（我们的日志确认了这一点）。
+3. **mapper 号是 NES 2.0 的 682**，不是 iNES 看到的 170；`iNES 头字节 6/7` 里只能看到低 8 位。
+
+### 当前状态（实测）
+
+- `retro_load_game` 通过，`mapper_init` 全部寄存器写入正确；
+- 帧缓冲持续有内容（约 109,000 个非零字节/帧），画面是 Super Tilt Bro 的主菜单
+  （GAME MODE / LOCAL / STORIES / INSTRUCTIONS / CREDITS / PRESS START）；
+- 二次构建 wasm 字节一致（可复现），`cores:verify` 通过；
+- 同一 ROM 的帧哈希与上一版内核完全一致 —— 加 mapper **没有**影响既有游戏。
+
+### 还没做（要继续就得做完这些）
+
+1. ROM 白名单：`@erg/rom` 的 `SUPPORTED_MAPPERS` 要认 682（解析 NES 2.0 头）；
+2. 把 ROM 放进 `apps/web/public/games/`（WTFPL，可再分发），更新 catalog / 许可证 / 文档；
+3. golden 覆盖这款 ROM（证明 mapper 确定性），并进 `determinism` 门禁；
+4. 联机验证：两端同内核、锁步推进、desync=0（架构不变，但要实测）；
+5. 性能：`perf-budget` 跑这款 1MB ROM（帧成本、内存）；
+6. 已知局限：ESP/WiFi 寄存器按"没有模块"处理（本地对战不需要）；扫描线 IRQ 只做了"不触发"，
+   若画面出现分屏撕裂，需要补 IRQ。

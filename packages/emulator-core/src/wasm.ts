@@ -23,6 +23,15 @@ import {
 
 const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT = 10
 const RETRO_ENVIRONMENT_GET_VARIABLE = 15
+
+function coreDebugEnabled(): boolean {
+  try {
+    return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+      ?.ERG_CORE_DEBUG === '1'
+  } catch {
+    return false
+  }
+}
 const RETRO_DEVICE_JOYPAD = 1
 
 /** emscripten 模块的最小表面（只声明我们用到的部分）。 */
@@ -80,8 +89,13 @@ export async function createWasmEmulator(options: CreateOptions): Promise<Emulat
   const wasmUrl = options.wasmUrl instanceof URL ? options.wasmUrl.href : options.wasmUrl
   const module = await factory.default({
     locateFile: (file: string) => (file.endsWith('.wasm') ? wasmUrl : file),
-    print: () => {},
-    printErr: () => {},
+    // 内核自己的日志平时静音；排查内核/mapper 问题时设 ERG_CORE_DEBUG=1 打开
+    print: (text: string) => {
+      if (coreDebugEnabled()) console.info(`[core] ${text}`)
+    },
+    printErr: (text: string) => {
+      if (coreDebugEnabled()) console.error(`[core] ${text}`)
+    },
   })
   return new WasmEmulator(module, options)
 }
