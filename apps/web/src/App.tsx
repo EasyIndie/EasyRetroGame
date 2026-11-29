@@ -21,7 +21,7 @@ import { RomReady } from './home/RomReady.tsx'
 import { HOMEBREW_GAMES, findGame, type HomebrewGame } from './games/catalog.ts'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
 import { Home } from './home/Home.tsx'
-import { isDevMode } from './dev/devmode.ts'
+import { installDevModeShortcut, isDevMode } from './dev/devmode.ts'
 
 interface LoadedRom {
   name: string
@@ -294,6 +294,9 @@ export function App() {
     if (!game) return
     void openGame(game, joinCode ? 'join' : 'ask')
   }, [gameFromUrl, joinCode, loaded, openGame])
+
+  // 开发者模式快捷键：`Ctrl/Cmd + Alt + Shift + D`（页面任意位置都生效，含游戏内）
+  useEffect(() => installDevModeShortcut(), [])
 
   const settings = (
     <InputSettings

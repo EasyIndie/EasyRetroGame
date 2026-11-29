@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
-import { setDevMode } from '../dev/devmode.ts'
 import { useDevMode } from '../dev/useDevMode.ts'
 import type { HomebrewGame } from '../games/catalog.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
@@ -359,27 +358,13 @@ export function Home(props: HomeProps) {
             内核 {props.coreId}
           </span>
           <span className="dev-tools-hint">
-            指标与测试入口已开启 · 关闭可用下方开关或 <code>?dev=0</code>
+            指标与测试入口已开启 · 按 <kbd>⌘/Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> 关闭
           </span>
         </div>
       )}
 
       <footer className="home-foot">
         <span>ROM 不出设备 · 无账号 · 无上传接口</span>
-        <button
-          type="button"
-          className="dev-switch"
-          role="switch"
-          aria-checked={dev}
-          onClick={() => setDevMode(!dev)}
-          title="显示运行指标、内核标识与测试入口（和 Chrome 的开发者模式类似）"
-          data-testid="dev-mode-toggle"
-        >
-          <span className="dev-switch-track" aria-hidden="true">
-            <span className="dev-switch-knob" />
-          </span>
-          开发者模式
-        </button>
       </footer>
     </main>
   )

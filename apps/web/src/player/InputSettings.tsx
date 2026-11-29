@@ -19,8 +19,6 @@ import {
   turboConfigFromHz,
   unbindKey,
 } from '@erg/input'
-import { setDevMode } from '../dev/devmode.ts'
-import { useDevMode } from '../dev/useDevMode.ts'
 import { KeyboardMap } from '../ui/KeyboardMap.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
 
@@ -72,7 +70,6 @@ export function InputSettings(props: InputSettingsProps) {
     onTurboHzChange,
     netplay = false,
   } = props
-  const dev = useDevMode()
   const [listening, setListening] = useState<Listening | null>(null)
 
   useEffect(() => {
@@ -352,19 +349,6 @@ export function InputSettings(props: InputSettingsProps) {
 
         <footer className="sheet-foot">
           <span className="note">设置自动保存在本机</span>
-          <button
-            type="button"
-            className="dev-switch"
-            role="switch"
-            aria-checked={dev}
-            onClick={() => setDevMode(!dev)}
-            data-testid="dev-mode-toggle-settings"
-          >
-            <span className="dev-switch-track" aria-hidden="true">
-              <span className="dev-switch-knob" />
-            </span>
-            开发者模式
-          </button>
           <button
             type="button"
             data-testid="input-settings-reset"

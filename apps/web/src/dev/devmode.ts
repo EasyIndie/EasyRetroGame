@@ -8,9 +8,12 @@
  *
  * 现在统一成**运行时开关**：
  *   - 默认关闭，正式线上就是这样，普通玩家看不到 FPS / desync / 内核标识；
- *   - 打开方式：首页底部「开发者模式」开关、设置面板里的同一个开关，
- *     或者 URL 加 `?dev=1`（`?dev=0` 关掉）——方便远程指导别人打开；
+ *   - 打开方式只有**键盘快捷键**：`Ctrl/Cmd + Alt + Shift + D`（在页面任意位置都生效），
+ *     另外保留 URL `?dev=1` / `?dev=0` 作为远程指导时的备用入口；
  *   - 状态存 localStorage，刷新与跨标签页都保持（订阅 storage 事件）。
+ *
+ * 为什么不再放界面开关：这是一个"给自己看"的入口，摆在页面上会变成普通用户会去点的功能，
+ * 反而增加噪音；快捷键既不占版面，也不会被误触。
  *
  * 为什么不用构建期常量兜底：一旦保留两条路径，就又会有人"只在 dev 里测过"。
  * 现在 dev 与正式**是同一份代码、同一个判断**，区别只有这个开关。
@@ -86,6 +89,38 @@ export function setDevMode(next: boolean): void {
 
 export function toggleDevMode(): void {
   setDevMode(!enabled)
+}
+
+/**
+ * 快捷键：`Ctrl/Cmd + Alt + Shift + D`。
+ *
+ * 为什么要加 Alt 与 Shift：单靠 Ctrl/Cmd+Shift+D 在 Chrome 里是"收藏所有标签页"，
+ * 会被浏览器抢走；三修饰键的组合在 Chrome / Safari / Firefox 里都没有占用，
+ * 也不会和游戏的默认键位（WASD / J / K / L / ; / I / U / F）冲突。
+ */
+export const DEV_MODE_SHORTCUT = { key: 'd', ctrl: true, alt: true, shift: true }
+
+export function isDevModeShortcut(event: KeyboardEvent): boolean {
+  const combo = DEV_MODE_SHORTCUT
+  return (
+    (event.ctrlKey || event.metaKey) === combo.ctrl &&
+    event.altKey === combo.alt &&
+    event.shiftKey === combo.shift &&
+    event.code === 'KeyD'
+  )
+}
+
+/** 在 window 上挂快捷键，返回卸载函数（App 顶层调用一次） */
+export function installDevModeShortcut(): () => void {
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!isDevModeShortcut(event)) return
+    // 先拦下来：既不能让浏览器抢先，也不能让快捷键被当成游戏输入录进去
+    event.preventDefault()
+    event.stopPropagation()
+    toggleDevMode()
+  }
+  globalThis.addEventListener?.('keydown', onKeyDown, true)
+  return () => globalThis.removeEventListener?.('keydown', onKeyDown, true)
 }
 
 export function subscribeDevMode(listener: () => void): () => void {

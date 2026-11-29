@@ -1644,10 +1644,13 @@ input[type='file'] {
   font-size: 10.5px;
 }
 
-.dev-tools-hint code {
+.dev-tools-hint code,
+.dev-tools-hint kbd {
   padding: 0 4px;
+  border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--panel-2);
+  font-family: var(--font-mono);
   font-size: 10px;
 }
 
@@ -1849,69 +1852,6 @@ input[type='file'] {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 10.5px;
-}
-
-/* ---------- 开发者模式开关（运行时，类似 Chrome） ---------- */
-
-.dev-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 24px;
-  padding: 0 8px 0 4px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: none;
-  color: var(--muted);
-  font-family: inherit;
-  font-size: 10.5px;
-  cursor: pointer;
-}
-
-.dev-switch:hover:not(:disabled) {
-  border-color: var(--border);
-  color: var(--fg-dim);
-}
-
-.dev-switch-track {
-  position: relative;
-  display: inline-block;
-  flex: none;
-  width: 26px;
-  height: 14px;
-  border-radius: 999px;
-  background: var(--panel-2);
-  border: 1px solid var(--border);
-  transition:
-    background 140ms ease,
-    border-color 140ms ease;
-}
-
-.dev-switch-knob {
-  position: absolute;
-  top: 1px;
-  left: 1px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition:
-    transform 140ms ease,
-    background 140ms ease;
-}
-
-.dev-switch[aria-checked='true'] {
-  color: #ffbd63;
-}
-
-.dev-switch[aria-checked='true'] .dev-switch-track {
-  border-color: rgb(255 176 64 / 55%);
-  background: rgb(255 176 64 / 22%);
-}
-
-.dev-switch[aria-checked='true'] .dev-switch-knob {
-  transform: translateX(12px);
-  background: #ffbd63;
 }
 
 /* ---------- 游戏舞台（单人 / 联机共用） ---------- */

@@ -5,7 +5,7 @@
  * 现在是**运行时开发者模式**（跟 Chrome 类似，默认关闭），所以这里断言两件事：
  *   1. 默认（没开开发者模式）的正式版只有玩家内容：没有 FPS / desync / 内核构建号、
  *      `?core=mock` 不生效；
- *   2. 打开开关后这些东西**立刻**出现（而不是靠重新构建），关掉后又消失，
+ *   2. 快捷键打开后这些东西**立刻**出现（而不是靠重新构建），关掉后又消失，
  *      且状态刷新后保持 —— 否则"线上排查时打不开开发者模式"等于没有这个功能。
  *
  * 用法：
@@ -81,15 +81,16 @@ try {
   const body = await page.textContent('body')
   record('默认忽略 ?core=mock', !(body ?? '').includes('mock'))
 
-  // 打开运行时开发者模式：调试信息应该立刻出现
-  const toggle = page.getByTestId('dev-mode-toggle')
-  record('首页底部有「开发者模式」开关', (await toggle.count()) === 1)
-  await toggle.click()
+  // 页面上没有开发者模式开关：只留键盘快捷键
+  record('页面上没有开发者模式开关', (await page.getByRole('switch').count()) === 0)
+
+  // 快捷键打开运行时开发者模式：调试信息应该立刻出现
+  const shortcut = 'Control+Alt+Shift+KeyD'
+  await page.keyboard.press(shortcut)
   await page.waitForTimeout(300)
   record('打开后出现「开发者」标签', (await count('dev-badge')) === 1)
   record('打开后显示内核标识', (await count('build-meta')) === 1)
   record('打开后显示开发者工具条', (await count('dev-tools')) === 1)
-  record('开关状态可读', (await toggle.getAttribute('aria-checked')) === 'true')
 
   // 刷新后保持（存 localStorage），不需要重新构建
   await page.reload()
@@ -97,7 +98,7 @@ try {
   record('刷新后开发者模式保持开启', (await count('dev-badge')) === 1)
 
   // 关掉：回到干净的玩家界面
-  await page.getByTestId('dev-mode-toggle').click()
+  await page.keyboard.press(shortcut)
   await page.waitForTimeout(300)
   record('关闭后「开发者」标签消失', (await count('dev-badge')) === 0)
   record('关闭后内核标识消失', (await count('build-meta')) === 0)

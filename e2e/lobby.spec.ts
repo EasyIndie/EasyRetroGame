@@ -47,20 +47,22 @@ test('@smoke 邀请页拒绝不匹配的 ROM（并给出两个指纹）', async 
 })
 
 /**
- * 开发者模式是运行时开关（e2e 的浏览器上下文默认打开，见 playwright.config.ts）：
+ * 开发者模式：运行时开关，只有键盘快捷键（e2e 的浏览器上下文默认打开，见 playwright.config.ts）。
  * 打开时页面必须显式标出「开发者」，关掉后所有调试入口一起消失。
  */
-test('@smoke 开发者模式打开时显示「开发者」标签，关掉后一并消失', async ({ page }) => {
+test('@smoke 快捷键切换开发者模式：标签与指标一起出现/消失', async ({ page }) => {
   await page.goto('/?core=mock')
   await expect(page.getByTestId('dev-badge')).toHaveText('开发者')
 
-  // 首页底部的开关：关掉 → 标签、内核信息、开发者工具条全部消失
-  await page.getByTestId('dev-mode-toggle').click()
+  // 页面上不该再有开关（那是给自己看的入口，不占普通用户的版面）
+  await expect(page.getByRole('switch')).toHaveCount(0)
+
+  const shortcut = 'Control+Alt+Shift+KeyD'
+  await page.keyboard.press(shortcut)
   await expect(page.getByTestId('dev-badge')).toHaveCount(0)
   await expect(page.getByTestId('dev-tools')).toHaveCount(0)
-  await expect(page.getByTestId('dev-mode-toggle')).toHaveAttribute('aria-checked', 'false')
 
-  // 再打开：立刻回来（不需要刷新）
-  await page.getByTestId('dev-mode-toggle').click()
+  // 再按一次：立刻回来（不需要刷新）
+  await page.keyboard.press(shortcut)
   await expect(page.getByTestId('dev-badge')).toHaveText('开发者')
 })
