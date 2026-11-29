@@ -13,8 +13,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CORES, EMSDK_VERSION, computeBuildId } from './core-defs.mjs'
 
-const sha256Of = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
-
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG_DIR = resolve(HERE, '..')
 const manifestPath = join(PKG_DIR, 'cores/manifest.json')
@@ -39,10 +37,7 @@ for (const [coreId, entry] of Object.entries(manifest.cores)) {
     continue
   }
 
-  const expectedBuildId = computeBuildId(
-    definition,
-    (definition.patches ?? []).map((name) => `${name.split('/').pop()}:${sha256Of(join(PKG_DIR, name))}`),
-  )
+  const expectedBuildId = computeBuildId(definition)
   if (entry.buildId !== expectedBuildId) {
     errors.push(`${coreId}: buildId 与定义不符（manifest=${entry.buildId} 期望=${expectedBuildId}）`)
   }

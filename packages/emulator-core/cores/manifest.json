@@ -6,12 +6,12 @@
         "repo": "https://github.com/libretro/QuickNES_Core",
         "commit": "26bb785c9deddb66a17717b21bb4e328f03ade32"
       },
-      "buildId": "72e44487fde55459",
+      "buildId": "3feb67b83e4b8863",
       "artifacts": {
         "wasm": {
           "file": "quicknes.wasm",
-          "sha256": "02cfe36949d937a8ddc862c6625425cc1e38f89e06ca1225c8520eeaa2734827",
-          "bytes": 388932
+          "sha256": "ab428a19c8036791cb6739f8d79d23f4e0d71ed8644e96ade038327d9ebdeb19",
+          "bytes": 387709
         },
         "mjs": {
           "file": "quicknes.mjs",

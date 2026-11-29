@@ -65,11 +65,6 @@ export const CORES = {
     repo: 'https://github.com/libretro/QuickNES_Core',
     commit: '26bb785c9deddb66a17717b21bb4e328f03ade32',
     sourceDir: 'QuickNES_Core',
-    /**
-     * 我们对上游做的改动（不是 fork，是**可审计的补丁**）。
-     * 目前只有一个：mapper 170（Rainbow 板）—— 内置游戏 Super Tilt Bro 需要它。
-     */
-    patches: ['patches/quicknes-mapper170.patch'],
     includes: ['.', 'nes_emu', 'libretro', 'libretro/libretro-common/include'],
     sources: [
       'libretro/libretro.cpp',
@@ -106,13 +101,8 @@ export const CORES = {
   },
 }
 
-/**
- * coreBuildId = sha256(上游来源 + emsdk 版本 + 编译参数 + 源码清单 + **补丁内容哈希**) 前 16 位。
- *
- * 补丁哈希必须进 buildId：否则"改了内核源码但 buildId 不变"，联机会让两端以为内核一致，
- * determinism / cores:verify 也都会绿 —— 这是最危险的一种静默漂移。
- */
-export function computeBuildId(definition, patchHashes = []) {
+/** coreBuildId = sha256(上游来源 + emsdk 版本 + 编译参数 + 源码清单) 前 16 位 */
+export function computeBuildId(definition) {
   const payload = [
     definition.repo,
     definition.commit,
@@ -121,7 +111,6 @@ export function computeBuildId(definition, patchHashes = []) {
     ...EXPORTED_FUNCTIONS,
     ...EXPORTED_RUNTIME_METHODS,
     ...definition.sources,
-    ...patchHashes,
   ].join('\n')
   return createHash('sha256').update(payload).digest('hex').slice(0, 16)
 }

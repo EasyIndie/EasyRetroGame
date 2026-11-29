@@ -13,8 +13,7 @@
  */
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -28,8 +27,6 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PKG_DIR = resolve(HERE, '..')
-
-const sha256Of = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
 const coreId = process.argv[2]
 const core = CORES[coreId]
@@ -60,36 +57,8 @@ if (actualCommit !== core.commit) {
   process.exit(1)
 }
 
-/**
- * 补丁：在**临时副本**上打，`~/.erg/cores` 里的上游源码保持干净。
- * 这样"上游 commit + 我们的补丁"才是完整的构建输入，也方便审计"我们到底改了上游什么"。
- */
-const patchPaths = (core.patches ?? []).map((name) => join(PKG_DIR, name))
-for (const patchPath of patchPaths) {
-  if (!existsSync(patchPath)) {
-    console.error(`✗ 补丁不存在：${patchPath}`)
-    process.exit(1)
-  }
-}
-const patchHashes = patchPaths.map((path) => `${path.split('/').pop()}:${sha256Of(path)}`)
-const buildId = computeBuildId(core, patchHashes)
+const buildId = computeBuildId(core)
 mkdirSync(outDir, { recursive: true })
-
-let workDir = srcDir
-if (patchPaths.length > 0) {
-  workDir = mkdtempSync(join(tmpdir(), `erg-core-${coreId}-`))
-  cpSync(srcDir, workDir, { recursive: true, filter: (source) => !source.includes('/.git/') })
-  for (const patchPath of patchPaths) {
-    try {
-      execFileSync('git', ['apply', '--verbose', patchPath], { cwd: workDir, stdio: 'inherit' })
-    } catch {
-      console.error(`✗ 打补丁失败：${patchPath}（上游 commit 可能已变）`)
-      rmSync(workDir, { recursive: true, force: true })
-      process.exit(1)
-    }
-  }
-  console.log(`  patches=${patchPaths.length} → 在临时副本中构建（上游源码保持不变）`)
-}
 
 const args = [
   ...COMPILE_FLAGS,
@@ -103,10 +72,9 @@ const args = [
 
 console.log(`▶ building ${core.label} @ ${core.commit.slice(0, 12)} with emsdk ${EMSDK_VERSION}`)
 console.log(`  buildId=${buildId}`)
-execFileSync(join(emsdkDir, 'upstream/emscripten/emcc'), args, { cwd: workDir, stdio: 'inherit' })
-if (workDir !== srcDir) rmSync(workDir, { recursive: true, force: true })
+execFileSync(join(emsdkDir, 'upstream/emscripten/emcc'), args, { cwd: srcDir, stdio: 'inherit' })
 
-const sha256 = (path) => sha256Of(path)
+const sha256 = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
 const wasmPath = join(outDir, `${coreId}.wasm`)
 const mjsPath = join(outDir, `${coreId}.mjs`)
 const artifacts = {

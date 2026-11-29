@@ -4,12 +4,11 @@
  * mapper 白名单 = "我们用 QuickNES 实测跑通过的 mapper"，不是"理论上支持"：
  *   0  NROM      1  MMC1     2  UNROM/UOROM   3  CNROM    4  MMC3     7  AxROM
  *   23 VRC2b/VRC4（魂斗罗日版/中文版实测使用）
- *   682 Rainbow 板（NES 2.0 编号；内置游戏 Super Tilt Bro 使用，见内核补丁 quicknes-mapper170）
  */
 export * from './fingerprint.ts'
 export * from './store.ts'
 
-export const SUPPORTED_MAPPERS = [0, 1, 2, 3, 4, 7, 23, 682] as const
+export const SUPPORTED_MAPPERS = [0, 1, 2, 3, 4, 7, 23] as const
 
 export type MapperId = (typeof SUPPORTED_MAPPERS)[number]
 

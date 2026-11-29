@@ -284,14 +284,14 @@ quicknes_use_overscan_v = disabled  → 纵向仍然裁掉那 8+8 行（NES 上�
 导致开发时 `/signal` 代理连不上（信令 EADDRINUSE）。现在 `ERG_SIGNAL_ONLY=1` 只起信令（8787），
 `pnpm serve` 才是单进程形态。
 
-### 复审：Super Tilt Bro 下架（第一印象不该带着坏功能）
+### 复审：Super Tilt Bro 下架，mapper 支持一并撤回
 
 实测：主菜单里选 ONLINE → **直接弹回标题画面**（没有 ESP/WiFi 模块）。
-玩家没有上下文，只会认为"这网站的联机是坏的"。这一点比"游戏好玩"更重要，所以：
+玩家没有上下文，只会认为"这网站的联机是坏的"。这比"游戏好玩"更重要，所以：
 
-- 从内置目录移除（ROM 与许可证文件也移出仓库），恢复 8-Bit Table Tennis + DABG 两款；
-- **保留** 内核的 mapper 682 补丁与 `SUPPORTED_MAPPERS` 里的 682 —— 用户自己拖入 STB 的 ROM 仍能跑，
-  只是不再拿它当第一印象；
-- determinism 的 golden 恢复为只覆盖最小测试 ROM（真实游戏由 e2e 联机用例与用户实测覆盖）；
-- 要把它请回内置位，唯一的路是拿到**无网络版本**（`tilt_no_network`）：
-  源码里 `no_network()` 是编译期常量，需要 6502-gcc 交叉编译环境，本机（禁容器/虚拟机）做不到。
+- 从内置目录移除，ROM 与许可证文件移出仓库，恢复 8-Bit Table Tennis + DABG；
+- **连内核补丁一起撤回**：mapper 682 只服务这一款游戏，留着就是我们自己维护一份内核分叉 ——
+  `coreBuildId` 回到 `3feb67b83e4b8863`（wasm 与撤回前逐字节一致，可复现），
+  `SUPPORTED_MAPPERS` 回到 0/1/2/3/4/7/23，构建脚本里的"打补丁"机制也删除；
+- 结论留在这一节：那条路（自建内核分叉）技术上可行、但只有配上"无网络版本 ROM"才值得做，
+  而后者需要 6502-gcc 交叉编译环境，本机做不到。
