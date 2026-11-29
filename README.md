@@ -12,7 +12,7 @@
 corepack enable pnpm
 pnpm install
 pnpm serve      # 构建 + 启动唯一服务：https://<本机IP>:4173
-pnpm verify     # 单命令全量校验
+pnpm verify     # 单命令全量校验（23 步：含确定性、法务出站、性能预算门禁）
 ```
 
 `pnpm serve` 是**一个进程、一个端口**：页面与联机信令（`/signal`）同源，不需要反向代理。

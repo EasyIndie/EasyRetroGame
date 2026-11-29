@@ -80,10 +80,15 @@ async function measure(page, durationMs) {
 async function runOne(browserType, browserName, opts) {
   const browser = await browserType.launch(opts)
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  // HUD 指标挂在开发者模式后面（默认关闭），基准采集必须显式打开
+  await page.addInitScript(() => {
+    globalThis.localStorage.setItem('erg.devmode', '1')
+  })
   const consoleErrors = []
   page.on('pageerror', (error) => consoleErrors.push(error.message))
   await page.goto(`${baseUrl}/?core=${core}`)
-  await page.getByTestId('load-test-rom').click()
+  // 直接点内置游戏卡片「立即游玩」（不再依赖已删除的开发版按钮）
+  await page.locator('[data-testid^="play-game-"]').first().click()
   await page.getByTestId('start').click()
   await page.getByTestId('hud-status').waitFor({ state: 'visible' })
   await page.waitForTimeout(1500) // 预热，避开启动抖动

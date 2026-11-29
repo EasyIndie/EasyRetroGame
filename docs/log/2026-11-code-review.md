@@ -1,0 +1,151 @@
+# 2026-11 · 一次完整代码审查与跟进
+
+审查范围：项目结构与实现、代码质量、架构、运行性能、测试覆盖、自动化验收。
+约束：**保持项目极致精练**（不为了"更规范"引入新框架/新抽象层）。
+
+下面每条都是"问题 → 根因 → 修法 → 用什么东西守住"，没有修的就写明为什么先不做。
+
+---
+
+## P0 · 线上会直接坏（已修）
+
+### 1. 内置游戏从来没进过仓库
+
+- **现象**：本地一切正常，但 `git clone` 之后首页「立即游玩」必然 404；CI 的 e2e 也会红。
+- **根因**：`.gitignore` 为了"永不提交用户 ROM"写了 `*.nes`，把
+  `apps/web/public/games/dabg.nes` 一起忽略了。CI 的仓库守卫用的是同一条 glob ——
+  既要求"仓库里要有内置游戏"，又禁止一切 `.nes`，规则自相矛盾。
+- **修法**：`.gitignore` 加否定规则 `!apps/web/public/games/*.nes`；CI 守卫改成白名单式
+  （`grep -v '^apps/web/public/games/'`），并且把内置 ROM 真正 `git add` 进来。
+- **守住**：`apps/web/test/games.test.ts` 校验哈希/许可证/mapper；CI 守卫自测过"只有内置目录被豁免"。
+
+### 2. 一个 GET 请求能把整个服务打挂
+
+- **现象**：`GET /%E0%A4%A` → `URIError: URI malformed` → 进程退出，全站下线（单进程部署）。
+- **根因**：`decodeURIComponent(url.pathname)` 没有 try/catch。
+- **修法**：catch 后返回 400；顺手补 `x-content-type-options: nosniff`。
+- **守住**：本轮实测（400 + 进程存活）；`rom-egress` / `prod-ui` 门禁都会起真进程跑。
+
+---
+
+## P1 · 值得尽快做（已修）
+
+### 3. ESLint 没有 react-hooks 规则
+
+- **根因**：`eslint.config.mjs` 只装了 `js` + `typescript-eslint`，effect 依赖写错不会报。
+- **为什么重要**：我们真的踩过 —— `usePlayer` 的 effect 依赖里带上 `profile`，改一次键位就把整局 dispose 掉，
+  最后是靠 e2e 抓回来的。
+- **修法**：装 `eslint-plugin-react-hooks`，`rules-of-hooks` + `exhaustive-deps` 设为 **error**
+  （warn 在 CI 里不会失败，等于没开）。
+- **修掉的 3 处**：
+  - `usePlayer`：确实不能把 `profile/turboHz` 放进依赖 → 定点 disable + 注释说明不变量；
+  - `useLobby`：邀请链接要用"最新的 ROM 信息" → 改走 `optionsRef`（回调读最新值，客户端不重建）；
+  - `NetplayView`：把 `lobby` 的字段解构成局部量，依赖数组才写得准。
+
+### 4. `rom-egress` 门禁一直是 PENDING
+
+- **根因**：ADR 0003 说"ROM 永不离开设备"，但这句话只有文档撑着。有人给遥测加个 `payload`、
+  给错误上报加个 `romPreview`，测试全绿、法律基础没了。
+- **修法**：`packages/testkit/tools/check-rom-egress.mjs` —— 真浏览器跑"上传 ROM → 单人玩 → 建房"，
+  抓**所有出站字节**（request body / URL / WebSocket 帧），逐 32 字节窗口比对 ROM 内容。
+- **额外保护**：门禁自带"检测器自检"（塞一段 ROM 进去必须命中）+ "信令通道真的建立了" +
+  "出站总量 < 64KB"，避免"什么都没测到"被误读成"很干净"。
+- **允许的事**：指纹（SHA-1）可以出站，联机要靠它校验一致 —— 单独断言"发的是指纹不是内容"。
+
+### 5. 联机链路事实上没有自动覆盖
+
+- **根因**：`e2e/netplay.spec.ts` 默认 `skip`（要信令 + ERG_NETPLAY=1），而 `useLobby`（房间/就绪状态机）
+  与 `signalingClient`（重连退避）**没有单测** —— 最复杂的两个文件，日常 verify 一行都跑不到。
+- **修法**：抽纯函数 + 单测
+  - `netplay/lobby-state.ts`：阶段推导、房间快照归并、RTT 平滑、离开/拒绝/对端离开；
+  - `netplay/reconnect.ts`：`shouldRetry` / `retryDelayMs`（指数退避 + 4s 封顶 + 上限 5 次）。
+- **守住**：`apps/web/test/lobby-state.test.ts`（15 条）+ `reconnect.test.ts`（7 条）。
+
+### 6. 没有覆盖率数字
+
+- **修法**：接 `@vitest/coverage-v8`，`unit` 步骤改为 `vitest run --coverage`，阈值写进 `vitest.config.ts`
+  （lines/functions/branches ≈ 实测值下调 2–4 个点，作用是**防倒退**）。
+- **排除项都有理由**：浏览器专属（WebGL 渲染器、AudioWorklet 播放器、WebRTC 传输、UI 组件）
+  和部署入口（`apps/server/src/main.ts`，由真进程门禁覆盖）。
+- **顺带的发现**：`packages/transport-webrtc/src/relay.ts`（"任何网络都能开一局"的兜底路径）
+  只有 6.9% 覆盖 → 补了 `relay.test.ts`（6 条：只转发目标对端、多订阅者、关闭后抛错、幂等关闭）。
+
+### 7. `packages/gamedb` 是死包
+
+- **修法**：删除（无人 import，且它定义的 mapper 白名单与 `games/catalog.ts` 的校验重复）。
+
+---
+
+## P2 · 值得做（已修）
+
+### 8. 单进程服务没有压缩 / 没有条件请求
+
+- **修法**：`apps/server/src/main.ts` 加 `ETag`（内容哈希）+ 304 + `gzip`（仅文本类，wasm/nes 跳过），
+  并保留 `immutable` 长缓存给带 hash 的产物。
+- **实测**：338KB → 108KB（gzip），二次请求 304。
+
+### 9. 信令服务没有资源上限
+
+- **根因**：任何客户端可以无限建房（靠 TTL 回收，但能瞬间创建无数个），单进程会被内存打垮。
+- **修法**：`maxRooms`（默认 200）+ 每连接消息限速（默认 120 条 / 2s，超出直接断开）。
+- **守住**：`apps/server/test/signaling.test.ts` 新增两条（房间上限 / 限速）。
+
+### 10. 真内核在浏览器里没有 e2e
+
+- **根因**：其他用例都走 `?core=mock`，"真 wasm 能不能在浏览器里跑"没有任何自动覆盖。
+- **修法**：`e2e/real-core.spec.ts` —— 真内核 + 内置游戏，断言非黑像素占比、帧号增长、渲染后端可用。
+- **结果**：chromium + webkit 都通过（WebKit 走 Canvas2D 后备也 OK）。
+
+### 11. `prod-ui` 门禁测的不是部署路径
+
+- **修法**：从 `vite preview` 改为起真服务器（`apps/server/src/main.ts`，HTTPS + 同端口 /signal），
+  顺带覆盖 MIME、SPA 回退、缓存头；就绪探测改用 TCP（自签证书下 fetch 会失败）。
+
+### 12. 两个大文件职责过多
+
+- **修法**（保持函数总数不变，只按职责分层）：
+  - `player/hud-sample.ts`：HUD 采样滑窗、p95、初始快照（纯函数，带单测）；
+  - `app/url-params.ts`：邀请码/指纹/文件名/内置游戏 id 的解析与归一化（纯函数，带单测）；
+  - `app/useRomLibrary.ts`：IndexedDB 读写 + 降级 + 批量删除；
+  - `app/display-name.ts`：昵称生成（带单测，顺手修了"隐私模式 getItem 也抛错"）。
+- **效果**：`App.tsx` 447 → 405 行，且多出 4 个可单测单元。
+
+### 13. 热路径每帧分配
+
+- **根因**：`usePlayer` 每帧 `globalThis.__ergInput = { frame, raw: [..], applied: [..] }`
+  → 60fps × 3 个对象，白给 GC 干活，也让"零分配热路径"这条自述不成立。
+- **修法**：运行时创建一个稳定对象，每帧原地改写，`__ergInput` 只指向它一次。
+
+---
+
+## P3 · 顺手（已修）
+
+| 项                            | 修法                                                                                     |
+| ----------------------------- | ---------------------------------------------------------------------------------------- |
+| localStorage 键散落           | 新增 `ui/storage-keys.ts`，theme / devmode / player-tag 统一引用                         |
+| p95 算法重复                  | `usePlayer` 改用 `hud-sample.p95` → 内部走 `@erg/telemetry.percentile`（HUD 与门禁同源） |
+| protocol 只有 1 条测试        | 补 21 条：往返编解码、拒收畸形消息、房间码字符集                                         |
+| `docs/m1-progress.md` 1421 行 | 移到 `docs/log/2026-11-m1.md`，新增 `docs/log/README.md` 说明"结论进 ADR，过程进日志"    |
+
+---
+
+## 收尾：缺的两个门禁补齐
+
+- `rom-egress`（第 22 步）→ 见 P1-4；
+- `perf-budget`（第 23 步）→ `packages/testkit/tools/check-perf-budget.mjs`：
+  真内核跑 12s，判据在文件顶部 `BUDGET` 里（FPS ≥ 52 / 帧间隔 p95 ≤ 24ms / 模拟 p95 ≤ 4ms /
+  渲染 p95 ≤ 8ms / 补静音 < 2% / JS 堆 < 512MB / 无页面异常 / 丢帧 < 10）。
+  实测：60fps、帧 p95 20.9ms、模拟 0.6ms、渲染 0.6ms、堆 37MB。
+
+**`pnpm verify` 现在 13 步全绿、0 个 pending。**
+
+---
+
+## 明确没做的（避免过度设计）
+
+- **不引入状态库 / 路由库 / UI 组件库**：当前状态下，多一个依赖就多一处"为什么这么写"的解释成本。
+- **不加 Redis / 数据库**：MVP 的房间是内存里的、进程重启即清空，这是 ADR 0002 的选择。
+- **不拆 Worker 跑内核**：`runFrame` p95 0.14ms，占帧预算 1%，迁 Worker 的复杂度换不来收益
+  （调度逻辑已隔离在 `FrameClock`，将来是机械改动）。
+- **不给 `usePlayer` 硬拆到底**：剩下的主体是那个 tick 循环（模拟→渲染→音频→HUD），
+  拆开只会把状态传得更远；可独立验证的部分已经抽走了。

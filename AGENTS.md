@@ -31,8 +31,10 @@ scripts/verify.mjs  校验编排；scripts/verify.steps.mjs 是步骤真源
 
 ```bash
 pnpm install     # 首次
-pnpm verify      # format + lint + typecheck + unit + e2e-smoke(chromium)
-pnpm verify --strict   # M3 之后使用：pending 也算失败
+# 23 个步骤全绿（format / lint / typecheck / unit+覆盖率 / cores / determinism /
+# turbo-perf / audio-sim / e2e-smoke / prod-ui / rom-egress / perf-budget）
+pnpm verify
+pnpm verify --strict   # pending 也算失败（当前已无 pending，等价于 verify）
 ERG_E2E_NO_WEBKIT=1 pnpm e2e  # 某台机器未装 webkit 时临时降级
 pnpm serve                    # 唯一服务：构建 + 静态页面 + 信令（https://<IP>:4173，单进程单端口）
 pnpm serve:only               # 同上但不重新构建（复用现有 dist）
@@ -68,7 +70,7 @@ pnpm fixtures:build      # 生成无版权争议的测试 ROM（不入库）
 
 1. `golden/**` 下的哈希值。
 2. `packages/protocol` 的 `PROTOCOL_VERSION` 与消息 schema。
-3. 性能阈值（`scripts/verify.steps.mjs` 里的预算参数、ADR 中的指标）。
+3. 性能阈值（`packages/testkit/tools/check-perf-budget.mjs` 的 `BUDGET`、ADR 中的指标）。
 
 违反以上任一条，PR 会被直接打回，无论 CI 是否绿。
 

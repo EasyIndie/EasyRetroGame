@@ -40,12 +40,21 @@ export default tseslint.config(
   },
   {
     // 这些文件里含 `page.evaluate()` 的浏览器上下文代码
-    files: ['**/tools/bench-browser.mjs', '**/tools/bench-turbo.mjs'],
+    files: [
+      '**/tools/bench-browser.mjs',
+      '**/tools/bench-turbo.mjs',
+      // 这些脚本里有 `page.evaluate()` 的浏览器上下文代码（在页面里跑）
+      '**/tools/check-perf-budget.mjs',
+      '**/tools/check-rom-egress.mjs',
+      '**/tools/check-prod-ui.mjs',
+    ],
     languageOptions: {
       globals: {
         performance: 'readonly',
         requestAnimationFrame: 'readonly',
         document: 'readonly',
+        globalThis: 'readonly',
+        fetch: 'readonly',
       },
     },
   },

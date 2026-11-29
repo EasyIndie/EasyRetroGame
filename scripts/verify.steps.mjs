@@ -76,9 +76,10 @@ export const steps = [
   },
   {
     id: 'perf-budget',
-    status: 'pending',
+    status: 'ready',
     step: 23,
-    description: '性能预算门禁（FPS / 帧耗时 p95 / 音频 underrun / 内存）',
+    description: '性能预算门禁（真内核：FPS / 帧间隔 p95 / 分段耗时 / 补静音 / 内存）',
+    command: ['node', 'packages/testkit/tools/check-perf-budget.mjs'],
   },
   {
     id: 'rom-egress',
