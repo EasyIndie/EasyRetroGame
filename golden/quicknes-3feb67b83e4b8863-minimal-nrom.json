@@ -12,12 +12,12 @@
   "result": {
     "frames": 300,
     "av": {
-      "width": 240,
+      "width": 256,
       "height": 224,
       "fps": 60,
       "sampleRate": 48000
     },
-    "frameBufferHash": "cd2e556c903f1feebadc5fc5af382f11a9a7eddda5c3dfdba79b9d88bfb566b6",
+    "frameBufferHash": "e63a8abe30bec63d628e0a89c04a6a61a002499d1ad202835689b62b1c99295f",
     "audioHash": "43c367e4c61c8c285115c8c545bb653d8d8dd5dce97c3a9fee38806354f006a5",
     "audioBytes": 977804,
     "stateHash": "f65c486ab396c389ca466e334649c76e61dc688eedd8aa33618194623c9e1e97",

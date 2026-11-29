@@ -5,7 +5,7 @@
  *   - 在没有内核制品的环境（如刚 clone 未构建）跑通上层逻辑与 UI；
  *   - 作为契约测试的"对照组"，防止契约被真实实现悄悄改写。
  *
- * 行为刻意接近真实 NES：240×224、60fps、48kHz、每帧 800 个采样对；
+ * 行为刻意接近真实 NES：256×224（横向 overscan 打开，与 QuickNES 配置一致）、60fps、48kHz、每帧 800 个采样对；
  * 画面内容由 (帧号, 按键位) 决定，因此同样输入必然同样输出。
  */
 import {
@@ -18,7 +18,7 @@ import {
   assertRomHeader,
 } from './contract.ts'
 
-const WIDTH = 240
+const WIDTH = 256
 const HEIGHT = 224
 const SAMPLES_PER_FRAME = 800
 const STATE_MAGIC = 0x4d4f434b // "MOCK"

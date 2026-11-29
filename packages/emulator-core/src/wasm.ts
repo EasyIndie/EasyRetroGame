@@ -22,6 +22,7 @@ import {
 } from './contract.ts'
 
 const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT = 10
+const RETRO_ENVIRONMENT_GET_VARIABLE = 15
 const RETRO_DEVICE_JOYPAD = 1
 
 /** emscripten 模块的最小表面（只声明我们用到的部分）。 */
@@ -124,8 +125,54 @@ class WasmEmulator implements Emulator {
     )
   }
 
+  /**
+   * 内核选项（libretro core options）。
+   *
+   * QuickNES 默认**左右各裁 8px、上下各裁 8px**（overscan），输出 240×224。
+   * 这对不少游戏是致命的：把球拍、血条、边缘文字画在那 16px 里的游戏会直接"看不见"。
+   * 实测 8-Bit Table Tennis 的两支球拍在 x≈4 与 x≈248 —— 裁掉后玩家看到的是一个空球场，
+   * 反馈就是"进游戏后不会玩、按键没反应"。
+   *
+   * 这里实现 `RETRO_ENVIRONMENT_GET_VARIABLE`，把横向 overscan 打开（输出 256 宽），
+   * 纵向保持裁掉（NES 上下 8 行常常是垃圾数据）。
+   */
+  private static readonly CORE_OPTIONS: Record<string, string> = {
+    quicknes_use_overscan_h: 'enabled',
+    quicknes_use_overscan_v: 'disabled',
+  }
+
+  private optionStrings = new Map<string, number>()
+
+  private writeCString(text: string): number {
+    const bytes = new TextEncoder().encode(`${text}\0`)
+    const pointer = this.module._malloc(bytes.length)
+    this.module.HEAPU8.set(bytes, pointer)
+    return pointer
+  }
+
   private registerCallbacks(): void {
-    // 回调在构造体内注册，此处保留为扩展点（例如未来的 RETRO_ENVIRONMENT_SET_HW_RENDER）
+    // 选项值只需各写一次，之后每次 GET_VARIABLE 复用同一块内存
+    for (const [key, value] of Object.entries(WasmEmulator.CORE_OPTIONS)) {
+      this.optionStrings.set(key, this.writeCString(value))
+    }
+  }
+
+  /** `RETRO_ENVIRONMENT_GET_VARIABLE`：data 指向 `struct retro_variable { const char* key; const char* value; }` */
+  private handleGetVariable(data: number): number {
+    const keyPointer = this.module.HEAPU32[data >> 2] as number
+    if (!keyPointer) return 0
+    const key = this.readCString(keyPointer)
+    const valuePointer = this.optionStrings.get(key)
+    if (valuePointer === undefined) return 0
+    this.module.HEAPU32[(data + 4) >> 2] = valuePointer
+    return 1
+  }
+
+  private readCString(pointer: number): string {
+    const heap = this.module.HEAPU8
+    let end = pointer
+    while (end < heap.length && heap[end] !== 0) end += 1
+    return new TextDecoder().decode(heap.subarray(pointer, end))
   }
 
   private addCallback(fn: (...args: number[]) => number | void, signature: string): number {
@@ -135,6 +182,7 @@ class WasmEmulator implements Emulator {
   }
 
   private onEnvironment(cmd: number, data: number): number {
+    if (cmd === RETRO_ENVIRONMENT_GET_VARIABLE) return this.handleGetVariable(data)
     if (cmd === RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
       this.pixelFormat = this.module.HEAP32[data >> 2] as PixelFormat
       this.av = { ...this.av, pixelFormat: this.pixelFormat }

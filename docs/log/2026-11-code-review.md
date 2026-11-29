@@ -185,3 +185,45 @@ QuickNES 不支持该 mapper（FCEUmm 里的 170 是另一个完全不同的海�
 只留 DABG 的问题是它**进游戏要过四层菜单**（标题 → 主菜单 → 选人数 → 选难度），
 新用户第一分钟在找"怎么开始"；而只留乒乓球的问题是"一个人点进来没人陪"。
 两款各补一半，都不违反"每款必须双人"和"目录 ≤ 2"的门禁。
+
+---
+
+## 追加：为什么"进游戏后不会玩"——内核把画面切掉了 16px
+
+反馈：_"8-Bit Table Tennis 我进入游戏后不会玩，就按了一个 K 键，其它键都没作用。"_
+
+按键其实是**正常的**（实测 `__ergInput.applied`：W=UP、S=DOWN、K=A、U=SELECT 全部到位）。
+真正的问题在画面：**QuickNES 默认把左右各 8px、上下各 8px 当 overscan 裁掉**，输出 240×224。
+
+- 8-Bit Table Tennis 的两支球拍画在 x≈4 与 x≈248 —— **正好在被裁掉的那 16px 里**；
+- 标题栏也被切成 `LAYER 1 … PLAYER`（"P" 和 "2" 被削掉）。
+
+于是玩家看到的是一个**没有球拍的空球场**：球自己在飞，你怎么按键都"没反应"（因为看不见自己的拍子动没动）。
+
+### 根因
+
+libretro 内核的 overscan 是**核心选项**（`quicknes_use_overscan_h/v`），
+通过 `RETRO_ENVIRONMENT_GET_VARIABLE` 查询。我们的 wasm 包装层只实现了
+`SET_PIXEL_FORMAT`，其余一律返回 0 —— 于是内核永远用默认值（裁掉）。
+
+### 修法
+
+在 `packages/emulator-core/src/wasm.ts` 实现 `GET_VARIABLE`：
+
+```
+quicknes_use_overscan_h = enabled   → 输出 256 宽（左右各 8px 保留）
+quicknes_use_overscan_v = disabled  → 纵向仍然裁掉那 8+8 行（NES 上下边缘常是垃圾数据）
+```
+
+### 影响面
+
+这不是"某一款游戏"的问题：**任何把血条、分数、球拍画在边缘的游戏**（BYO ROM 也一样）都会被切。
+修完之后：乒乓球的两支拍子、"PLAYER 1 / PLAYER 2"完整显示，画面比例 256:224。
+
+### 守住
+
+- 新增单测「真内核输出 256×224」——只验证"有没有画面"的用例抓不到这种缺陷，
+  必须断言输出几何；
+- `golden/` 因帧尺寸变化重新生成（这是**预期变更**，属于"golden 变更需 review"那条红线，
+  变化点只有 av 宽与 frameBuffer 哈希）；
+- `mock` 内核同步改为 256×224，避免"假内核"和"真内核"在契约测试里各说各话。

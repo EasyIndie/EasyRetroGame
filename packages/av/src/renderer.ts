@@ -148,7 +148,7 @@ function createCanvas2DRenderer(canvas: HTMLCanvasElement): Renderer {
   let imageData: ImageData | null = null
   const stats: RendererStats = { scale: 1, backend: 'canvas2d', drawCalls: 0 }
 
-  let srcW = 240
+  let srcW = 256
   let srcH = 224
   return {
     stats,
@@ -316,7 +316,7 @@ function createWebGlRenderer(canvas: HTMLCanvasElement): Renderer | null {
    *   - 画布的 CSS 尺寸设为 `源宽 × 整数倍`，因此不会出现内部黑边，像素也不会大小不均。
    * 之前让画布铺满容器、再在 GL 里做整数缩放，结果是画面四周留大片黑边、有效像素反而变小。
    */
-  let srcWidth = 240
+  let srcWidth = 256
   let srcHeight = 224
   function resizeIfNeeded(): void {
     const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 3)

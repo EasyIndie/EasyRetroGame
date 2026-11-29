@@ -67,7 +67,8 @@ describeReal('真实 ROM · 魂斗罗（env: ROM_CONTRA）', () => {
 
   it('可加载并连续运行 300 帧', async () => {
     const session = await runSession(300)
-    expect(session.av.width).toBe(240)
+    // 256 宽：横向 overscan 打开（左右各 8px 不能裁，很多游戏把球拍/血条画在那里）
+    expect(session.av.width).toBe(256)
     expect(session.av.height).toBe(224)
     expect(session.frames).toHaveLength(300)
     expect(new Set(session.frames).size).toBeGreaterThan(5)
