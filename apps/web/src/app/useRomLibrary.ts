@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { type StoredRomMeta, createRomStore } from '@erg/rom'
+import { type ImportSummary, importRomFiles, pickRomFiles } from './import-roms.ts'
 
 export interface RomLibrary {
   entries: StoredRomMeta[]
@@ -21,6 +22,13 @@ export interface RomLibrary {
   removeMany(sha1s: readonly string[]): Promise<void>
   /** 按指纹找条目（受邀方零点击进房用） */
   find(sha1: string): Promise<StoredRomMeta | null>
+  /** 批量导入（合集场景）：按指纹去重，返回分类汇总 */
+  importFiles(
+    files: readonly File[],
+    onProgress?: (done: number, total: number, current: string) => void,
+  ): Promise<ImportSummary>
+  /** 库的条数与占用（元数据求和，不读字节） */
+  totals: { count: number; bytes: number }
 }
 
 export function useRomLibrary(): RomLibrary {
@@ -32,10 +40,12 @@ export function useRomLibrary(): RomLibrary {
     }
   }, [])
   const [entries, setEntries] = useState<StoredRomMeta[]>([])
+  const [totals, setTotals] = useState({ count: 0, bytes: 0 })
 
   const refresh = useCallback(async () => {
     if (!store) return
     setEntries(await store.list())
+    setTotals(await store.totals())
   }, [store])
 
   useEffect(() => {
@@ -77,5 +87,41 @@ export function useRomLibrary(): RomLibrary {
     [store],
   )
 
-  return { entries, available: store !== null, refresh, put, read, removeMany, find }
+  const importFiles = useCallback(
+    async (files: readonly File[], onProgress?: (done: number, total: number, current: string) => void) => {
+      const romFiles = pickRomFiles(files)
+      const existing = store ? await store.list() : []
+      const knownHashes = new Set(existing.map((meta) => meta.sha1))
+      const knownNames = new Set(existing.map((meta) => meta.name))
+      const summary = await importRomFiles(
+        romFiles,
+        {
+          has: (sha1) => knownHashes.has(sha1),
+          knownNames,
+          save: async (meta, data) => {
+            if (!store) throw new Error('当前浏览器无法保存 ROM（隐私模式？）：这次导入不会被记住')
+            await store.put(meta, data)
+            knownHashes.add(meta.sha1)
+            knownNames.add(meta.name)
+          },
+        },
+        { ...(onProgress ? { onProgress } : {}) },
+      )
+      await refresh()
+      return summary
+    },
+    [refresh, store],
+  )
+
+  return {
+    entries,
+    available: store !== null,
+    refresh,
+    put,
+    read,
+    removeMany,
+    find,
+    importFiles,
+    totals,
+  }
 }

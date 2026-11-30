@@ -1803,6 +1803,106 @@ input[type='file'] {
   gap: 8px;
 }
 
+/* 合集检索条：搜索 + 排序 + 筛选 + 占用 */
+.rom-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-elev);
+}
+
+.rom-search input[type='search'] {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+}
+
+.rom-search select {
+  padding: 7px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.rom-filters {
+  display: flex;
+  gap: 4px;
+}
+
+.chip-filter {
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chip-filter.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.rom-usage {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.rom-more {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 2px;
+}
+
+.import-summary {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  font-size: 12.5px;
+}
+
+/* "知道了"放右下角、做成小按钮：它是次要动作，不该占一整行 */
+.import-summary > .btn-quiet {
+  justify-self: end;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.import-summary ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 2px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.import-summary details summary {
+  cursor: pointer;
+  color: var(--fg);
+}
+
 .rom-list-head {
   display: flex;
   align-items: baseline;
@@ -1919,6 +2019,13 @@ input[type='file'] {
 .rom-tag.go {
   background: rgb(110 231 135 / 14%);
   color: #6ee787;
+}
+
+/* "不支持"是结论、不是警告色：用灰底表达"这份跑不了"，不要用红吓得人以为出错了 */
+.rom-tag.warn {
+  border-color: rgb(240 180 100 / 35%);
+  background: rgb(240 180 100 / 12%);
+  color: #e0b170;
 }
 
 .rom-blurb {

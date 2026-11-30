@@ -61,3 +61,73 @@ describe('rom store (IndexedDB)', () => {
     expect(await store.get('nope')).toBeUndefined()
   })
 })
+
+describe('rom store v2：元数据与字节分表', () => {
+  it('list() 只读元数据（不把 ROM 字节读进内存）', async () => {
+    const store = createRomStore(new IDBFactory() as unknown as IDBFactory)
+    const rom = buildTestRom()
+    await store.put({ sha1: 'aa', name: 'a.nes', bytes: rom.byteLength, header }, rom)
+    await store.put({ sha1: 'bb', name: 'b.nes', bytes: rom.byteLength, header }, rom)
+
+    const list = await store.list()
+    expect(list).toHaveLength(2)
+    // 关键不变量：元数据里没有 data 字段（大库时这是"不炸内存"的前提）
+    for (const meta of list) expect('data' in meta).toBe(false)
+    expect(await store.get('aa')).toHaveProperty('data')
+  })
+
+  it('totals() 给出条数与占用（不读取字节）', async () => {
+    const store = createRomStore(new IDBFactory() as unknown as IDBFactory)
+    const rom = buildTestRom()
+    await store.put({ sha1: 'cc', name: 'c.nes', bytes: 100, header }, rom)
+    await store.put({ sha1: 'dd', name: 'd.nes', bytes: 50, header }, rom)
+    expect(await store.totals()).toEqual({ count: 2, bytes: 150 })
+  })
+
+  it('删除同时清掉元数据与字节（不留孤儿数据占空间）', async () => {
+    const store = createRomStore(new IDBFactory() as unknown as IDBFactory)
+    const rom = buildTestRom()
+    await store.put({ sha1: 'ee', name: 'e.nes', bytes: rom.byteLength, header }, rom)
+    await store.remove('ee')
+    expect(await store.list()).toHaveLength(0)
+    expect(await store.get('ee')).toBeUndefined()
+    expect(await store.totals()).toEqual({ count: 0, bytes: 0 })
+  })
+
+  it('v1 旧库（单表 roms + data）升级时自动迁移，数据不丢', async () => {
+    const factory = new IDBFactory() as unknown as IDBFactory
+    const rom = buildTestRom()
+
+    // 手动造一个 v1 库：一张存 {..., data} 的 roms 表
+    await new Promise<void>((resolve, reject) => {
+      const request = factory.open('erg-roms', 1)
+      request.onupgradeneeded = () => request.result.createObjectStore('roms', { keyPath: 'sha1' })
+      request.onsuccess = () => {
+        const db = request.result
+        const transaction = db.transaction('roms', 'readwrite')
+        transaction.objectStore('roms').put({
+          sha1: 'legacy-1',
+          name: 'old.nes',
+          bytes: rom.byteLength,
+          header,
+          addedAt: 1,
+          data: rom,
+        })
+        transaction.oncomplete = () => {
+          db.close()
+          resolve()
+        }
+        transaction.onerror = () => reject(transaction.error)
+      }
+      request.onerror = () => reject(request.error)
+    })
+
+    const store = createRomStore(factory)
+    const list = await store.list()
+    expect(list).toHaveLength(1)
+    expect(list[0]?.name).toBe('old.nes')
+    const loaded = await store.get('legacy-1')
+    expect(loaded?.data.byteLength).toBe(rom.byteLength)
+    expect([...(loaded?.data ?? [])].slice(0, 4)).toEqual([0x4e, 0x45, 0x53, 0x1a])
+  })
+})

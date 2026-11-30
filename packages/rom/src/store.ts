@@ -4,6 +4,10 @@
  *   - 只在**本机**存储，键为 ROM 的 SHA-1；没有服务端，没有同步，没有上传；
  *   - 用户可以逐个删除或一键清空；
  *   - 不存任何"云端副本"，也不存与版权内容相关的额外元数据（不建 ROM 哈希库）。
+ *
+ * v2 起**元数据与字节分开存**（`rommeta` / `romdata`）：
+ * 大合集（1000+ 份）时 `list()` 只需要几十 KB，而不再把每份 ROM 的字节全读进内存。
+ * v1 的旧库会在 `onupgradeneeded` 里自动迁移，迁移完删除旧表。
  */
 import type { RomHeader } from './index.ts'
 
@@ -13,6 +17,15 @@ export interface StoredRomMeta {
   bytes: number
   header: RomHeader
   addedAt: number
+  /** 导入来源：'file' 单份拖入 / 'batch' 批量（合集）导入 */
+  source?: 'file' | 'batch'
+  /**
+   * 这份 ROM 跑不了的原因（mapper 不在白名单 / 文件长度与头部不符）。
+   *
+   * 为什么仍然存下来：合集场景里"导了 500 个只进来 470 个"最难解释。
+   * 存下来并打标，用户可以筛选「不支持」→ 全选 → 一次删掉（清理合集最常用的动作）。
+   */
+  problem?: string
 }
 
 export interface StoredRom extends StoredRomMeta {
@@ -22,14 +35,20 @@ export interface StoredRom extends StoredRomMeta {
 export interface RomStore {
   put(meta: Omit<StoredRomMeta, 'addedAt'>, data: Uint8Array): Promise<void>
   get(sha1: string): Promise<StoredRom | undefined>
+  /** 只读元数据（不触碰 ROM 字节）。按加入时间倒序。 */
   list(): Promise<StoredRomMeta[]>
+  /** 库容量统计（不读取字节） */
+  totals(): Promise<{ count: number; bytes: number }>
   remove(sha1: string): Promise<void>
   clear(): Promise<void>
 }
 
 const DB_NAME = 'erg-roms'
-const DB_VERSION = 1
-const STORE = 'roms'
+/** v1 只有一张 `roms`（元数据 + 字节同条）；v2 拆成 rommeta + romdata */
+const DB_VERSION = 2
+const META_STORE = 'rommeta'
+const DATA_STORE = 'romdata'
+const LEGACY_STORE = 'roms'
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -38,14 +57,46 @@ function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
   })
 }
 
+interface LegacyRecord extends StoredRomMeta {
+  data: Uint8Array
+}
+
+/**
+ * v1 → v2 迁移：把 `roms` 里的每条记录拆到两张新表，然后删掉旧表。
+ *
+ * 必须在版本变更事务里同步完成（IndexedDB 的 `deleteObjectStore` 只能在这个事务里调用），
+ * 所以这里用游标逐条搬，游标结束时删表。任何一条失败都会让整个升级事务回滚 ——
+ * 宁可让用户重导一次，也不要留下"一半新一半旧"的库。
+ */
+function migrateLegacy(db: IDBDatabase, transaction: IDBTransaction): void {
+  if (!db.objectStoreNames.contains(LEGACY_STORE)) return
+  const legacy = transaction.objectStore(LEGACY_STORE)
+  const meta = transaction.objectStore(META_STORE)
+  const data = transaction.objectStore(DATA_STORE)
+  const cursorRequest = legacy.openCursor()
+  cursorRequest.onsuccess = () => {
+    const cursor = cursorRequest.result
+    if (cursor) {
+      const record = cursor.value as LegacyRecord
+      const { data: bytes, ...rest } = record
+      meta.put(rest)
+      if (bytes) data.put({ sha1: record.sha1, data: bytes })
+      cursor.continue()
+      return
+    }
+    db.deleteObjectStore(LEGACY_STORE)
+  }
+}
+
 function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = factory.open(DB_NAME, DB_VERSION)
     request.onupgradeneeded = () => {
       const db = request.result
-      if (!db.objectStoreNames.contains(STORE)) {
-        db.createObjectStore(STORE, { keyPath: 'sha1' })
-      }
+      const transaction = request.transaction
+      if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: 'sha1' })
+      if (!db.objectStoreNames.contains(DATA_STORE)) db.createObjectStore(DATA_STORE, { keyPath: 'sha1' })
+      if (transaction) migrateLegacy(db, transaction)
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error ?? new Error('无法打开 IndexedDB'))
@@ -56,14 +107,22 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
 export function createRomStore(factory: IDBFactory = globalThis.indexedDB): RomStore {
   if (!factory) throw new Error('当前环境没有 IndexedDB')
 
-  const withStore = async <T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => IDBRequest<T>) => {
+  const withStores = async <T>(
+    mode: IDBTransactionMode,
+    fn: (stores: { meta: IDBObjectStore; data: IDBObjectStore }) => IDBRequest<T>,
+  ) => {
     const db = await openDatabase(factory)
     try {
-      const transaction = db.transaction(STORE, mode)
-      const result = await requestToPromise(fn(transaction.objectStore(STORE)))
+      const transaction = db.transaction([META_STORE, DATA_STORE], mode)
+      const request = fn({
+        meta: transaction.objectStore(META_STORE),
+        data: transaction.objectStore(DATA_STORE),
+      })
+      const result = await requestToPromise(request)
       await new Promise<void>((resolve, reject) => {
         transaction.oncomplete = () => resolve()
         transaction.onerror = () => reject(transaction.error ?? new Error('事务失败'))
+        transaction.onabort = () => reject(transaction.error ?? new Error('事务中止'))
       })
       return result
     } finally {
@@ -73,34 +132,70 @@ export function createRomStore(factory: IDBFactory = globalThis.indexedDB): RomS
 
   return {
     async put(meta, data) {
-      const record: StoredRom = { ...meta, addedAt: Date.now(), data }
-      await withStore('readwrite', (store) => store.put(record) as unknown as IDBRequest<IDBValidKey>)
+      const record: StoredRomMeta = { ...meta, addedAt: Date.now() }
+      await withStores('readwrite', (stores) => {
+        stores.meta.put(record)
+        // 存一份拷贝：调用方的缓冲区可能是内核内存的视图，之后还会变
+        return stores.data.put({
+          sha1: meta.sha1,
+          data: Uint8Array.from(data),
+        }) as unknown as IDBRequest<IDBValidKey>
+      })
     },
 
     async get(sha1) {
-      const record = await withStore<StoredRom | undefined>(
-        'readonly',
-        (store) => store.get(sha1) as IDBRequest<StoredRom | undefined>,
-      )
-      return record
+      const db = await openDatabase(factory)
+      try {
+        const transaction = db.transaction([META_STORE, DATA_STORE], 'readonly')
+        const metaRequest = transaction.objectStore(META_STORE).get(sha1) as IDBRequest<
+          StoredRomMeta | undefined
+        >
+        const dataRequest = transaction.objectStore(DATA_STORE).get(sha1) as IDBRequest<
+          { sha1: string; data: Uint8Array } | undefined
+        >
+        const [meta, bytes] = await Promise.all([
+          requestToPromise(metaRequest),
+          requestToPromise(dataRequest),
+        ])
+        if (!meta || !bytes) return undefined
+        return { ...meta, data: new Uint8Array(bytes.data) }
+      } finally {
+        db.close()
+      }
     },
 
     async list() {
-      const records = await withStore<StoredRom[]>(
+      const records = await withStores<StoredRomMeta[]>(
         'readonly',
-        (store) => store.getAll() as IDBRequest<StoredRom[]>,
+        (stores) => stores.meta.getAll() as IDBRequest<StoredRomMeta[]>,
       )
-      return records
-        .map(({ data: _data, ...meta }) => meta)
-        .sort((left, right) => right.addedAt - left.addedAt)
+      return records.sort((left, right) => right.addedAt - left.addedAt)
+    },
+
+    async totals() {
+      // 元数据里已经有字节数：不用把 1000 份 ROM 读出来就能给出占用
+      const records = await withStores<StoredRomMeta[]>(
+        'readonly',
+        (stores) => stores.meta.getAll() as IDBRequest<StoredRomMeta[]>,
+      )
+      return {
+        count: records.length,
+        bytes: records.reduce((sum, record) => sum + record.bytes, 0),
+      }
     },
 
     async remove(sha1) {
-      await withStore('readwrite', (store) => store.delete(sha1) as unknown as IDBRequest<undefined>)
+      await withStores('readwrite', (stores) => {
+        stores.meta.delete(sha1)
+        return stores.data.delete(sha1) as unknown as IDBRequest<undefined>
+      })
     },
 
     async clear() {
-      await withStore('readwrite', (store) => store.clear() as unknown as IDBRequest<undefined>)
+      await withStores('readwrite', (stores) => {
+        stores.meta.clear()
+        return stores.data.clear() as unknown as IDBRequest<undefined>
+      })
     },
   }
 }

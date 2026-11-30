@@ -1,10 +1,20 @@
-import { useRef, useState } from 'react'
+import { useDeferredValue, useMemo, useRef, useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
+import { type ImportSummary, describeImport, formatBytes, pickRomFiles } from '../app/import-roms.ts'
+import { type RomFilter, type RomSort, queryRoms, romStatus } from '../app/rom-query.ts'
 import { useDevMode } from '../dev/useDevMode.ts'
 import type { HomebrewGame } from '../games/catalog.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { IconFilePlus, IconLogo } from '../ui/icons.tsx'
+
+/**
+ * 列表一次渲染多少行。
+ *
+ * 合集常有上千份，一次性挂 1000 个 <li> 会明显掉帧；200 行在现代浏览器里
+ * 滚动完全够用，再配合"显示更多"分页，DOM 规模就可控了。
+ */
+const PAGE_SIZE = 200
 
 export interface HomeProps {
   /** 内置游戏（零准备即可开玩，也是唯一能让"没有 ROM 的人"进来的入口） */
@@ -22,6 +32,13 @@ export interface HomeProps {
   onNetplay(meta: StoredRomMeta): void
   /** 批量移除本机 ROM（多选删除） */
   onRemoveMany(metas: StoredRomMeta[]): void
+  /** 批量导入（整包合集）：返回分类汇总，用于告诉用户"少了哪些" */
+  onImport(
+    files: readonly File[],
+    onProgress?: (done: number, total: number, current: string) => void,
+  ): Promise<ImportSummary | null>
+  /** 库的条数与占用（合集场景下用户最关心"我导了多少、占了多少"） */
+  libraryTotals?: { count: number; bytes: number }
   onOpenSettings(): void
 }
 
@@ -45,7 +62,69 @@ export function Home(props: HomeProps) {
   /** 二次点击确认（不弹窗：不打断键盘操作，也不会遮住列表让人忘了选了什么） */
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const folderInputRef = useRef<HTMLInputElement | null>(null)
   const hasLibrary = props.library.length > 0
+
+  /**
+   * 合集场景（几百到几千份）的检索状态。
+   *
+   * `useDeferredValue`：输入框保持即时响应，列表用"稍后一拍"的查询值渲染，
+   * 3000 条时不会因为每次按键都重排整张表而卡手。
+   */
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<RomFilter>('all')
+  const [sort, setSort] = useState<RomSort>('recent')
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const [importing, setImporting] = useState<{ done: number; total: number; current: string } | null>(null)
+  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null)
+  const deferredQuery = useDeferredValue(query)
+
+  const filtered = useMemo(
+    () =>
+      queryRoms(props.library, {
+        query: deferredQuery,
+        filter,
+        sort,
+        ...(props.expectedSha1 ? { pinned: props.expectedSha1 } : {}),
+      }),
+    [deferredQuery, filter, props.expectedSha1, props.library, sort],
+  )
+  const visible = filtered.slice(0, limit)
+  const remaining = filtered.length - visible.length
+  const searching = deferredQuery.trim().length > 0 || filter !== 'all'
+  /**
+   * 搜索/筛选时内置游戏也要跟着过滤：
+   * 否则"搜 contra"下面还挂着两款不相关的内置游戏，看起来像搜索没生效。
+   */
+  const visibleGames = useMemo(() => {
+    if (!searching) return props.games
+    if (filter === 'unsupported') return []
+    const terms = deferredQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (terms.length === 0) return props.games
+    return props.games.filter((game) => terms.every((term) => game.title.toLowerCase().includes(term)))
+  }, [deferredQuery, filter, props.games, searching])
+  const totalCount = props.games.length + props.library.length
+  const matchedCount = visibleGames.length + filtered.length
+
+  const runImport = async (files: File[]): Promise<void> => {
+    const romFiles = pickRomFiles(files)
+    if (romFiles.length === 0) return
+    // 单份文件仍然走"自己玩 / 和朋友玩"的既有流程（用户此时多半就是想马上玩）
+    if (romFiles.length === 1 && romFiles[0]) {
+      props.onPick(romFiles[0])
+      return
+    }
+    setImportSummary(null)
+    setImporting({ done: 0, total: romFiles.length, current: '' })
+    try {
+      const summary = await props.onImport(romFiles, (done, total, current) =>
+        setImporting({ done, total, current }),
+      )
+      setImportSummary(summary)
+    } finally {
+      setImporting(null)
+    }
+  }
 
   const exitManaging = () => {
     setManaging(false)
@@ -99,15 +178,14 @@ export function Home(props: HomeProps) {
       onDrop={(event) => {
         event.preventDefault()
         setDragging(false)
-        const file = event.dataTransfer.files[0]
-        if (file) props.onPick(file)
+        // 拖进来一整个合集时按批量导入处理（会去重、汇总），单份仍走"自己玩/联机"流程
+        void runImport([...(event.dataTransfer.files ?? [])])
       }}
       onPaste={(event) => {
         const files = (event.nativeEvent as ClipboardEvent).clipboardData?.files
-        const file = files?.[0]
-        if (file) {
+        if (files && files.length > 0) {
           event.preventDefault()
-          props.onPick(file)
+          void runImport([...files])
         }
       }}
       role="button"
@@ -134,8 +212,8 @@ export function Home(props: HomeProps) {
         {/* 图标是"文件 + 加号"：这是"添加本地文件"，不是"下载" */}
         <IconFilePlus className="dropzone-icon" size={26} />
         <div className="dropzone-copy">
-          <strong>把 .nes 文件拖到这里，或点击选择文件</strong>
-          <span>支持粘贴：复制文件后按 ⌘/Ctrl + V · 文件只在本机解析</span>
+          <strong>把 .nes 拖到这里，或点击选择文件</strong>
+          <span>支持多选与整个文件夹 · 粘贴 ⌘/Ctrl + V · 文件只在本机解析，自动按指纹去重</span>
         </div>
       </div>
       <div className="dropzone-actions">
@@ -145,13 +223,41 @@ export function Home(props: HomeProps) {
             ref={fileInputRef}
             type="file"
             accept=".nes"
+            multiple
             data-testid="rom-input"
             onChange={(event) => {
-              const file = event.target.files?.[0]
-              if (file) props.onPick(file)
+              const files = [...(event.target.files ?? [])]
+              event.target.value = '' // 允许重复选同一批（否则第二次不触发 change）
+              if (files.length === 0) return
+              if (files.length === 1 && files[0]) props.onPick(files[0])
+              else void runImport(files)
             }}
           />
         </label>
+        <button
+          type="button"
+          className="btn-ghost"
+          data-testid="rom-import-folder"
+          onClick={() => folderInputRef.current?.click()}
+        >
+          导入文件夹
+        </button>
+        {/* 目录选择不走 <label>：webkitdirectory 在老浏览器上会把整个 input 变成目录选择器 */}
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          // @ts-expect-error 非标准属性，Chromium/Safari 支持；其它浏览器退化成多选文件
+          webkitdirectory=""
+          directory=""
+          hidden
+          data-testid="rom-folder-input"
+          onChange={(event) => {
+            const files = [...(event.target.files ?? [])]
+            event.target.value = ''
+            void runImport(files)
+          }}
+        />
       </div>
     </div>
   )
@@ -190,7 +296,9 @@ export function Home(props: HomeProps) {
       <section className="rom-list" data-testid="rom-list">
         <div className="rom-list-head">
           <h2>游戏</h2>
-          <span className="count">{props.games.length + props.library.length}</span>
+          <span className="count" data-testid="rom-count">
+            {searching ? `${matchedCount} / ${totalCount}` : totalCount}
+          </span>
           {hasLibrary && (
             <button
               type="button"
@@ -203,10 +311,111 @@ export function Home(props: HomeProps) {
           )}
         </div>
 
+        {hasLibrary && (
+          <div className="rom-search" data-testid="rom-search">
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setLimit(PAGE_SIZE)
+                setConfirmingDelete(false)
+              }}
+              placeholder="搜索：名称 / #指纹 / m23 / 可玩"
+              aria-label="搜索本机 ROM"
+              data-testid="rom-search-input"
+            />
+            <select
+              value={sort}
+              onChange={(event) => {
+                setSort(event.target.value as RomSort)
+                setLimit(PAGE_SIZE)
+              }}
+              aria-label="排序"
+              data-testid="rom-sort"
+            >
+              <option value="recent">最近添加</option>
+              <option value="name">名称</option>
+              <option value="size">大小</option>
+            </select>
+            <div className="rom-filters" role="group" aria-label="筛选">
+              {(
+                [
+                  ['all', '全部'],
+                  ['playable', '可玩'],
+                  ['unsupported', '不支持'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`chip-filter${filter === value ? ' is-on' : ''}`}
+                  aria-pressed={filter === value}
+                  onClick={() => {
+                    setFilter(value)
+                    setLimit(PAGE_SIZE)
+                  }}
+                  data-testid={`rom-filter-${value}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {props.libraryTotals && (
+              <span className="rom-usage" data-testid="rom-usage">
+                {props.libraryTotals.count} 份 · {formatBytes(props.libraryTotals.bytes)}
+              </span>
+            )}
+          </div>
+        )}
+
+        {importing && (
+          <p className="hint" data-testid="import-progress">
+            正在导入 {importing.done}/{importing.total}
+            {importing.current ? ` · ${importing.current}` : ''}
+          </p>
+        )}
+
+        {importSummary && (
+          <div className="import-summary" data-testid="import-summary">
+            <strong>导入完成：{describeImport(importSummary)}</strong>
+            {importSummary.sameName.length > 0 && (
+              <span className="note">
+                有 {importSummary.sameName.length} 个文件名重复但内容不同，已都保留。
+              </span>
+            )}
+            {(importSummary.unsupported.length > 0 || importSummary.failed.length > 0) && (
+              <details>
+                <summary>看看哪些没进来</summary>
+                <ul>
+                  {importSummary.unsupported.map((item) => (
+                    <li key={`u-${item.name}`}>
+                      {item.name} — {item.reason}
+                    </li>
+                  ))}
+                  {importSummary.failed.map((item) => (
+                    <li key={`f-${item.name}`}>
+                      {item.name} — {item.error}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setImportSummary(null)}
+              data-testid="import-summary-close"
+            >
+              知道了
+            </button>
+          </div>
+        )}
+
         {managing && (
           <div className="select-bar" data-testid="select-bar">
             <span className="select-count" data-testid="selected-count">
-              已选 {selected.size} / {props.library.length}
+              已选 {selected.size} / {filtered.length}
             </span>
             <button
               type="button"
@@ -215,13 +424,11 @@ export function Home(props: HomeProps) {
               onClick={() => {
                 setConfirmingDelete(false)
                 setSelected(
-                  selected.size === props.library.length
-                    ? new Set()
-                    : new Set(props.library.map((meta) => meta.sha1)),
+                  selected.size === filtered.length ? new Set() : new Set(filtered.map((meta) => meta.sha1)),
                 )
               }}
             >
-              {selected.size === props.library.length ? '取消全选' : '全选'}
+              {selected.size === filtered.length && filtered.length > 0 ? '取消全选' : '全选'}
             </button>
             <button
               type="button"
@@ -243,7 +450,7 @@ export function Home(props: HomeProps) {
         )}
 
         <ul>
-          {props.games.map((game) => {
+          {visibleGames.map((game) => {
             const needed = game.sha1 === props.expectedSha1
             return (
               <li
@@ -275,7 +482,7 @@ export function Home(props: HomeProps) {
             )
           })}
 
-          {props.library.map((meta, index) => {
+          {visible.map((meta, index) => {
             const needed = meta.sha1 === props.expectedSha1
             const short = meta.sha1.slice(0, 8)
             const isSelected = selected.has(meta.sha1)
@@ -304,6 +511,11 @@ export function Home(props: HomeProps) {
                         邀请所需
                       </em>
                     )}
+                    {romStatus(meta) === 'playable' ? null : (
+                      <em className="rom-tag warn" title={meta.problem}>
+                        不支持
+                      </em>
+                    )}
                     mapper {meta.header.mapper} · {(meta.bytes / 1024).toFixed(0)}KB
                   </span>
                 </span>
@@ -312,6 +524,9 @@ export function Home(props: HomeProps) {
                     <button
                       type="button"
                       className="btn-go"
+                      // 跑不了的直接禁用：点了再报错等于让用户白点一次
+                      disabled={romStatus(meta) !== 'playable'}
+                      title={meta.problem ?? undefined}
                       onClick={() => props.onPlay(meta)}
                       data-testid={`play-${short}`}
                     >
@@ -320,6 +535,8 @@ export function Home(props: HomeProps) {
                     <button
                       type="button"
                       className="btn-ghost"
+                      disabled={romStatus(meta) !== 'playable'}
+                      title={meta.problem ?? undefined}
                       onClick={() => props.onNetplay(meta)}
                       // 第一条同时作为"用自己的 ROM 联机"的稳定入口（快捷流程依赖它）
                       data-testid={index === 0 ? 'landing-netplay' : `netplay-${short}`}
@@ -331,7 +548,31 @@ export function Home(props: HomeProps) {
               </li>
             )
           })}
+
+          {props.library.length > 0 && filtered.length === 0 && visibleGames.length === 0 && (
+            <li className="rom-row empty" data-testid="library-no-result">
+              <span className="rom-info">
+                <strong>没有匹配的 ROM</strong>
+                <span className="rom-meta">
+                  {searching ? '换个关键词，或把筛选切回「全部」' : '拖入 .nes 文件或整个文件夹即可加入'}
+                </span>
+              </span>
+            </li>
+          )}
         </ul>
+
+        {remaining > 0 && (
+          <div className="rom-more">
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setLimit((current) => current + PAGE_SIZE)}
+              data-testid="rom-show-more"
+            >
+              显示更多（还有 {remaining} 份）
+            </button>
+          </div>
+        )}
       </section>
 
       <section className="home-swap" data-testid="own-rom">
