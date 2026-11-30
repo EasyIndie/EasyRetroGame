@@ -66,3 +66,30 @@ test('@smoke 快捷键切换开发者模式：标签与指标一起出现/消失
   await page.keyboard.press(shortcut)
   await expect(page.getByTestId('dev-badge')).toHaveText('开发者')
 })
+
+/**
+ * 邀请链接的二维码：让手机上的人"扫一下"而不是手抄 6 位房间码 + 40 位指纹。
+ *
+ * 断言两件事：
+ *   1. 宽屏大厅里二维码存在，且 `data-qr-value` 与邀请链接逐字一致（扫出来必须是同一个房间）；
+ *   2. 手机宽度下不显示（自己扫自己的屏幕没有意义，只留复制按钮）。
+ */
+test('@smoke 大厅显示邀请二维码，手机上不显示（避免自己扫自己）', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await page.locator('[data-testid^="netplay-"]').first().click()
+  await page.getByTestId('lobby-create').click()
+  const invite = await page.getByTestId('lobby-invite').inputValue()
+
+  const qr = page.getByTestId('invite-qr')
+  await expect(qr).toBeVisible()
+  await expect(qr).toHaveAttribute('data-qr-value', invite)
+  // 码里必须真的画出黑格（不是空 SVG）
+  expect((await qr.locator('path').getAttribute('d'))?.length ?? 0).toBeGreaterThan(100)
+
+  // 测试环境是 127.0.0.1：必须明确提示"手机扫了打不开"，而不是让用户对着码干瞪眼
+  await expect(page.getByTestId('lobby-qr-local')).toBeVisible()
+  await expect(page.getByTestId('lobby-qr-local')).toContainText('局域网地址')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator('.lobby-qr')).toBeHidden()
+})

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { isValidRoomCode } from '@erg/protocol'
-import { PEER_GRACE_MS } from './lobby-state.ts'
+import { PEER_GRACE_MS, isLocalOnlyUrl } from './lobby-state.ts'
+import { QrCode } from '../ui/QrCode.tsx'
 import type { LobbyState } from './useLobby.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 
@@ -189,6 +190,25 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
           >
             {copied ? '已复制' : '复制邀请链接'}
           </button>
+        </div>
+
+        {/*
+          二维码只在"看得到、扫得着"的设备上显示：手机自己扫自己的屏幕没有意义，
+          所以窄屏/触屏设备只留复制按钮（.lobby-qr 由 CSS 在宽屏显示）。
+        */}
+        <div className="lobby-qr">
+          <QrCode value={lobby.inviteUrl} label="邀请链接二维码（手机扫码加入）" size={150} />
+          <div className="lobby-qr-copy">
+            <strong>用手机扫这里</strong>
+            {isLocalOnlyUrl(lobby.inviteUrl) ? (
+              <span className="warn" data-testid="lobby-qr-local">
+                你现在用的是本机地址（localhost），手机扫了打不开。用局域网地址打开本页 （例如{' '}
+                <code>https://192.168.x.x:4173</code>）再生成二维码。
+              </span>
+            ) : (
+              <span className="note">扫码后选自己的 ROM，双方指纹一致就能开局。</span>
+            )}
+          </div>
         </div>
 
         <ul className="lobby-peers">

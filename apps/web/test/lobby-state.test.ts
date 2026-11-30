@@ -9,6 +9,7 @@ import {
   beginJoin,
   blendRtt,
   inviteLink,
+  isLocalOnlyUrl,
   phaseForRoom,
   resetForLeave,
 } from '../src/netplay/lobby-state.ts'
@@ -210,5 +211,23 @@ describe('邀请链接', () => {
     expect(params.get('game')).toBe('dabg')
     // 参数只有这 4 个：多一点都可能是在往外带东西
     expect([...params.keys()].sort()).toEqual(['game', 'name', 'rom', 'room'])
+  })
+})
+
+describe('邀请链接是否只有本机能访问', () => {
+  it('localhost / 127.0.0.1 / ::1 算"只有本机"（手机扫码打不开，需要提示）', () => {
+    expect(isLocalOnlyUrl('http://localhost:5173/?room=ABC234')).toBe(true)
+    expect(isLocalOnlyUrl('http://127.0.0.1:5173/?room=ABC234')).toBe(true)
+    expect(isLocalOnlyUrl('https://[::1]:4173/?room=ABC234')).toBe(true)
+  })
+
+  it('局域网 IP / 域名 不算', () => {
+    expect(isLocalOnlyUrl('https://192.168.0.35:4173/?room=ABC234')).toBe(false)
+    expect(isLocalOnlyUrl('https://easyretro.example.com/?room=ABC234')).toBe(false)
+  })
+
+  it('非法 URL 不抛异常（返回 false，不误报）', () => {
+    expect(isLocalOnlyUrl('not a url')).toBe(false)
+    expect(isLocalOnlyUrl('')).toBe(false)
   })
 })

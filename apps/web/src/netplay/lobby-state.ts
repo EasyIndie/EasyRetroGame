@@ -174,3 +174,19 @@ export function beginJoin(
 ): LobbyState {
   return { ...previous, phase: 'connecting', roomCode, isHost, inviteUrl }
 }
+
+/**
+ * 邀请链接是否指向"只有本机能访问"的地址。
+ *
+ * 在 localhost / 127.0.0.1 上打开页面时，生成的二维码和链接对手机来说是打不开的 ——
+ * 手机只会看到"无法访问"。这时要明确提示"用局域网地址打开本页再扫码"，
+ * 而不是让用户对着二维码扫半天以为是自己手机的问题。
+ */
+export function isLocalOnlyUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
+  } catch {
+    return false
+  }
+}

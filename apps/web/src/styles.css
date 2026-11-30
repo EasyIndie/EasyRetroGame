@@ -1096,6 +1096,39 @@ button.ghost:hover:not(:disabled) {
   text-transform: uppercase;
 }
 
+.lobby-qr {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-elev);
+}
+
+.lobby-qr .qr {
+  flex: none;
+  border-radius: 8px;
+}
+
+.lobby-qr-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lobby-qr-copy strong {
+  font-size: 13px;
+}
+
+/* 手机自己扫自己的屏幕没有意义：窄屏 / 触屏设备只显示复制按钮 */
+@media (width <= 720px), (pointer: coarse) {
+  .lobby-qr {
+    display: none;
+  }
+}
+
 .lobby-invite {
   display: flex;
   gap: 6px;

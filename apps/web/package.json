@@ -23,6 +23,7 @@
     "@erg/telemetry": "workspace:*",
     "@erg/transport-broadcast": "workspace:*",
     "@erg/transport-webrtc": "workspace:*",
+    "qrcode-generator": "2.0.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
