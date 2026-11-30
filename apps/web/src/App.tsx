@@ -171,6 +171,21 @@ export function App() {
     [expectedRomSha1, joinCode, libraryStore],
   )
 
+  /**
+   * 取内置游戏的字节并校验指纹（目录里记了 sha1：文件被改过就拒绝运行）。
+   * 单独抽出来是因为"大厅里换游戏"也要用同一条路径，避免两份校验逻辑各说各话。
+   */
+  const fetchGameBytes = useCallback(async (game: HomebrewGame): Promise<Uint8Array> => {
+    const response = await fetch(game.file)
+    if (!response.ok) throw new Error(`内置游戏加载失败（HTTP ${response.status}）`)
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    const validation = validateRom(bytes)
+    if (!validation.supported) throw new Error(validation.reason ?? '内置游戏校验失败')
+    const sha1 = await computeRomSha1(bytes)
+    if (sha1 !== game.sha1) throw new Error(`内置游戏 ${game.title} 校验失败（指纹不匹配），请刷新页面重试`)
+    return bytes
+  }, [])
+
   const openStored = useCallback(
     async (meta: StoredRomMeta) => {
       if (!libraryStore.available) return
@@ -208,20 +223,13 @@ export function App() {
       setError(null)
       setBusy(true)
       try {
-        const response = await fetch(game.file)
-        if (!response.ok) throw new Error(`内置游戏加载失败（HTTP ${response.status}）`)
-        const bytes = new Uint8Array(await response.arrayBuffer())
+        const bytes = await fetchGameBytes(game)
         const validation = validateRom(bytes)
         if (!validation.supported) {
           setError(validation.reason ?? '内置游戏校验失败')
           return
         }
-        const sha1 = await computeRomSha1(bytes)
-        if (sha1 !== game.sha1) {
-          // 目录里记录了 sha1：文件被改过就拒绝运行，并保证联机双方的指纹可预期
-          setError(`内置游戏 ${game.title} 校验失败（指纹不匹配），请刷新页面重试`)
-          return
-        }
+        const sha1 = game.sha1
         if (mode === 'ask') {
           setPicked({
             meta: {
@@ -245,7 +253,70 @@ export function App() {
         setBusy(false)
       }
     },
-    [joinCode],
+    [fetchGameBytes, joinCode],
+  )
+
+  /**
+   * 联机大厅里"换游戏"：把本机运行的 ROM 换到房间要的那一份。
+   *
+   * 只认两种来源：内置免费游戏（id 命中且指纹一致）或本机 ROM 库里已有同一份指纹。
+   * 两条都拿不到就返回 false —— 上层会提示用户自己选文件，而不是悄悄留在旧 ROM 上
+   * （那会在开局瞬间变成 desync，最难排查）。
+   */
+  const adoptTarget = useCallback(
+    async (target: { romSha1: string; romName?: string; gameId?: string }): Promise<boolean> => {
+      setError(null)
+      const game = target.gameId ? findGame(target.gameId) : undefined
+      if (game && game.sha1 === target.romSha1) {
+        try {
+          const bytes = await fetchGameBytes(game)
+          setLoaded({ name: game.title, sha1: game.sha1, bytes, gameId: game.id })
+          return true
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause))
+          return false
+        }
+      }
+      const hit = await libraryStore.find(target.romSha1)
+      if (hit) {
+        const bytes = await libraryStore.read(hit.sha1)
+        if (bytes) {
+          setLoaded({ name: hit.name, sha1: hit.sha1, bytes })
+          return true
+        }
+      }
+      return false
+    },
+    [fetchGameBytes, libraryStore],
+  )
+
+  /** 大厅里用户自己选文件：校验指纹必须与房间要的一致 */
+  const adoptFile = useCallback(
+    async (file: File, expectedSha1: string): Promise<boolean> => {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const validation = validateRom(bytes)
+        if (!validation.supported || !validation.sizeMatches) {
+          setError(validation.reason ?? 'ROM 校验失败')
+          return false
+        }
+        const sha1 = await computeRomSha1(bytes)
+        if (sha1 !== expectedSha1) {
+          setError('这份 ROM 与房间要求的不一致（联机必须使用完全相同的文件）')
+          return false
+        }
+        await libraryStore.put(
+          { sha1, name: file.name, bytes: bytes.byteLength, header: validation.header },
+          bytes,
+        )
+        setLoaded({ name: file.name, sha1, bytes })
+        return true
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+        return false
+      }
+    },
+    [libraryStore],
   )
 
   // 邀请链接带 ?game=（内置免费游戏）：受邀方零点击进入，不需要任何文件
@@ -290,6 +361,10 @@ export function App() {
           settingsOpen={settingsOpen}
           onOpenSettings={() => setSettingsOpen(true)}
           {...(netplayRoom ? { initialRoom: netplayRoom } : {})}
+          library={library}
+          onTargetChange={adoptTarget}
+          onPickRomFile={adoptFile}
+          {...(urlParams.spectate ? { spectator: true } : {})}
           onExit={() => {
             globalThis.history.replaceState(null, '', globalThis.location.pathname)
             setJoinCode('')
@@ -310,6 +385,7 @@ export function App() {
           coreId={coreId}
           rom={loaded.bytes}
           romName={loaded.name}
+          romSha1={loaded.sha1}
           profile={profile}
           players={players}
           keyboardPort={keyboardPort}

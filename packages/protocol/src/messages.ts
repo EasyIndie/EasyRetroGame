@@ -26,6 +26,20 @@ export interface PeerSummary {
   coreBuildId: string
 }
 
+/**
+ * 房间当前要玩的游戏（不带任何内容，只有身份）。
+ *
+ * 为什么放进房间：以前"换游戏"只能退出重开房间（房间码和邀请链接都作废）。
+ * 现在房主在大厅里直接换，服务端广播目标，双方各自把本机那份 ROM 换过来即可。
+ */
+export interface RoomTarget {
+  romSha1: string
+  /** 文件名或游戏标题（只用于显示，帮助对方找文件） */
+  romName?: string
+  /** 内置免费游戏 id：受邀方零点击即可拿到同一份 ROM */
+  gameId?: string
+}
+
 /** 客户端 → 服务端：加入房间并声明自己的 ROM/内核身份 */
 export interface HelloMessage {
   t: 'hello'
@@ -34,6 +48,30 @@ export interface HelloMessage {
   peer: PeerSummary
   /** 房间不存在时是否创建（房主为 true，受邀者为 false） */
   create?: boolean
+  /** 建房时房主想玩的游戏；不传则用 peer.romSha1 */
+  target?: RoomTarget
+  /**
+   * 角色：player（默认）或 spectator（观战）。
+   *
+   * 观战者也要跑同一份内核 + 同一份 ROM（我们是锁步，不是视频流），
+   * 但他不产生输入、也不参与"准备/开局"的判定。
+   */
+  role?: PeerRole
+}
+
+export type PeerRole = 'player' | 'spectator'
+
+/**
+ * 客户端 → 服务端：换游戏 / 声明"我的 ROM 换成了这一份"。
+ *
+ * 语义：
+ *   - 房主发 = 换掉整个房间的目标游戏（服务端会把所有人置为未准备）；
+ *   - 受邀方发 = 只更新自己的身份（他把 ROM 换成了房主要求的那份）。
+ */
+export interface PickMessage {
+  t: 'pick'
+  v: number
+  target: RoomTarget
 }
 
 /** WebRTC 信令负载（由浏览器生成，服务端只透传不解析） */
@@ -70,6 +108,10 @@ export interface RoomMessage {
    * waiting = 房间还没凑齐人；ready = 全员已准备，即将开局。
    */
   ready: Record<PeerId, boolean>
+  /** 房间当前要玩的游戏（旧客户端不认识这个字段时忽略即可） */
+  target?: RoomTarget
+  /** 每个人的角色（站位）：观战者不占玩家槽位、不影响开局 */
+  roles?: Record<PeerId, PeerRole>
 }
 
 /** 客户端 → 服务端：准备状态 */
@@ -185,7 +227,7 @@ export interface PongMessage {
   at: number
 }
 
-export type ClientMessage = HelloMessage | ReadyMessage | SignalMessage
+export type ClientMessage = HelloMessage | ReadyMessage | SignalMessage | PickMessage
 export type ServerMessage =
   RoomMessage | StartMessage | RejectMessage | ByeMessage | SignalMessage | RelayMessage | PongMessage
 export type PeerMessage =
@@ -240,6 +282,9 @@ export function decode(raw: string): Message {
       assertPeer(parsed.peer)
       requireString(parsed, 'room')
       return parsed as unknown as HelloMessage
+    case 'pick':
+      assertTarget(parsed.target)
+      return parsed as unknown as PickMessage
     case 'ready':
       if (typeof parsed.ready !== 'boolean') throw new ProtocolError('ready 必须是布尔值', 'shape')
       return parsed as unknown as ReadyMessage
@@ -307,6 +352,16 @@ export function decode(raw: string): Message {
       return parsed as unknown as PingMessage
     default:
       throw new ProtocolError(`未知消息类型：${parsed.t}`, 'shape')
+  }
+}
+
+function assertTarget(value: unknown): asserts value is RoomTarget {
+  if (!isObject(value)) throw new ProtocolError('target 必须是对象', 'shape')
+  if (!isString(value.romSha1)) throw new ProtocolError('target.romSha1 必须是字符串', 'shape')
+  for (const key of ['romName', 'gameId']) {
+    const field = value[key]
+    if (field !== undefined && !isString(field))
+      throw new ProtocolError(`target.${key} 必须是字符串`, 'shape')
   }
 }
 

@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 /**
@@ -92,4 +93,49 @@ test('@smoke 大厅显示邀请二维码，手机上不显示（避免自己扫�
 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator('.lobby-qr')).toBeHidden()
+})
+
+/**
+ * 大厅里直接换游戏（不用退出重建房间）。
+ *
+ * 这条流程以前根本不存在：换游戏 = 退出 → 房间码和二维码作废 → 重新邀请一遍。
+ * 现在要求：房主换了之后，受邀方的本机游戏跟着换（内置游戏零点击），
+ * 双方都回到"未准备"，换完直接准备就能开。
+ */
+test('@smoke 房主在大厅里换游戏：受邀方跟着换，双方重新准备即可开局', async ({ browser }) => {
+  const context = await browser.newContext()
+  const host = await context.newPage()
+  // 房主用"自己的 ROM"（测试 ROM）开局，这样换游戏的目标一开始与受邀方不同
+  await host.goto('/?core=mock&transport=broadcast')
+  await host.setInputFiles(
+    '[data-testid=rom-input]',
+    resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes'),
+  )
+  await host.getByTestId('ready-netplay').click()
+  await host.getByTestId('lobby-create').click()
+  const invite = await host.getByTestId('lobby-invite').inputValue()
+
+  const guest = await context.newPage()
+  // 受邀方也用同一份 ROM 进房（同一 context 共享 IndexedDB → 零点击进大厅）
+  await guest.goto(`${invite}&core=mock&transport=broadcast`)
+  await expect(guest.getByTestId('lobby')).toBeVisible()
+  await expect(guest.getByTestId('lobby-game-match')).toContainText('一致')
+
+  // 房主换成内置游戏：目标更新 + 双方未准备 + 受邀方自动换上同一份
+  await host.getByTestId('lobby-change-game').click()
+  await host.getByTestId('picker-game-dabg').click()
+
+  await expect(host.getByTestId('lobby-game-name')).toContainText('Double Action Blaster Guys')
+  await expect(guest.getByTestId('lobby-game-name')).toContainText('Double Action Blaster Guys')
+  await expect(guest.getByTestId('lobby-game-match')).toContainText('一致')
+  // 邀请链接必须跟着换（否则后来扫码的人拿到的是旧游戏的指纹）
+  await expect(host.getByTestId('lobby-invite')).toHaveValue(/game=dabg/)
+  await expect(host.locator('.lobby-qr')).toBeVisible()
+  await expect(host.getByTestId('invite-qr')).toHaveAttribute('data-qr-value', /game=dabg/)
+
+  // 双方准备 → 开局（说明换完之后流程完全正常）
+  await host.getByTestId('lobby-ready').click()
+  await guest.getByTestId('lobby-ready').click()
+  await expect(host.getByTestId('netplay-view')).toBeVisible({ timeout: 15000 })
+  await expect(guest.getByTestId('netplay-view')).toBeVisible({ timeout: 15000 })
 })

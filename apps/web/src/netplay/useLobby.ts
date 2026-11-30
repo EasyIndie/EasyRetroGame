@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PeerSummary, RoomMessage, SignalPayload } from '@erg/protocol'
+import type { PeerRole, PeerSummary, RoomMessage, RoomTarget, SignalPayload } from '@erg/protocol'
 import { generateRoomCode, comparePeerIdentity } from '@erg/protocol'
 import { createSignalingClient } from './signalingClient.ts'
 import {
@@ -29,12 +29,16 @@ export interface UseLobbyOptions {
   displayName: string
   /** URL 里已有的房间码（加入者） */
   initialRoom?: string
+  /** 观战者：不产生输入，也不参与开局判定 */
+  spectator?: boolean
 }
 
 export interface UseLobbyResult extends LobbyState {
   createRoom(): void
   joinRoom(code: string): void
   setReady(ready: boolean): void
+  /** 房主换游戏；受邀方换完 ROM 后用它上报自己的新身份 */
+  pickGame(target: RoomTarget): void
   leave(): void
   /** 注册信令回调（WebRTC 用） */
   onSignal(handler: (from: string, payload: SignalPayload) => void): () => void
@@ -68,6 +72,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     slot: null,
     slots: {},
     isHost: false,
+    host: '',
     peers: [],
     inviteUrl: '',
     rttMs: 0,
@@ -77,6 +82,9 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     message: undefined,
     start: undefined,
     peerLostAt: null,
+    target: undefined,
+    roles: {},
+    isSpectator: options.spectator === true,
   })
 
   const clientRef = useRef<ReturnType<typeof createSignalingClient> | null>(null)
@@ -131,7 +139,12 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     (code: string) => {
       const client = ensureClient()
       setState((previous) => beginJoin(previous, code, false, inviteFor(code)))
-      client.join({ room: code, peer: selfSummary, create: false })
+      client.join({
+        room: code,
+        peer: selfSummary,
+        create: false,
+        ...(optionsRef.current.spectator ? { role: 'spectator' as PeerRole } : {}),
+      })
     },
     [ensureClient, inviteFor, selfSummary],
   )
@@ -141,6 +154,28 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   const setReady = useCallback((ready: boolean) => {
     clientRef.current?.setReady(ready)
   }, [])
+
+  const pickGame = useCallback((target: RoomTarget) => {
+    clientRef.current?.pick(target)
+  }, [])
+
+  /**
+   * ROM 变了就上报一次（受邀方换上房主要求的 ROM、或房主自己换了游戏）。
+   *
+   * 必须上报：服务端记的是"每个人声明的 ROM 指纹"，握手比对和邀请链接都基于它。
+   * 不上报的话，房主换游戏后服务端还留着旧指纹，受邀方会被判定成"ROM 不一致"。
+   */
+  const reportedRomRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!state.peerId || !state.roomCode) return
+    if (reportedRomRef.current === options.romSha1) return
+    reportedRomRef.current = options.romSha1
+    clientRef.current?.pick({
+      romSha1: options.romSha1,
+      ...(options.romName ? { romName: options.romName } : {}),
+      ...(options.gameId ? { gameId: options.gameId } : {}),
+    })
+  }, [options.gameId, options.romName, options.romSha1, state.peerId, state.roomCode])
 
   const leave = useCallback(() => {
     clientRef.current?.leave()
@@ -229,6 +264,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     createRoom,
     joinRoom,
     setReady,
+    pickGame,
     leave,
     onSignal,
     sendSignal,

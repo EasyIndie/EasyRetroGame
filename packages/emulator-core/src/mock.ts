@@ -22,12 +22,22 @@ const WIDTH = 256
 const HEIGHT = 224
 const SAMPLES_PER_FRAME = 800
 const STATE_MAGIC = 0x4d4f434b // "MOCK"
+/**
+ * mock 的"电池存档"固定 8KB，且**只在卡带带电池标志（iNES flags6 bit 1）时存在**。
+ *
+ * 为什么要模拟这个条件：真内核里 QuickNES 只在 `has_battery_ram()` 时暴露 SRAM，
+ * 如果 mock 无条件给 8KB，上层就会写出"对 mock 能过、对真 ROM 全失效"的代码。
+ */
+const MOCK_SRAM_SIZE = 8192
 
 export function createMockEmulator(options: EmulatorOptions = {}): Emulator {
   let loaded = false
   let frame = 0
   let input = [0, 0]
   let checksum = 0
+  /** 这份 ROM 是否声明了电池存档（iNES flags6 的 bit 1） */
+  let hasBattery = false
+  let sram = new Uint8Array(0)
 
   const avInfo: AvInfo = {
     width: WIDTH,
@@ -88,6 +98,8 @@ export function createMockEmulator(options: EmulatorOptions = {}): Emulator {
       frame = 0
       input = [0, 0]
       checksum = rom.reduce((acc, byte) => (acc * 31 + byte) >>> 0, 7)
+      hasBattery = ((rom[6] ?? 0) & 0x02) !== 0
+      sram = hasBattery ? new Uint8Array(MOCK_SRAM_SIZE) : new Uint8Array(0)
       render()
       return avInfo
     },
@@ -111,6 +123,9 @@ export function createMockEmulator(options: EmulatorOptions = {}): Emulator {
     runFrame() {
       ensureLoaded()
       frame = (frame + 1) >>> 0
+      // 有电池的卡带：模拟"程序会写存档"（测试 ROM 每帧 `INC $6000`）。
+      // 没有这行，上层就无法验证"读到的 SRAM 是不是活动内存"，只能验证一个死缓冲区。
+      if (sram.byteLength > 0) sram[0] = ((sram[0] ?? 0) + 1) & 0xff
       render()
       emitAudio()
       return frameRef
@@ -146,6 +161,25 @@ export function createMockEmulator(options: EmulatorOptions = {}): Emulator {
       checksum = view.getUint32(8)
       input = [view.getUint32(12), view.getUint32(16)]
       render()
+    },
+
+    get sramSize() {
+      return sram.byteLength
+    },
+
+    readSram() {
+      return Uint8Array.from(sram)
+    },
+
+    writeSram(data) {
+      ensureLoaded()
+      if (sram.byteLength === 0) throw new EmulatorStateError('这份卡带没有电池存档，无法写入')
+      if (data.byteLength !== sram.byteLength) {
+        throw new EmulatorStateError(
+          `电池存档长度不符：期望 ${sram.byteLength} 字节，实际 ${data.byteLength}`,
+        )
+      }
+      sram.set(data)
     },
 
     destroy() {

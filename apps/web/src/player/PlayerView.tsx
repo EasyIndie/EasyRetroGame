@@ -23,6 +23,8 @@ export interface PlayerViewProps {
   coreId: string
   rom: Uint8Array
   romName: string
+  /** ROM 指纹：电池存档按它归档 */
+  romSha1?: string
   profile: InputProfile
   players: PlayerCount
   keyboardPort: KeyboardPort
@@ -57,6 +59,7 @@ export function PlayerView(props: PlayerViewProps) {
     coreId,
     rom,
     romName,
+    ...(props.romSha1 ? { romSha1: props.romSha1 } : {}),
     profile: props.profile,
     players: props.players,
     keyboardPort: props.keyboardPort,
@@ -201,6 +204,22 @@ export function PlayerView(props: PlayerViewProps) {
           <KeyHints profile={props.profile} />
         </div>
         <div className="stage-meta">
+          {player.sram.size > 0 && (
+            <span
+              className="chip"
+              data-testid="sram-chip"
+              data-restored={player.sram.restored ? '1' : '0'}
+              title={
+                player.sram.error
+                  ? player.sram.error
+                  : player.sram.restored
+                    ? '已读取本机存档，游戏中自动保存'
+                    : '游戏进度会自动保存到本机'
+              }
+            >
+              {player.sram.error ? '存档异常' : player.sram.savedAt ? '存档已保存' : '自动存档'}
+            </span>
+          )}
           {dev && (
             <>
               <span className="chip">{props.players === 1 ? '单人' : '双人'}</span>

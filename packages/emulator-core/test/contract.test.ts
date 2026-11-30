@@ -10,7 +10,10 @@ import {
 } from '../src/contract.ts'
 import { createMockEmulator } from '../src/mock.ts'
 import { loadCoreFromDisk } from '../src/node.ts'
-import { TEST_ROM } from './helpers/test-rom.ts'
+import { TEST_ROM, buildTestRom } from './helpers/test-rom.ts'
+
+/** 带电池存档的 ROM（MMC1 + flags6 bit 1），并且程序每帧会 `INC $6000` */
+const BATTERY_ROM = buildTestRom({ battery: true })
 
 /**
  * 同一套契约用例，对 mock 与真实 wasm 双向验证。
@@ -41,6 +44,40 @@ for (const implementation of implementations) {
       expect(av.sampleRate).toBeGreaterThanOrEqual(22050)
       expect([PixelFormat.RGB1555, PixelFormat.XRGB8888, PixelFormat.RGB565]).toContain(av.pixelFormat)
       expect(emulator.avInfo.width).toBe(av.width)
+      emulator.destroy()
+    })
+
+    it('没有电池的卡带：SRAM 容量为 0，写入必须被拒绝（不能悄悄丢掉存档）', async () => {
+      const emulator = await implementation.create()
+      emulator.loadRom(TEST_ROM)
+      expect(emulator.sramSize).toBe(0)
+      expect(emulator.readSram()).toHaveLength(0)
+      expect(() => emulator.writeSram(new Uint8Array(0))).toThrow(EmulatorStateError)
+      emulator.destroy()
+    })
+
+    it('有电池的卡带：SRAM 可读、可写、且与内核侧内存是同一块（不是空壳）', async () => {
+      const emulator = await implementation.create()
+      emulator.loadRom(BATTERY_ROM)
+      expect(emulator.sramSize).toBeGreaterThan(0)
+
+      // 程序每帧 INC $6000：先清零（真内核刚载入时 SRAM 是未初始化的 0xFF，
+      // 直接比较会因为回绕而失效），再跑几帧 —— 读回来的 SRAM 必须真的变了。
+      // 这条断言的价值在于排除"返回一块新分配的零缓冲区"这种假实现。
+      emulator.writeSram(new Uint8Array(emulator.sramSize))
+      const before = emulator.readSram()
+      expect(before[0]).toBe(0)
+      for (let index = 0; index < 8; index += 1) emulator.runFrame()
+      const after = emulator.readSram()
+      expect(after[0]).toBeGreaterThan(0)
+
+      // 写入 → 读回一致（上层持久化就是靠这条路径）
+      const payload = after.map((_, index) => (index * 7 + 3) & 0xff)
+      emulator.writeSram(Uint8Array.from(payload))
+      expect([...emulator.readSram()]).toEqual([...payload])
+
+      // 长度不符必须报错，而不是按最短长度悄悄写一半
+      expect(() => emulator.writeSram(new Uint8Array(3))).toThrow(EmulatorStateError)
       emulator.destroy()
     })
 

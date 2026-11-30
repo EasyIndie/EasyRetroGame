@@ -14,6 +14,9 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import {
   type HelloMessage,
   type PeerSummary,
+  type PeerRole,
+  type PickMessage,
+  type RoomTarget,
   PROTOCOL_VERSION,
   type RoomMessage,
   type ServerMessage,
@@ -39,6 +42,8 @@ export interface RoomPeer {
   socket: WebSocket
   ready: boolean
   slot: Slot
+  /** 观战者不占玩家槽位、不影响开局判定 */
+  role: PeerRole
 }
 
 export interface Room {
@@ -49,6 +54,8 @@ export interface Room {
   createdAt: number
   /** 对局是否已开始（开始后不再接受新玩家） */
   started: boolean
+  /** 当前要玩的游戏（房主可以随时换，换完所有人重新准备） */
+  target: RoomTarget
 }
 
 type PeerId = string
@@ -58,6 +65,8 @@ export interface ServerOptions {
   roomTtlMs?: number
   /** 单房间里最多几人（MVP 2 人） */
   maxPeers?: number
+  /** 单房间最多几个观众（观战者不占玩家位） */
+  maxSpectators?: number
   /** 单条消息最大字节数（防止有人用信令通道传大文件） */
   maxMessageBytes?: number
   /** 同时存在的房间上限（防止有人脚本无限建房把内存吃光） */
@@ -105,6 +114,7 @@ export function createSignalingServer(
 ): Promise<SignalingServer> {
   const ttl = options.roomTtlMs ?? DEFAULT_TTL_MS
   const maxPeers = options.maxPeers ?? 2
+  const maxSpectators = options.maxSpectators ?? 2
   const maxBytes = options.maxMessageBytes ?? 64 * 1024
   const maxRooms = options.maxRooms ?? DEFAULT_MAX_ROOMS
   const maxMessagesPerWindow = options.maxMessagesPerWindow ?? DEFAULT_MAX_MESSAGES_PER_WINDOW
@@ -146,9 +156,16 @@ export function createSignalingServer(
 
   const roomSnapshot = (room: Room, you: PeerId): RoomMessage => {
     const slots: Record<PeerId, Slot> = {}
-    for (const [peerId, peer] of room.peers) slots[peerId] = peer.slot
     const ready: Record<PeerId, boolean> = {}
-    for (const [peerId, peer] of room.peers) ready[peerId] = peer.ready
+    const roles: Record<PeerId, PeerRole> = {}
+    for (const [peerId, peer] of room.peers) {
+      roles[peerId] = peer.role
+      // 观战者没有槽位：随便给 0 会让 UI 以为"他是 P1"
+      if (peer.role === 'player') {
+        slots[peerId] = peer.slot
+        ready[peerId] = peer.ready
+      }
+    }
     return {
       t: 'room',
       v: PROTOCOL_VERSION,
@@ -159,6 +176,8 @@ export function createSignalingServer(
       state: room.state,
       slots,
       ready,
+      target: room.target,
+      roles,
     }
   }
 
@@ -203,32 +222,60 @@ export function createSignalingServer(
         state: 'waiting',
         createdAt: Date.now(),
         started: false,
+        // 房主建房时就带着目标游戏：受邀方一进来就知道要玩什么（不再靠 URL 猜）
+        target: message.target ?? { romSha1: message.peer.romSha1 },
       }
       rooms.set(code, room)
       log('room.create', { code })
     }
+    /**
+     * 开局之后一律不再接受新人（玩家和观众都一样）。
+     *
+     * 观众看起来"只是看"，但我们的观战是**锁步副本**：他必须从第 0 帧开始
+     * 用同一串输入跑到当前帧。中途进场需要"当前状态快照 + 帧号对齐"，
+     * 那是 v0.2 的事；现在硬放进来只会看到一张永远不动的画面，比拒绝更糟。
+     */
     if (room.started) {
-      reject(socket, 'room', '对局已经开始，无法加入')
+      reject(socket, 'room', '对局已经开始：中途观战需要快照同步，暂不支持（等这一局结束再进）')
       return
     }
-    if (room.peers.size >= maxPeers) {
-      reject(socket, 'full', `房间已满（最多 ${maxPeers} 人）`)
+    /**
+     * 玩家位与观众位分别计算：房间坐满两个玩家之后仍然可以进观众位，
+     * 这样"三缺一先观战"不用另开房间。观众位也有上限（单进程不能无限人）。
+     */
+    const players = [...room.peers.values()].filter((peer) => peer.role === 'player')
+    const spectators = [...room.peers.values()].filter((peer) => peer.role === 'spectator')
+    // 只按客户端**明确声明**的角色分配：坐满了就把玩家静默降级成观众，
+    // 会让"点了加入却不能玩"变成一个莫名其妙的体验（UI 会提供"以观众身份加入"）。
+    const wantsSpectator = message.role === 'spectator'
+    if (wantsSpectator) {
+      if (spectators.length >= maxSpectators) {
+        reject(socket, 'full', `观众席已满（最多 ${maxSpectators} 人）`)
+        return
+      }
+    } else if (players.length >= maxPeers) {
+      reject(socket, 'full', `房间已满（最多 ${maxPeers} 人），可以以观众身份加入`)
       return
     }
-    const usedSlots = new Set([...room.peers.values()].map((peer) => peer.slot))
+
+    const usedSlots = new Set(players.map((peer) => peer.slot))
     const slot: Slot = usedSlots.has(0) ? 1 : 0
     room.peers.set(message.peer.peerId, {
       peerId: message.peer.peerId,
-      summary:
-        message.peer.peerId === room.host
-          ? { ...message.peer, displayName: message.peer.displayName }
-          : message.peer,
+      summary: message.peer,
       socket,
+      // 观战者天然是"未准备"，也不参与开局判定
       ready: false,
       slot,
+      role: wantsSpectator ? 'spectator' : 'player',
     })
     sessions.set(socket, { room: code, peerId: message.peer.peerId })
-    log('room.join', { code, peerId: message.peer.peerId, slot })
+    log('room.join', {
+      code,
+      peerId: message.peer.peerId,
+      slot,
+      role: wantsSpectator ? 'spectator' : 'player',
+    })
 
     // 通知房主：有人加入（房主负责决定是否接受/开始）
     broadcastRoom(room)
@@ -241,8 +288,10 @@ export function createSignalingServer(
     if (!room) return
     const peer = room.peers.get(session.peerId)
     if (!peer) return
+    if (peer.role !== 'player') return
     peer.ready = ready
-    const all = [...room.peers.values()]
+    // 只有玩家参与开局判定：观众没准备好这回事
+    const all = [...room.peers.values()].filter((item) => item.role === 'player')
     const everyoneReady = all.length >= 2 && all.every((item) => item.ready)
     // 注意：凑齐 2 人不等于"已准备"。之前这里把 peers>=2 也算成 ready，
     // 导致大厅看不出谁准备了，双方都不知道该等谁。
@@ -263,6 +312,33 @@ export function createSignalingServer(
       for (const item of room.peers.values()) send(item.socket, start)
       log('room.start', { code: room.code })
     }
+  }
+
+  /**
+   * 换游戏：
+   *   - 房主发 → 换掉房间目标，并把所有人置为"未准备"（换了游戏当然要重新确认）；
+   *   - 受邀方发 → 只更新自己的 ROM 身份（他刚把本地 ROM 换成房主要求的那份）。
+   * 对局开始后一律拒绝：中途换 ROM 必然 desync。
+   */
+  const handlePick = (socket: WebSocket, message: PickMessage): void => {
+    const session = sessions.get(socket)
+    if (!session) return
+    const room = rooms.get(session.room)
+    const peer = room?.peers.get(session.peerId)
+    if (!room || !peer) return
+    if (room.started) {
+      reject(socket, 'room', '对局已经开始，无法换游戏')
+      return
+    }
+
+    peer.summary = { ...peer.summary, romSha1: message.target.romSha1 }
+    if (room.host === session.peerId) {
+      room.target = message.target
+      for (const item of room.peers.values()) item.ready = false
+      room.state = 'waiting'
+      log('room.retarget', { code: room.code, romSha1: message.target.romSha1.slice(0, 8) })
+    }
+    broadcastRoom(room)
   }
 
   /** 每连接的限速窗口（惰性重建，避免为每个连接存一个定时器） */
@@ -322,6 +398,9 @@ export function createSignalingServer(
           return
         case 'ready':
           handleReady(socket, message.ready)
+          return
+        case 'pick':
+          handlePick(socket, message)
           return
         case 'ping':
           // 回显 pong：客户端用它测量到服务器的 RTT（中继模式的延迟估计依赖它）

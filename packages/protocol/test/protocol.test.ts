@@ -9,7 +9,14 @@ describe('protocol', () => {
 })
 
 import { describe as describeMessages, expect as expectMessages, it as itMessages } from 'vitest'
-import { decode, encode, generateRoomCode, isValidRoomCode, PROTOCOL_VERSION as V } from '../src/index.ts'
+import {
+  decode,
+  encode,
+  generateRoomCode,
+  isValidRoomCode,
+  ProtocolError,
+  PROTOCOL_VERSION as V,
+} from '../src/index.ts'
 import type { Message } from '../src/index.ts'
 
 /**
@@ -84,5 +91,35 @@ describeMessages('房间码', () => {
     for (const bad of ['abc234', 'ABC23', 'ABC2345', 'ABC23!', '', '  ABC234']) {
       expectMessages(isValidRoomCode(bad), bad).toBe(false)
     }
+  })
+
+  it('pick：房主换游戏的消息可编码/解码，target 缺字段时报错', () => {
+    const message = {
+      t: 'pick' as const,
+      v: PROTOCOL_VERSION,
+      target: { romSha1: 'aabbcc', romName: 'game.nes', gameId: 'dabg' },
+    }
+    expect(decode(encode(message))).toEqual(message)
+
+    expect(() => decode(JSON.stringify({ t: 'pick', v: PROTOCOL_VERSION }))).toThrow(ProtocolError)
+    expect(() =>
+      decode(JSON.stringify({ t: 'pick', v: PROTOCOL_VERSION, target: { romName: 'x' } })),
+    ).toThrow(ProtocolError)
+  })
+
+  it('room：带 target 的房间快照可以解码（旧字段依然可选）', () => {
+    const room = {
+      t: 'room' as const,
+      v: PROTOCOL_VERSION,
+      room: 'ABC234',
+      you: 'p1',
+      host: 'p1',
+      peers: [],
+      state: 'waiting' as const,
+      slots: {},
+      ready: {},
+      target: { romSha1: 'aabbcc', gameId: 'dabg' },
+    }
+    expect(decode(encode(room))).toEqual(room)
   })
 })

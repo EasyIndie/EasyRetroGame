@@ -1,26 +1,65 @@
 import { useState } from 'react'
-import { isValidRoomCode } from '@erg/protocol'
-import { PEER_GRACE_MS, isLocalOnlyUrl } from './lobby-state.ts'
+import { isValidRoomCode, type RoomTarget } from '@erg/protocol'
+import type { StoredRomMeta } from '@erg/rom'
+import { PEER_GRACE_MS, isLocalOnlyUrl, spectateLink } from './lobby-state.ts'
 import { QrCode } from '../ui/QrCode.tsx'
 import type { LobbyState } from './useLobby.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
+import { HOMEBREW_GAMES } from '../games/catalog.ts'
 
 export interface LobbyProps {
   /** 本次要联机的 ROM 名称（让用户确认"我邀请的是哪个游戏"） */
   romName?: string
+  /** 本机当前运行的 ROM 指纹（用来判断"和房间要的还是不是同一份"） */
+  romSha1?: string
   lobby: LobbyState & {
     createRoom(): void
     joinRoom(code: string): void
     setReady(ready: boolean): void
     leave(): void
+    pickGame(target: RoomTarget): void
   }
+  /** 本机 ROM 库（"换游戏"里可以直接选自己有的） */
+  library?: StoredRomMeta[]
+  /** 房主换游戏 / 受邀方换成本地已有的一份：由上层负责真的把 ROM 换上 */
+  onPickTarget?(target: RoomTarget): void
+  /** 本机没有房主要求的 ROM：让用户选文件 */
+  onPickFile?(file: File): void
   onBack(): void
 }
 
 /** 房间大厅：房间码、邀请链接、玩家列表、就绪与开局。 */
-export function Lobby({ lobby, onBack, romName }: LobbyProps) {
+export function Lobby({
+  lobby,
+  onBack,
+  romName,
+  romSha1,
+  library = [],
+  onPickTarget,
+  onPickFile,
+}: LobbyProps) {
   const [copied, setCopied] = useState(false)
   const [codeInput, setCodeInput] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
+
+  /**
+   * 房间目标游戏 vs 本机 ROM。
+   *
+   * 换游戏之后，两边的 ROM 必须**完全一致**才能开局（锁步的前提）。
+   * 所以大厅要把"你现在跑的是不是房间要的那份"直接说清楚，
+   * 而不是等点了准备才弹出"ROM 不一致"。
+   */
+  const target = lobby.target
+  const localMatches = !target || !romSha1 || target.romSha1 === romSha1
+  const targetName = target?.romName ?? romName ?? '（未知）'
+
+  const chooseTarget = (next: RoomTarget): void => {
+    setPickerOpen(false)
+    // 房主换游戏：先改房间（服务端会把所有人置为未准备），再换本机 ROM
+    lobby.pickGame(next)
+    // 受邀方点"换成我有的这份"：只改本机，随后 useLobby 会自动上报新身份
+    onPickTarget?.(next)
+  }
 
   const copyInvite = async (): Promise<void> => {
     try {
@@ -34,7 +73,19 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
 
   // 兼容性/房间错误时禁止准备（由 message 表达）
   const blocked = Boolean(lobby.message)
-  const peerCount = lobby.peers.length
+  /**
+   * 玩家位和观众位分开算：观众不该让"还差一个人"的判断失效
+   * （以前 peerCount<2 会把一个观众也算成"人已到齐"）。
+   */
+  const playerPeers = lobby.peers.filter((item) => (lobby.roles[item.peerId] ?? 'player') === 'player')
+  const spectatorPeers = lobby.peers.filter((item) => lobby.roles[item.peerId] === 'spectator')
+  const peerCount = playerPeers.length
+  const spectateUrl = spectateLink(
+    lobby.roomCode,
+    target?.romSha1 ?? romSha1 ?? '',
+    target?.romName ?? romName,
+    target?.gameId,
+  )
 
   /**
    * 昵称去重：同一浏览器/同一份 ROM 的两个标签页会拿到相同的昵称（tag 存在 localStorage 里），
@@ -59,6 +110,11 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
 
   const hint: { text: string; tone: string } = (() => {
     if (blocked) return { text: '先解决上面的问题，才能开始对局。', tone: 'warn' }
+    if (lobby.isSpectator) {
+      return peerCount < 2
+        ? { text: '你在观战：等两位玩家进来并都准备好，就会自动开始。', tone: 'note' }
+        : { text: '你在观战：两位玩家都点「准备开始」后自动开始。', tone: 'note' }
+    }
     if (peerCount < 2) {
       return {
         text: '对方还没进来：把邀请链接发给他（或告诉他房间码）。两人都点「准备开始」后才会开局。',
@@ -211,6 +267,81 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
           </div>
         </div>
 
+        <section className="lobby-game" data-testid="lobby-game">
+          <div className="lobby-game-main">
+            <span className="note">本局游戏</span>
+            <strong data-testid="lobby-game-name">{targetName}</strong>
+            {target && (
+              <em className={localMatches ? 'rom-tag mine' : 'rom-tag go'} data-testid="lobby-game-match">
+                {localMatches ? '与你本机一致' : '需要换成同一份 ROM'}
+              </em>
+            )}
+          </div>
+          {lobby.isHost && !lobby.start && (
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => setPickerOpen((open) => !open)}
+              data-testid="lobby-change-game"
+              aria-expanded={pickerOpen}
+            >
+              {pickerOpen ? '取消' : '换游戏'}
+            </button>
+          )}
+        </section>
+
+        {pickerOpen && (
+          <div className="lobby-picker" data-testid="lobby-picker">
+            <p className="note">换完双方都要重新点「准备开始」。</p>
+            {HOMEBREW_GAMES.map((game) => (
+              <button
+                key={game.id}
+                type="button"
+                className="picker-row"
+                onClick={() => chooseTarget({ romSha1: game.sha1, romName: game.title, gameId: game.id })}
+                data-testid={`picker-game-${game.id}`}
+              >
+                <strong>{game.title}</strong>
+                <em className="rom-tag mine">内置</em>
+              </button>
+            ))}
+            {library.map((meta) => (
+              <button
+                key={meta.sha1}
+                type="button"
+                className="picker-row"
+                onClick={() => chooseTarget({ romSha1: meta.sha1, romName: meta.name })}
+                data-testid={`picker-rom-${meta.sha1.slice(0, 8)}`}
+              >
+                <strong>{meta.name}</strong>
+                <em className="rom-tag mine">我的</em>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {!localMatches && (
+          <div className="lobby-mismatch" data-testid="lobby-mismatch">
+            <p className="warn">
+              房主换成了《{targetName}》，你本机正跑的不是这一份。换成同一份 ROM 才能开局。
+            </p>
+            {onPickFile && (
+              <label className="btn-ghost btn-file">
+                选择 ROM 文件
+                <input
+                  type="file"
+                  accept=".nes,application/octet-stream"
+                  data-testid="lobby-rom-input"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    if (file) onPickFile(file)
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        )}
+
         <ul className="lobby-peers">
           {lobby.peers.map((peer) => {
             const isSelf = peer.peerId === lobby.peerId
@@ -233,7 +364,7 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
               </li>
             )
           })}
-          {lobby.peers.length < 2 && (
+          {playerPeers.length < 2 && (
             <li className="empty" data-testid="lobby-peer-missing">
               <span className="peer-slot">P2</span>
               <span className="peer-name">
@@ -243,6 +374,35 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
             </li>
           )}
         </ul>
+
+        {spectatorPeers.length > 0 && (
+          <ul className="lobby-peers lobby-spectators" data-testid="lobby-spectators">
+            {spectatorPeers.map((peer) => (
+              <li key={peer.peerId}>
+                <span className="peer-slot">观</span>
+                <span className="peer-name">
+                  {displayNameOf(peer.peerId, peer.displayName)}
+                  {peer.peerId === lobby.peerId ? '（你）' : ''}
+                </span>
+                <span className="peer-ready">观众</span>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {lobby.isHost && !lobby.isSpectator && (
+          <div className="lobby-spectate-invite">
+            <span className="note">想让别人只看不打？把这个观战链接发给他（不占玩家位）。</span>
+            <button
+              type="button"
+              className="btn-quiet"
+              data-testid="lobby-copy-spectate"
+              onClick={() => void navigator.clipboard.writeText(spectateUrl).catch(() => undefined)}
+            >
+              复制观战链接
+            </button>
+          </div>
+        )}
 
         {/* 下一步提示：大厅最常见的困惑是"我现在该点吗" */}
         <p className={hint.tone} data-testid="lobby-hint">
@@ -263,17 +423,19 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
         )}
 
         <div className="lobby-actions">
-          <button
-            type="button"
-            className={lobby.selfReady ? 'btn-ghost ready-on' : 'btn-play'}
-            disabled={lobby.peers.length < 2 || blocked}
-            onClick={() => lobby.setReady(!lobby.selfReady)}
-            data-testid="lobby-ready"
-          >
-            {lobby.selfReady ? '取消准备' : '准备开始'}
-          </button>
+          {!lobby.isSpectator && (
+            <button
+              type="button"
+              className={lobby.selfReady ? 'btn-ghost ready-on' : 'btn-play'}
+              disabled={playerPeers.length < 2 || blocked}
+              onClick={() => lobby.setReady(!lobby.selfReady)}
+              data-testid="lobby-ready"
+            >
+              {lobby.selfReady ? '取消准备' : '准备开始'}
+            </button>
+          )}
           <button type="button" className="btn-quiet" onClick={lobby.leave} data-testid="lobby-leave">
-            离开房间
+            {lobby.isSpectator ? '退出观战' : '离开房间'}
           </button>
         </div>
       </div>

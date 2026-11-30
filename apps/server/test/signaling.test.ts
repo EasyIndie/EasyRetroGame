@@ -195,6 +195,102 @@ describe('signaling server', () => {
     guest.close()
   })
 
+  it('大厅里换游戏：房主换 → 目标更新、所有人重新准备（不用退出重建房间）', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const code = generateRoomCode()
+
+    host.send({
+      t: 'hello',
+      v: PROTOCOL_VERSION,
+      room: code,
+      peer: peer('host', 'rom-a'),
+      create: true,
+      target: { romSha1: 'rom-a', romName: 'A.nes' },
+    })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest', 'rom-a') })
+    const guestView = await guest.waitFor('room')
+    // 受邀方一进来就知道要玩什么（不再靠 URL 猜）
+    expect(guestView.target).toEqual({ romSha1: 'rom-a', romName: 'A.nes' })
+
+    // 房主已经准备了（换游戏要能把他打回"未准备"）
+    const marker = guest.messages.length
+    host.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    const afterReady = await waitForNewRoom(guest, marker)
+    expect(afterReady.ready.host).toBe(true)
+
+    // 房主换游戏：目标变成 B，且两人都被置为未准备（换了游戏当然要重新确认）
+    const retargetMarker = guest.messages.length
+    host.send({
+      t: 'pick',
+      v: PROTOCOL_VERSION,
+      target: { romSha1: 'rom-b', romName: 'B.nes', gameId: 'dabg' },
+    })
+    const retargeted = await waitForNewRoom(guest, retargetMarker)
+    expect(retargeted.target).toEqual({ romSha1: 'rom-b', romName: 'B.nes', gameId: 'dabg' })
+    expect(retargeted.ready).toEqual({ host: false, guest: false })
+    expect(retargeted.state).toBe('waiting')
+    // 房主自己的身份也跟着更新（否则一会儿握手比对会判成"ROM 不一致"）
+    expect(retargeted.peers.find((item) => item.peerId === 'host')?.romSha1).toBe('rom-b')
+
+    host.close()
+    guest.close()
+  })
+
+  it('对局开始后拒绝换游戏（中途换 ROM 必然 desync）', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const code = generateRoomCode()
+
+    host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    await guest.waitFor('room')
+    host.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    guest.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    await guest.waitFor('start')
+
+    const marker = guest.messages.length
+    host.send({ t: 'pick', v: PROTOCOL_VERSION, target: { romSha1: 'other' } })
+    const rejection = await host.waitFor('reject')
+    expect(rejection.detail).toContain('无法换游戏')
+    // 不要广播"已经换了"：目标必须还是原来那份
+    expect(guest.messages.slice(marker).filter((item) => item.t === 'room')).toHaveLength(0)
+
+    host.close()
+    guest.close()
+  })
+
+  it('受邀方发 pick 只更新自己的身份，不改房间目标', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const code = generateRoomCode()
+
+    host.send({
+      t: 'hello',
+      v: PROTOCOL_VERSION,
+      room: code,
+      peer: peer('host', 'rom-a'),
+      create: true,
+      target: { romSha1: 'rom-a' },
+    })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest', 'rom-x'), create: false })
+    await guest.waitFor('room')
+
+    const marker = host.messages.length
+    guest.send({ t: 'pick', v: PROTOCOL_VERSION, target: { romSha1: 'rom-a' } })
+    const view = await waitForNewRoom(host, marker)
+    expect(view.target).toEqual({ romSha1: 'rom-a' })
+    expect(view.peers.find((item) => item.peerId === 'guest')?.romSha1).toBe('rom-a')
+    // 目标没变 → 准备状态也不该被清掉
+    expect(view.state).toBe('waiting')
+
+    host.close()
+    guest.close()
+  })
+
   it('取消准备：ready 状态可以被撤回', async () => {
     const host = await connect(server.port)
     const guest = await connect(server.port)
@@ -247,6 +343,96 @@ describe('signaling server', () => {
     const reject = await guest.waitFor('reject')
     expect(reject.code).toBe('room')
     guest.close()
+  })
+
+  it('观战者：不占玩家位、不影响开局判定，且可以中途进来看', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const watcher = await connect(server.port)
+    const code = generateRoomCode()
+
+    host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    await guest.waitFor('room')
+    watcher.send({
+      t: 'hello',
+      v: PROTOCOL_VERSION,
+      room: code,
+      peer: peer('watcher'),
+      create: false,
+      role: 'spectator',
+    })
+    const watcherView = await watcher.waitFor('room')
+    expect(watcherView.roles?.watcher).toBe('spectator')
+    // 观战者没有玩家槽位（否则 UI 会以为他抢了 P1）
+    expect(watcherView.slots.watcher).toBeUndefined()
+
+    // 两个玩家准备后照样能开局：观众没准备好这回事
+    host.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    const guestMarker = guest.messages.length
+    guest.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    const start = await guest.waitFor('start')
+    expect(start.players).toBe(2)
+    expect(guest.messages.length).toBeGreaterThan(guestMarker)
+
+    // 开局之后**谁都不能再进**：观众是锁步副本，中途进场需要快照同步（v0.2）
+    const late = await connect(server.port)
+    late.send({
+      t: 'hello',
+      v: PROTOCOL_VERSION,
+      room: code,
+      peer: peer('late'),
+      create: false,
+      role: 'spectator',
+    })
+    const lateReject = await late.waitFor('reject')
+    expect(lateReject.detail).toContain('中途观战')
+    // 以玩家身份进已开局的房间同样被拒绝
+    const johnny = await connect(server.port)
+    johnny.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('johnny'), create: false })
+    expect((await johnny.waitFor('reject')).detail).toContain('已经开始')
+
+    host.close()
+    guest.close()
+    watcher.close()
+    late.close()
+    johnny.close()
+  })
+
+  it('观众席有上限（不能无限人围观把单进程拖垮）', async () => {
+    const small = await createSignalingServer({ port: 0, host: '127.0.0.1', maxSpectators: 1 })
+    try {
+      const host = await connect(small.port)
+      const code = generateRoomCode()
+      host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+      await host.waitFor('room')
+      const first = await connect(small.port)
+      first.send({
+        t: 'hello',
+        v: PROTOCOL_VERSION,
+        room: code,
+        peer: peer('w1'),
+        create: false,
+        role: 'spectator',
+      })
+      await first.waitFor('room')
+      const second = await connect(small.port)
+      second.send({
+        t: 'hello',
+        v: PROTOCOL_VERSION,
+        room: code,
+        peer: peer('w2'),
+        create: false,
+        role: 'spectator',
+      })
+      expect((await second.waitFor('reject')).detail).toContain('观众席已满')
+      host.close()
+      first.close()
+      second.close()
+    } finally {
+      await small.close()
+    }
   })
 
   it('房间满员后拒绝第三位玩家', async () => {

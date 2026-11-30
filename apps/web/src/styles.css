@@ -1140,9 +1140,100 @@ button.ghost:hover:not(:disabled) {
   letter-spacing: 0;
 }
 
+/* 本局游戏 + 换游戏（大厅内直接换，不用退出重建房间） */
+.lobby-game {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-elev);
+}
+
+.lobby-game-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.lobby-game-main strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lobby-picker {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-sm);
+}
+
+.picker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.picker-row:hover {
+  border-color: var(--accent);
+}
+
+.lobby-mismatch {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--warn-border, var(--border-strong));
+  border-radius: var(--r-sm);
+}
+
+/* 用 label 包 file input：原生按钮样式不可控，视觉上要跟其它次要按钮一致 */
+.btn-file {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.btn-file input[type='file'] {
+  display: none;
+}
+
 .lobby-peers {
   display: grid;
   gap: 4px;
+}
+
+.lobby-spectators li {
+  background: transparent;
+  border-style: dashed;
+  opacity: 0.9;
+}
+
+.lobby-spectate-invite {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-sm);
 }
 
 .lobby-peers li {

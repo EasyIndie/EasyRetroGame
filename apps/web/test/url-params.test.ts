@@ -42,12 +42,25 @@ describe('readUrlParams', () => {
   it('一次取出全部参数', () => {
     const sha = 'b'.repeat(40)
     const params = readUrlParams(`?room=ab3d5f&rom=${sha}&name=Contra.nes&game=dabg`)
-    expect(params).toEqual({ room: 'AB3D5F', romSha1: sha, romName: 'Contra.nes', game: 'dabg' })
+    expect(params).toEqual({
+      room: 'AB3D5F',
+      romSha1: sha,
+      romName: 'Contra.nes',
+      game: 'dabg',
+      spectate: false,
+    })
   })
 
   it('什么都没带时全是空串（而不是 undefined）', () => {
-    expect(readUrlParams('')).toEqual({ room: '', romSha1: '', romName: '', game: '' })
-    expect(readUrlParams(null)).toEqual({ room: '', romSha1: '', romName: '', game: '' })
+    const empty = { room: '', romSha1: '', romName: '', game: '', spectate: false }
+    expect(readUrlParams('')).toEqual(empty)
+    expect(readUrlParams(null)).toEqual(empty)
+  })
+
+  it('spectate=1 才是观众链接（其它值一律当玩家，避免"手滑变成只看不打"）', () => {
+    expect(readUrlParams('?room=AB3D5F&spectate=1').spectate).toBe(true)
+    expect(readUrlParams('?room=AB3D5F&spectate=0').spectate).toBe(false)
+    expect(readUrlParams('?room=AB3D5F').spectate).toBe(false)
   })
 
   it('文件名去掉首尾空格', () => {

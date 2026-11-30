@@ -39,6 +39,9 @@ export const EXPORTED_FUNCTIONS = [
   '_retro_serialize_size',
   '_retro_serialize',
   '_retro_unserialize',
+  // 电池存档（SRAM）：联机不传内容，但单机要把存档留在本机（见 docs/adr 与 player/sram.ts）
+  '_retro_get_memory_data',
+  '_retro_get_memory_size',
   '_retro_reset',
   '_malloc',
   '_free',

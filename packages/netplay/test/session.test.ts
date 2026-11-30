@@ -189,3 +189,53 @@ describe('卡顿率是滑动窗口（不会让开局抖动长期挂在状态条�
     expect(sessionA.snapshot().stallRatio).toBeLessThan(0.2)
   })
 })
+
+describe('观战会话', () => {
+  it('观战者不发送输入，但与玩家推进到同一帧、同一状态摘要', async () => {
+    // 玩家会话：mock 内核 + loopback 传输；观战会话：另一个 mock 内核 + 另一端
+    const hostEmulator = createMockEmulator()
+    const spectatorEmulator = createMockEmulator()
+    hostEmulator.loadRom(ROM)
+    spectatorEmulator.loadRom(ROM)
+
+    const pair = createLoopbackPair()
+    const hostSide = pair.a
+    const spectatorSide = pair.b
+    const host = new NetplaySession({
+      emulator: hostEmulator,
+      transport: hostSide,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 4,
+      readInput: () => 0,
+    })
+    const spectator = new NetplaySession({
+      emulator: spectatorEmulator,
+      transport: spectatorSide,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 4,
+      role: 'spectator',
+      // 观战者不传 readInput：它没有自己的输入
+    })
+
+    // 一个"隐形"的第二玩家：直接把手柄输入喂给两端（相当于房主转发过来的包）
+    for (let frame = 0; frame < 40; frame += 1) {
+      host.engine.receiveInput({ frame, slot: 1, samples: [[frame, 0]] })
+      // 观战端拿到的就是两个玩家的原始输入包
+      spectator.engine.receiveInput({ frame, slot: 0, samples: [[frame, 0]] })
+      spectator.engine.receiveInput({ frame, slot: 1, samples: [[frame, 0]] })
+      host.pump()
+      spectator.pump()
+    }
+
+    expect(spectator.snapshot().frame).toBe(host.snapshot().frame)
+    // 同帧 + 同内核 + 同输入 → 状态摘要必须一致（否则观众画面会慢慢跑偏）
+    expect(spectator.computeStateHash()).toBe(host.computeStateHash())
+
+    host.dispose()
+    spectator.dispose()
+  })
+})

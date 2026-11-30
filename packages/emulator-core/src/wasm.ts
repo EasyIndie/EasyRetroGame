@@ -25,6 +25,8 @@ const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT = 10
 const RETRO_ENVIRONMENT_GET_VARIABLE = 15
 
 const RETRO_DEVICE_JOYPAD = 1
+/** libretro 的 `RETRO_MEMORY_SAVE_RAM`（数值固定，见 libretro.h） */
+const RETRO_MEMORY_SAVE_RAM = 0
 
 /** emscripten 模块的最小表面（只声明我们用到的部分）。 */
 interface CoreModule {
@@ -56,6 +58,8 @@ interface CoreModule {
   _retro_serialize_size(): number
   _retro_serialize(ptr: number, size: number): number
   _retro_unserialize(ptr: number, size: number): number
+  _retro_get_memory_data(id: number): number
+  _retro_get_memory_size(id: number): number
 }
 
 export interface WasmCoreSource {
@@ -305,6 +309,31 @@ class WasmEmulator implements Emulator {
     } finally {
       this.module._free(ptr)
     }
+  }
+
+  get sramSize(): number {
+    if (!this.loaded) return 0
+    return this.module._retro_get_memory_size(RETRO_MEMORY_SAVE_RAM)
+  }
+
+  readSram(): Uint8Array {
+    const size = this.sramSize
+    if (size <= 0) return new Uint8Array(0)
+    // QuickNES 只在卡带有电池 RAM 时返回指针（has_battery_ram()），否则 size 为 0
+    const ptr = this.module._retro_get_memory_data(RETRO_MEMORY_SAVE_RAM)
+    if (!ptr) return new Uint8Array(0)
+    return Uint8Array.from(this.module.HEAPU8.subarray(ptr, ptr + size))
+  }
+
+  writeSram(data: Uint8Array): void {
+    const size = this.sramSize
+    if (size <= 0) throw new EmulatorStateError('这份卡带没有电池存档，无法写入')
+    if (data.byteLength !== size) {
+      throw new EmulatorStateError(`电池存档长度不符：期望 ${size} 字节，实际 ${data.byteLength}`)
+    }
+    const ptr = this.module._retro_get_memory_data(RETRO_MEMORY_SAVE_RAM)
+    if (!ptr) throw new EmulatorStateError('内核没有暴露电池存档指针')
+    this.module.HEAPU8.set(data, ptr)
   }
 
   destroy(): void {

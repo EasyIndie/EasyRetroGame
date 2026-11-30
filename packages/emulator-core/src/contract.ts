@@ -86,6 +86,19 @@ export interface Emulator {
   serialize(): Uint8Array
   deserialize(state: Uint8Array): void
 
+  /**
+   * 电池存档（SRAM / `.sav`）的容量，0 表示这份卡带没有电池存档。
+   *
+   * 与 `serialize()` 的区别：那是"即时存档"（整个机器状态，跨内核不通用），
+   * 这是卡带上的**持久存档**（游戏自己的进度，格式由游戏决定）。
+   * 联机时不传输、也不读取本地存档 —— 两侧存档不同会直接导致状态摘要不一致（desync）。
+   */
+  readonly sramSize: number
+  /** 读取电池存档（拷贝，可安全持有）。没有电池存档时返回空数组。 */
+  readSram(): Uint8Array
+  /** 写入电池存档（必须在 `loadRom()` 之后）。长度不匹配抛 EmulatorStateError。 */
+  writeSram(data: Uint8Array): void
+
   destroy(): void
 }
 

@@ -7,7 +7,7 @@
  *
  * 现在它们全是 `(state, message) => state`，可以在 node 里逐条断言。
  */
-import type { PeerSummary, RoomMessage, Slot } from '@erg/protocol'
+import type { PeerRole, PeerSummary, RoomMessage, RoomTarget, Slot } from '@erg/protocol'
 
 export type LobbyPhase = 'idle' | 'connecting' | 'waiting' | 'ready' | 'starting' | 'error'
 
@@ -19,6 +19,8 @@ export interface LobbyState {
   /** 所有玩家的槽位（peerId → 0=P1 / 1=P2） */
   slots: Record<string, Slot>
   isHost: boolean
+  /** 房主的 peerId（观战要连房主，否则不知道该找谁建链） */
+  host: string
   peers: PeerSummary[]
   message: string | undefined
   /** 复制到剪贴板的邀请链接 */
@@ -31,6 +33,12 @@ export interface LobbyState {
   selfReady: boolean
   /** 对端（邀请方或受邀方）是否已准备 */
   peerReady: boolean
+  /** 房间当前要玩的游戏（房主可换） */
+  target: RoomTarget | undefined
+  /** 每个人的角色（观战者不占槽位） */
+  roles: Record<string, PeerRole>
+  /** 自己是不是观众 */
+  isSpectator: boolean
   /** 对局开始参数（由服务端下发） */
   start: { startFrame: number; inputDelay: number; players: 1 | 2 } | undefined
   /**
@@ -64,6 +72,14 @@ export function inviteLink(code: string, sha1: string, name?: string, gameId?: s
 }
 
 /**
+ * 观众邀请链接：和玩家链接同一份 ROM（观众要在本机跑同一份内核才能逐帧跟上），
+ * 只多一个 `spectate=1` —— 它让客户端"以观众身份加入"，不占玩家位、不参与开局判定。
+ */
+export function spectateLink(code: string, sha1: string, name?: string, gameId?: string): string {
+  return `${inviteLink(code, sha1, name, gameId)}&spectate=1`
+}
+
+/**
  * 阶段推导（唯一真源）。
  *
  * 注意"凑齐 2 人不等于已准备"：之前把 peers>=2 也算 ready，
@@ -77,6 +93,12 @@ export function phaseForRoom(room: Pick<RoomMessage, 'state' | 'peers'>): LobbyP
 /** 收到服务端房间快照 */
 export function applyRoom(previous: LobbyState, room: RoomMessage, invite: InviteContext): LobbyState {
   const ready = room.ready ?? {}
+  /**
+   * 邀请链接里的游戏信息以**服务端房间快照**为准：房主换游戏后，
+   * 链接/二维码必须跟着变，否则后来扫码的人会拿到一个过期的指纹。
+   */
+  const target = room.target ?? previous.target
+  const inviteRom = target?.romSha1 ?? invite.romSha1
   return {
     ...previous,
     phase: phaseForRoom(room),
@@ -85,13 +107,22 @@ export function applyRoom(previous: LobbyState, room: RoomMessage, invite: Invit
     slot: room.slots[room.you] ?? null,
     slots: room.slots,
     isHost: room.host === room.you,
+    host: room.host,
     peers: room.peers,
     ready,
     selfReady: ready[room.you] ?? false,
     peerReady: Object.entries(ready).some(([peerId, value]) => peerId !== room.you && value),
     message: undefined,
+    target,
+    roles: room.roles ?? {},
+    isSpectator: (room.roles?.[room.you] ?? 'player') === 'spectator',
     // 受邀方若本机已有同一份 ROM，可直接进大厅
-    inviteUrl: inviteLink(room.room, invite.romSha1, invite.romName, invite.gameId),
+    inviteUrl: inviteLink(
+      room.room,
+      inviteRom,
+      target?.romName ?? invite.romName,
+      target?.gameId ?? invite.gameId,
+    ),
     // 房间里重新出现两个人 → 掉线状态清零（对方回来了）
     peerLostAt: room.peers.length >= 2 ? null : previous.peerLostAt,
   }
@@ -150,6 +181,7 @@ export function resetForLeave(previous: LobbyState): LobbyState {
     phase: 'idle',
     peers: [],
     slot: null,
+    host: '',
     slots: {},
     ready: {},
     selfReady: false,
@@ -157,6 +189,8 @@ export function resetForLeave(previous: LobbyState): LobbyState {
     start: undefined,
     message: undefined,
     peerLostAt: null,
+    roles: {},
+    isSpectator: false,
   }
 }
 

@@ -15,6 +15,8 @@ export interface UrlParams {
   romName: string
   /** 内置免费游戏 id（受邀方无需任何文件） */
   game: string
+  /** 以观众身份加入（只看不打：不占玩家位、不需要手柄） */
+  spectate: boolean
 }
 
 /** 房间码：只保留 A-Z0-9，并统一大写（用户可能粘贴整条链接或小写手输） */
@@ -42,5 +44,6 @@ export function readUrlParams(search: string | undefined | null): UrlParams {
     romSha1: normalizeSha1(params.get('rom')),
     romName: (params.get('name') ?? '').trim(),
     game: (params.get('game') ?? '').trim(),
+    spectate: params.get('spectate') === '1',
   }
 }

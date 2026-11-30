@@ -32,6 +32,7 @@ import {
 } from '@erg/input'
 import type { TouchState } from '@erg/input'
 import { loadEmulator } from './loadCore.ts'
+import { createSramKeeper, type SramKeeper } from './sram.ts'
 import { HUD_INTERVAL_MS, emptyHud, p95, pushSample } from './hud-sample.ts'
 import type { HudSnapshot, PlayerStatus } from './types.ts'
 
@@ -39,6 +40,8 @@ export interface UsePlayerOptions {
   coreId: string
   rom: Uint8Array
   romName: string
+  /** ROM 指纹：电池存档按它归档（同一个文件才共享进度） */
+  romSha1?: string
   profile: InputProfile
   players: PlayerCount
   keyboardPort: KeyboardPort
@@ -65,10 +68,23 @@ export interface UsePlayerOptions {
   }
 }
 
+/** 电池存档状态（UI 用来显示"存档已保存"，以及解释为什么没存档） */
+export interface SramState {
+  /** 卡带的电池存档容量；0 = 这份 ROM 没有电池存档 */
+  size: number
+  /** 启动时是否恢复了本地进度 */
+  restored: boolean
+  /** 最近一次落盘时间（毫秒）；null = 还没保存过 */
+  savedAt: number | null
+  /** 存档读写出错的原因（长度不符、配额不足…） */
+  error?: string
+}
+
 export interface UsePlayerResult {
   canvasRef: React.RefObject<HTMLCanvasElement | null>
   status: PlayerStatus
   hud: HudSnapshot
+  sram: SramState
   error?: string
   start(): void
   pause(): void
@@ -84,6 +100,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
   const [error, setError] = useState<string | undefined>(undefined)
   const [muted, setMutedState] = useState(false)
   const [hud, setHud] = useState<HudSnapshot>(emptyHud)
+  const [sram, setSram] = useState<SramState>({ size: 0, restored: false, savedAt: null })
+  const sramRef = useRef<SramKeeper | undefined>(undefined)
 
   const runtime = useRef<{
     emulator?: Emulator
@@ -161,6 +179,29 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         }
         const av = emulator.loadRom(options.rom)
 
+        /**
+         * 电池存档（SRAM）：先恢复，再让游戏跑。
+         *
+         * 只恢复、不阻塞：读 IndexedDB 失败或存档与卡带不匹配时，宁可从开头玩，
+         * 也不要卡在加载页。`restore()` 里的 writeSram 是同步的，所以之后的首帧
+         * 就已经能看到游戏自己的存档数据（真实卡带也是上电即见）。
+         */
+        if (emulator.sramSize > 0 && options.romSha1) {
+          const keeper = createSramKeeper({
+            emulator,
+            romSha1: options.romSha1,
+            onSaved: () => setSram((previous) => ({ ...previous, savedAt: Date.now() })),
+            onError: (message) => setSram((previous) => ({ ...previous, error: message })),
+          })
+          sramRef.current = keeper
+          const restored = await keeper.restore()
+          if (disposed) {
+            keeper.dispose()
+            return
+          }
+          setSram({ size: keeper.size, restored, savedAt: null })
+        }
+
         const canvas = canvasRef.current
         if (!canvas) throw new Error('canvas 未就绪')
         const renderer = createRenderer(canvas)
@@ -187,6 +228,12 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     return () => {
       disposed = true
       state.running = false
+      // 退出时强制落盘：定时器可能刚好还没到点，用户会以为"进度没了"
+      const keeper = sramRef.current
+      sramRef.current = undefined
+      if (keeper) {
+        void keeper.flush(true).finally(() => keeper.dispose())
+      }
       if (state.raf) cancelAnimationFrame(state.raf)
       state.detach?.()
       state.audio?.dispose().catch(() => {})
@@ -218,6 +265,27 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     // 它们只在初始化时读一次，之后由下面两个 effect 增量更新（e2e「改键立即生效」守着这个不变量）。
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上：改键/改连发不能重建运行时
   }, [options.coreId, options.rom])
+
+  /**
+   * 页面隐藏/关闭时落盘。
+   *
+   * `visibilitychange` + `pagehide` 都要挂：移动端切后台通常只触发前者，
+   * 而 `beforeunload` 在 iOS 上并不可靠。这里用 fire-and-forget（异步写不会阻塞卸载）。
+   */
+  useEffect(() => {
+    const flush = () => {
+      void sramRef.current?.flush(true)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    globalThis.addEventListener('pagehide', flush)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      globalThis.removeEventListener('pagehide', flush)
+    }
+  }, [])
 
   // 改键只换绑定，不重建内核（键盘是"某个玩家的设备"，换的是映射表）
   useEffect(() => {
@@ -480,6 +548,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
   const pause = () => {
     const state = runtime.current
     if (!state.running) return
+    // 暂停是最自然的存档点：用户按了暂停，就该能在这一步退出而不丢进度
+    void sramRef.current?.flush(true)
     state.running = false
     if (state.raf) cancelAnimationFrame(state.raf)
     state.raf = undefined
@@ -526,5 +596,17 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     else void runtime.current.audio?.resume()
   }
 
-  return { canvasRef, status, hud, ...(error ? { error } : {}), start, pause, resume, reset, setMuted, muted }
+  return {
+    canvasRef,
+    status,
+    hud,
+    sram,
+    ...(error ? { error } : {}),
+    start,
+    pause,
+    resume,
+    reset,
+    setMuted,
+    muted,
+  }
 }

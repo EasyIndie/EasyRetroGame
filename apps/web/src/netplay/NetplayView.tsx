@@ -17,10 +17,12 @@ import {
   resolveInput,
   turboConfigFromHz,
 } from '@erg/input'
-import type { Transport } from '@erg/protocol'
+import type { RoomTarget, Transport } from '@erg/protocol'
+import type { StoredRomMeta } from '@erg/rom'
 import { NetplaySession, describeSession, recommendInputDelay } from '@erg/netplay'
 import { createRelayTransport, createWebRtcTransport, parseIceServers } from '@erg/transport-webrtc'
 import { createBroadcastTransport } from '@erg/transport-broadcast'
+import { createFanoutTransport } from './fanout.ts'
 import { loadEmulator } from '../player/loadCore.ts'
 import { PEER_GRACE_MS } from './lobby-state.ts'
 import { Lobby } from './Lobby.tsx'
@@ -42,6 +44,17 @@ export interface NetplayViewProps {
   profile: InputProfile
   turboHz: number
   initialRoom?: string
+  /** 本机 ROM 库（大厅里"换游戏"可直接选自己有的那份） */
+  library?: StoredRomMeta[]
+  /**
+   * 房间目标游戏变了：请上层把本机运行的 ROM 换过来。
+   * 返回 false 表示本机没有这份 ROM（大厅会提示去选文件）。
+   */
+  onTargetChange?(target: RoomTarget): Promise<boolean>
+  /** 大厅里用户自己挑了文件（本机没有房主要求的 ROM 时） */
+  onPickRomFile?(file: File, expectedSha1: string): Promise<boolean>
+  /** 以观众身份加入（只看不打：不占玩家位、不参与开局判定） */
+  spectator?: boolean
   /** 设置面板是否打开（打开时要暂停接管按键，否则改键会被游戏吃掉） */
   settingsOpen?: boolean
   onOpenSettings(): void
@@ -67,6 +80,7 @@ interface LiveSession {
 export function NetplayView(props: NetplayViewProps) {
   const dev = useDevMode()
   const lobby = useLobby({
+    ...(props.spectator ? { spectator: true } : {}),
     coreId: props.coreId,
     coreBuildId: props.coreBuildId,
     romSha1: props.rom.sha1,
@@ -160,37 +174,89 @@ export function NetplayView(props: NetplayViewProps) {
     rttMs: lobbyRttMs,
     roomCode: lobbyRoomCode,
     peerId: lobbyPeerId,
+    peers: lobbyPeers,
+    roles: lobbyRoles,
+    isSpectator: lobbyIsSpectator,
+    host: lobbyHostPeerId,
   } = lobby
+
+  /**
+   * 房主换游戏：把本机 ROM 换过来（真正的字节替换在 App 里做）。
+   *
+   * 只在"房间要的指纹 ≠ 本机指纹"时才触发，避免死循环：
+   * 换完之后 props.rom.sha1 就等于 target.romSha1，effect 自然不再动。
+   */
+  const roomTargetSha1 = lobby.target?.romSha1
+  const onTargetChange = props.onTargetChange
+  useEffect(() => {
+    if (!roomTargetSha1 || roomTargetSha1 === props.rom.sha1) return
+    if (!onTargetChange) return
+    let cancelled = false
+    void onTargetChange(lobby.target as RoomTarget).then((ok) => {
+      if (!cancelled && !ok) {
+        setNotice('房主换成了另一份游戏，本机没有这份 ROM —— 请在下面选文件，或让房主换回来。')
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [lobby.target, onTargetChange, props.rom.sha1, roomTargetSha1])
 
   const startMatch = useCallback(async () => {
     if (!lobbyStart || !remotePeerId || starting) return
     setStarting(true)
     setError(undefined)
     try {
-      // 传输选择：
-      //   auto（默认）  先试 P2P（WebRTC），8 秒内连不上就自动降级到**中继**（走信令服务器转发），
-      //                 保证任何网络都能开局；中继带宽极小（约 3.6KB/s/人）。
-      //   broadcast    本机双标签（BroadcastChannel），无需网络
-      //   relay        直接中继（排查用）
+      /**
+       * 传输拓扑（观战是**星形**：所有人都连房主）。
+       *
+       *  - 玩家：连"另一个玩家" + 所有观众，合成一条 fanout 传输；
+       *  - 观众：只连房主（不占玩家带宽，也不需要和另一个玩家建链）；
+       *  - broadcast 模式：同一个房间频道本来就是全播，只需要一条。
+       *
+       * 传输选择：
+       *   auto（默认）  先试 P2P（WebRTC），8 秒内连不上就自动降级到**中继**（走信令服务器转发），
+       *                 保证任何网络都能开局；中继带宽极小（约 3.6KB/s/人）。
+       *   broadcast    本机多标签（BroadcastChannel），无需网络
+       *   relay        直接中继（排查用）
+       */
       const params = new URLSearchParams(globalThis.location?.search ?? '')
       const mode = params.get('transport') ?? 'auto'
-      let transport: Transport
-      let transportLabel: 'P2P' | '中继' | '本机' = 'P2P'
+      const spectator = lobbyIsSpectator
+      /**
+       * 用对象而不是 let 变量：label 会在 `connectPair` 的闭包里被改，
+       * TS 的控制流分析会把 let 收窄成"没被改过"，后面比较就报不可能的类型错误。
+       */
+      const label = { value: 'P2P' as 'P2P' | '中继' | '本机' }
 
-      if (mode === 'broadcast') {
-        transport = createBroadcastTransport({ channel: lobbyRoomCode, selfId: lobbyPeerId })
-        transportLabel = '本机'
-      } else if (mode === 'relay') {
-        transport = createRelayTransport({ channel: lobbyRelayChannel(remotePeerId), to: remotePeerId })
-        transportLabel = '中继'
-      } else {
+      const players = lobbyPeers.filter((item) => (lobbyRoles[item.peerId] ?? 'player') === 'player')
+      const spectators = lobbyPeers.filter((item) => lobbyRoles[item.peerId] === 'spectator')
+      const hostPeer = lobbyPeers.find(
+        (item) => item.peerId === lobbyHostPeerId && item.peerId !== lobbyPeerId,
+      )
+      /**
+       * 我需要和谁建链：
+       *   - 玩家：另一个玩家 + **所有观众**（观众是星形挂在房主身上，但受邀方也可能被观众建链？
+       *     不 —— 观众只连房主。所以只有房主需要连观众，受邀方只连房主/房主只连他）。
+       *   - 观众：只连房主。
+       */
+      const targets = spectator
+        ? [hostPeer].filter((item): item is NonNullable<typeof item> => Boolean(item))
+        : [...players.filter((item) => item.peerId !== lobbyPeerId), ...(lobbyIsHost ? spectators : [])]
+
+      const connectPair = async (peerId: string): Promise<Transport> => {
+        if (mode === 'relay') {
+          label.value = '中继'
+          return createRelayTransport({ channel: lobbyRelayChannel(peerId), to: peerId })
+        }
         // 构造与连接都要在 try 里：某些环境（浏览器策略、隐私插件、无 WebRTC 的内核）
         // 连 `new RTCPeerConnection(...)` 都会直接抛异常，此时也必须能降级到中继。
         let p2p: ReturnType<typeof createWebRtcTransport> | undefined
         try {
           p2p = createWebRtcTransport({
+            // 房主对所有连接都扮演 host（由房主发起 offer 更简单，也避免双 offer 冲突）
             role: lobbyIsHost ? 'host' : 'guest',
-            signaling: lobbySignalingChannel(remotePeerId),
+            signaling: lobbySignalingChannel(peerId),
             iceServers: parseIceServers(params.get('ice')),
             connectTimeoutMs: 8000,
             onQuality: (quality) => {
@@ -198,8 +264,8 @@ export function NetplayView(props: NetplayViewProps) {
             },
           })
           await p2p.connect()
-          transport = p2p
-          transportLabel = 'P2P'
+          label.value = 'P2P'
+          return p2p
         } catch (cause) {
           const diagnostic = p2p?.diagnostics
           p2p?.close()
@@ -212,14 +278,24 @@ export function NetplayView(props: NetplayViewProps) {
               noTurn ? '本地候选里没有 relay，说明当前没有 TURN 服务器，严格 NAT 或跨网段会失败。' : ''
             }已自动切换到中继模式。`,
           )
-          transport = createRelayTransport({
-            channel: lobbyRelayChannel(remotePeerId),
-            to: remotePeerId,
-          })
-          transportLabel = '中继'
+          label.value = '中继'
+          return createRelayTransport({ channel: lobbyRelayChannel(peerId), to: peerId })
         }
       }
 
+      let transport: Transport
+      if (mode === 'broadcast') {
+        transport = createBroadcastTransport({ channel: lobbyRoomCode, selfId: lobbyPeerId })
+        label.value = '本机'
+      } else {
+        const connected: Array<{ id: string; transport: Transport }> = []
+        for (const peer of targets)
+          connected.push({ id: peer.peerId, transport: await connectPair(peer.peerId) })
+        if (connected.length === 0) throw new Error('没找到对端（对方可能刚离开房间）')
+        transport = connected.length === 1 ? connected[0]!.transport : createFanoutTransport(connected)
+      }
+
+      // 观众也需要"玩家槽位"以决定哪个输入来自谁？不需要：观战端两个槽位都收。
       const audioRing = new AudioRingBuffer(48_000)
       const emulator = await loadEmulator({
         coreId: props.coreId,
@@ -236,10 +312,12 @@ export function NetplayView(props: NetplayViewProps) {
       const renderer = createRenderer(canvas)
 
       const keyboard = new KeyboardState(props.profile)
-      // 设置面板打开时不接管按键：否则改键时游戏也在响应，且 preventDefault 会让输入框收不到键
-      const detachKeyboard = attachKeyboard(keyboard, globalThis as unknown as never, {
-        enabled: () => !settingsOpenRef.current,
-      })
+      // 观众不接管键盘：既不该让游戏响应按键，也避免和"关掉页面"等快捷键抢事件
+      const detachKeyboard = spectator
+        ? () => {}
+        : attachKeyboard(keyboard, globalThis as unknown as never, {
+            enabled: () => !settingsOpenRef.current,
+          })
 
       // 中继模式比 P2P 多一跳：按 2×（客户端↔服务器 RTT）估算对端往返；
       // 服务端下发的是保守默认值，这里用实测值覆盖，否则会持续卡帧（实测卡顿 84%）。
@@ -247,7 +325,7 @@ export function NetplayView(props: NetplayViewProps) {
       // 中继比 P2P 多一跳，且服务端转发有调度抖动：在实测 RTT 之外再加 1 帧余量。
       // 否则延迟会正好落在临界点上（实测 RTT 17ms → 2 帧，卡顿率 4% 且频繁显示"等待对方输入"）。
       const initialDelay =
-        transportLabel === '中继'
+        label.value === '中继'
           ? Math.min(12, recommendInputDelay({ rttMs: Math.max(relayRtt, 60) }) + 1)
           : lobbyStart.inputDelay
 
@@ -257,9 +335,19 @@ export function NetplayView(props: NetplayViewProps) {
         localSlot: (lobbySlot ?? 0) as 0 | 1,
         players: lobbyStart.players,
         coreBuildId: props.coreBuildId,
-        inputDelay: initialDelay,
-        transportKind: transportLabel === '中继' ? 'relay' : 'p2p',
-        initialRttMs: transportLabel === '中继' ? relayRtt : 0,
+        inputDelay:
+          // 观众不参与协商：直接采用服务端下发的延迟，保证和玩家同一节奏
+          spectator ? lobbyStart.inputDelay : initialDelay,
+        transportKind: label.value === '中继' ? 'relay' : 'p2p',
+        initialRttMs: label.value === '中继' ? relayRtt : 0,
+        ...(spectator ? { role: 'spectator' as const } : {}),
+        /**
+         * 房主把受邀方的输入转发给观众（星形拓扑的唯一代价）。
+         *
+         * 直接用 transport.send：fanout 会发给所有成员，回声给受邀方本人无害
+         * （玩家侧会忽略自己的 slot）；观众不在时它也只是一次多余的本地发送。
+         */
+        ...(lobbyIsHost && !spectator ? { mirrorInput: (raw: string) => transport.send(raw) } : {}),
         readInput: () => {
           const [port0] = resolveInput({
             keyboard: keyboard.bits(),
@@ -288,7 +376,7 @@ export function NetplayView(props: NetplayViewProps) {
         keyboard,
         detachKeyboard,
         session,
-        transportLabel,
+        transportLabel: label.value,
         clock: new FrameClock({ fps: av.fps || 60, maxCatchUpFrames: 4 }),
         raf: undefined,
         lastHudAt: 0,
@@ -364,8 +452,12 @@ export function NetplayView(props: NetplayViewProps) {
     lobbySignalingChannel,
     lobbyRelayChannel,
     lobbyRttMs,
-    lobbyRoomCode,
+    lobbyHostPeerId,
+    lobbyIsSpectator,
     lobbyPeerId,
+    lobbyPeers,
+    lobbyRoles,
+    lobbyRoomCode,
     props.coreBuildId,
     props.coreId,
     props.profile,
@@ -405,7 +497,29 @@ export function NetplayView(props: NetplayViewProps) {
     }
   }, [])
 
-  if (!lobby.start) return <Lobby lobby={lobby} onBack={props.onExit} romName={props.rom.name} />
+  if (!lobby.start) {
+    return (
+      <Lobby
+        lobby={lobby}
+        onBack={props.onExit}
+        romName={props.rom.name}
+        romSha1={props.rom.sha1}
+        library={props.library ?? []}
+        onPickTarget={(target) => {
+          // 房主换游戏：本机也要跟着换（受邀方切换由上面的 effect 负责）
+          void props.onTargetChange?.(target)
+        }}
+        {...(props.onPickRomFile
+          ? {
+              onPickFile: (file: File) => {
+                const expected = lobby.target?.romSha1 ?? props.rom.sha1
+                void props.onPickRomFile?.(file, expected)
+              },
+            }
+          : {})}
+      />
+    )
+  }
 
   // 正式版只显示"能不能玩"（同步正常 / 不同步 / 连接中）；帧号、卡顿率、RTT、
   // 传输类型这些是排障用的，收进开发版。
@@ -416,13 +530,15 @@ export function NetplayView(props: NetplayViewProps) {
   const graceLeftMs = peerLostAt === null ? 0 : Math.max(0, PEER_GRACE_MS - (now - peerLostAt))
   const graceExpired = peerLostAt !== null && graceLeftMs === 0
 
-  const statusText = graceExpired
+  const sessionText = graceExpired
     ? '对方已断开 · 对局结束'
     : peerLostAt !== null
       ? `对方断线了 · 等待重连 ${Math.ceil(graceLeftMs / 1000)}s`
       : live
         ? describeSession({ ...live, resends: 0, hashesSent: 0, hashesReceived: 0 })
         : '正在连接…'
+  // 观众要明确知道自己看到的是"别人在打"：混进一句"同步正常"会让人以为是自己在打
+  const statusText = props.spectator ? `观战中 · ${sessionText}` : sessionText
 
   return (
     <div className="stage" data-testid="netplay-view" ref={stageRef}>
@@ -430,7 +546,7 @@ export function NetplayView(props: NetplayViewProps) {
         <div className="stage-title">
           <span className={`status-dot ${live && live.desyncs === 0 ? 'on' : ''}`} aria-hidden="true" />
           <strong>{props.rom.name}</strong>
-          <span className="chip chip-quiet">联机</span>
+          <span className="chip chip-quiet">{props.spectator ? '观战' : '联机'}</span>
         </div>
         <div className="stage-actions">
           <FullscreenToggle getTarget={() => stageRef.current} shortcut={!props.settingsOpen} />
@@ -468,9 +584,11 @@ export function NetplayView(props: NetplayViewProps) {
         </div>
       </div>
 
-      <div className="stage-hint stage-sync-hint" data-testid="key-hints">
-        <KeyHints profile={props.profile} />
-      </div>
+      {!props.spectator && (
+        <div className="stage-hint stage-sync-hint" data-testid="key-hints">
+          <KeyHints profile={props.profile} />
+        </div>
+      )}
 
       <div className="stage-bar stage-bar-bottom stage-sync" data-testid="netplay-sync">
         <span className={live && live.desyncs === 0 ? 'sync-ok' : 'sync-bad'}>{statusText}</span>

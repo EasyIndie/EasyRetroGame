@@ -8,6 +8,8 @@ import {
   PROTOCOL_VERSION,
   type PeerSummary,
   type RoomMessage,
+  type PeerRole,
+  type RoomTarget,
   type ServerMessage,
   type SignalPayload,
   type Slot,
@@ -31,8 +33,18 @@ export interface SignalingEvents {
 
 export interface SignalingClient {
   readonly peerId: string
-  join(options: { room: string; peer: PeerSummary; create: boolean }): void
+  join(options: {
+    room: string
+    peer: PeerSummary
+    create: boolean
+    /** 建房时房主要玩的游戏（服务端据此生成房间目标） */
+    target?: RoomTarget
+    /** 以观众身份加入：不占玩家位、不影响开局判定 */
+    role?: PeerRole
+  }): void
   setReady(ready: boolean): void
+  /** 换游戏（房主）或声明"我的 ROM 换成了这一份"（受邀方） */
+  pick(target: RoomTarget): void
   sendSignal(to: string, payload: SignalPayload): void
   sendRelay(to: string, payload: string): void
   sendPing(): void
@@ -56,7 +68,31 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
   let socket: WebSocket | null = null
   let room: RoomMessage | null = null
   let slot: Slot | null = null
-  let pendingHello: { room: string; peer: PeerSummary; create: boolean } | null = null
+  type HelloOptions = {
+    room: string
+    peer: PeerSummary
+    create: boolean
+    target?: RoomTarget
+    role?: PeerRole
+  }
+  let pendingHello: HelloOptions | null = null
+
+  /**
+   * 组装 hello。
+   *
+   * 必须是**同一个**构造函数：socket 常常在 `join()` 之后才连上，
+   * 那时会走"连上后补发 pendingHello"的路径。早期这条路径手写了一遍消息体，
+   * 结果 target/role 只在不补发的那条路上存在 —— 观众于是被服务端当成玩家拒掉。
+   */
+  const buildHello = (options: HelloOptions, id: string) => ({
+    t: 'hello' as const,
+    v: PROTOCOL_VERSION,
+    room: options.room,
+    peer: { ...options.peer, peerId: id },
+    create: options.create,
+    ...(options.target ? { target: options.target } : {}),
+    ...(options.role ? { role: options.role } : {}),
+  })
   let retries = 0
   let closedByUser = false
 
@@ -108,17 +144,7 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
     socket.onopen = () => {
       retries = 0
       events.onOpen?.()
-      if (pendingHello) {
-        socket?.send(
-          encode({
-            t: 'hello',
-            v: PROTOCOL_VERSION,
-            room: pendingHello.room,
-            peer: { ...pendingHello.peer, peerId },
-            create: pendingHello.create,
-          }),
-        )
-      }
+      if (pendingHello) socket?.send(encode(buildHello(pendingHello, peerId)))
     }
 
     socket.onmessage = (event) => {
@@ -155,16 +181,11 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
     },
     join(options) {
       pendingHello = options
+      if (socket?.readyState === WebSocket.OPEN) socket.send(encode(buildHello(options, peerId)))
+    },
+    pick(target) {
       if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(
-          encode({
-            t: 'hello',
-            v: PROTOCOL_VERSION,
-            room: options.room,
-            peer: { ...options.peer, peerId },
-            create: options.create,
-          }),
-        )
+        socket.send(encode({ t: 'pick', v: PROTOCOL_VERSION, target }))
       }
     },
     setReady(ready) {

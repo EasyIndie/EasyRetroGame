@@ -36,8 +36,20 @@ export interface NetplaySessionOptions {
   initialRttMs?: number
   /** 初始输入延迟（帧）；不传则用默认值 */
   inputDelay?: number
-  /** 本地采样输入（返回当前按键位掩码） */
-  readInput(): number
+  /** 本地采样输入（返回当前按键位掩码）。观战者可以不传。 */
+  readInput?(): number
+  /**
+   * 观战者：不采样本地输入，只消费两个玩家的输入。
+   * 观战者必须跑同一份内核 + 同一份 ROM，才能和玩家逐帧一致（我们是锁步，不是视频流）。
+   */
+  role?: 'player' | 'spectator'
+  /**
+   * 每收到一条输入包就把它原样交给这里（房主用它把受邀方输入转发给观众）。
+   *
+   * 为什么放在会话层：转发的时机和"是否已经处理过"跟锁步强相关，
+   * 放到传输层就无法保证"收到即转发"，容易出现观众卡几帧。
+   */
+  mirrorInput?(raw: string): void
   onDesync?(info: { frame: number; localHash: string; remoteHash: string }): void
   onRemoteBye?(reason: string): void
 }
@@ -80,6 +92,8 @@ export class NetplaySession {
   private rttMs = 0
   private lastPingAt = 0
   private readonly isHost: boolean
+  private readonly role: 'player' | 'spectator'
+  private readonly mirrorInput?: NetplaySessionOptions['mirrorInput']
   /** RTT 采样（取中位数抗抖动） */
   private readonly rttSamples: number[] = []
   private lastDelayAdjustAt = 0
@@ -90,8 +104,11 @@ export class NetplaySession {
     this.hashInterval = options.hashInterval ?? 60
     this.onDesync = options.onDesync
     this.onRemoteBye = options.onRemoteBye
-    this.readInput = options.readInput
+    // 观战者没有本地输入：给一个恒 0 的默认值，免得调用方到处判空
+    this.readInput = options.readInput ?? (() => 0)
     this.isHost = options.isHost ?? options.localSlot === 0
+    this.role = options.role ?? 'player'
+    this.mirrorInput = options.mirrorInput
     this.rttMs = options.initialRttMs ?? 0
 
     // 初始延迟：优先用调用方给的值（已按实测 RTT/传输方式算过），否则按保守值起步
@@ -104,6 +121,7 @@ export class NetplaySession {
       localSlot: options.localSlot,
       players: options.players,
       inputDelay,
+      spectator: this.role === 'spectator',
       send: (packet) => {
         const message: InputMessage = {
           t: 'input',
@@ -130,6 +148,8 @@ export class NetplaySession {
 
     switch (message.t) {
       case 'input':
+        // 先把原始包转给观众：转发不能等本地处理完（否则观众的输入总是晚一步）
+        this.mirrorInput?.(raw)
         this.engine.receiveInput(message)
         return
       case 'hash': {
@@ -172,9 +192,13 @@ export class NetplaySession {
 
   private paused = false
 
-  /** 本地暂停/恢复（会通知对端） */
+  /** 本地暂停/恢复（会通知对端）。观战者的暂停只是本地停看，不打扰玩家。 */
   setPaused(paused: boolean): void {
     if (this.paused === paused) return
+    if (this.role === 'spectator') {
+      this.paused = paused
+      return
+    }
     this.paused = paused
     this.transport.send(
       encode({
@@ -231,7 +255,8 @@ export class NetplaySession {
   pump(): boolean {
     if (this.disposed || this.paused) return false
 
-    this.engine.sampleLocalInput(this.readInput())
+    // 观战者不采样输入（引擎也忽略），但仍然要推进 —— 它要显示和玩家同一帧的画面
+    if (this.role === 'player') this.engine.sampleLocalInput(this.readInput())
     const step = this.engine.tryAdvance()
     if (!step) {
       this.pushTick(false)

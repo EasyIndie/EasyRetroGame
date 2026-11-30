@@ -38,6 +38,7 @@ const baseState = () => ({
   slot: null,
   slots: {},
   isHost: false,
+  host: '',
   peers: [],
   message: undefined,
   inviteUrl: '',
@@ -46,6 +47,9 @@ const baseState = () => ({
   selfReady: false,
   peerReady: false,
   start: undefined,
+  target: undefined,
+  roles: {},
+  isSpectator: false,
 })
 
 const room = (overrides: Partial<RoomMessage>): RoomMessage => ({
@@ -86,6 +90,31 @@ describe('applyRoom', () => {
     expect(next.inviteUrl).toContain('room=ABC123')
     expect(next.inviteUrl).toContain(`rom=${'a'.repeat(40)}`)
     expect(next.inviteUrl).toContain('name=contra.nes')
+  })
+
+  it('房间目标游戏：以服务端快照为准，邀请链接/二维码跟着换（否则后来扫码的人拿到过期指纹）', () => {
+    const next = applyRoom(
+      baseState(),
+      room({
+        target: { romSha1: 'b'.repeat(40), romName: 'DABG', gameId: 'dabg' },
+      }),
+      invite,
+    )
+    expect(next.target?.romSha1).toBe('b'.repeat(40))
+    expect(next.inviteUrl).toContain(`rom=${'b'.repeat(40)}`)
+    expect(next.inviteUrl).toContain('game=dabg')
+    // 链接里的名字也要跟着换，不然对方看到的还是旧游戏名
+    expect(next.inviteUrl).toContain('name=DABG')
+  })
+
+  it('服务端没给目标时保留上一份（旧服务端/字段缺失不该把目标清空）', () => {
+    const withTarget = applyRoom(
+      baseState(),
+      room({ target: { romSha1: 'c'.repeat(40), romName: 'X' } }),
+      invite,
+    )
+    const next = applyRoom(withTarget, room({}), invite)
+    expect(next.target?.romSha1).toBe('c'.repeat(40))
   })
 
   it('受邀方不是房主', () => {

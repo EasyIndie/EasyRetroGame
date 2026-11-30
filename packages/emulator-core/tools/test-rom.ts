@@ -8,6 +8,9 @@
  * 程序行为（每帧一次）：等两个 vblank → forced blank 下把 RAM 里的颜色值写入 $3F00
  * → 恢复渲染 → 主循环每帧 +1 颜色。因此帧帧画面不同，可检出丢帧/重复帧。
  * 注意：渲染开启时写 $2006/$2007 会被 PPU 忽略（表现像"模拟器卡死"）。
+ *
+ * `battery: true` 时额外声明电池存档（iNES flags6 bit 1），并让程序每帧 `INC $6000`：
+ * 这样"从内核侧读出来的 SRAM"与"程序真的写过"可以对照，避免测试只验证了一个空缓冲区。
  */
 
 const PRG_BASE = 0x8000
@@ -20,8 +23,21 @@ export interface TestRom {
   rom: Uint8Array
 }
 
+export interface TestRomOptions {
+  /**
+   * 生成"带电池存档"的变体：mapper 1（MMC1）+ flags6 bit 1。
+   *
+   * 为什么不用 NROM：QuickNES 只在对 SRAM 有分页需求的 mapper 里 `enable_sram()`，
+   * NROM 的 $6000-$7FFF 根本不映射 —— 会让"写存档"变成静默丢弃，
+   * 于是测出来的只是"能读写一块死缓冲区"，而不是"能读写内核的活动内存"。
+   * MMC1 常开 SRAM（也是塞尔达/银河战士这类真实电池游戏用的板子），正好覆盖真实路径。
+   */
+  battery?: boolean
+}
+
 /** 生成 ROM 字节（同样的输入永远得到同样的字节）。 */
-export function buildTestRom(): Uint8Array {
+export function buildTestRom(options: TestRomOptions = {}): Uint8Array {
+  const battery = options.battery === true
   const code: number[] = []
   const labels = new Map<string, number>()
   const fixups: Array<{ kind: 'abs' | 'rel'; at: number; name: string }> = []
@@ -63,6 +79,7 @@ export function buildTestRom(): Uint8Array {
   db(0x8d, 0x06, 0x20) // STA $2006
   db(0xa5, 0x00) // LDA $00
   db(0x8d, 0x07, 0x20) // STA $2007
+  if (battery) db(0xee, 0x00, 0x60) // INC $6000（电池存档第 0 字节，用于验证 SRAM 可读写）
   db(0xa9, 0x0a) // LDA #$0A
   db(0x8d, 0x01, 0x20) // STA $2001 (恢复渲染)
 
@@ -115,7 +132,8 @@ export function buildTestRom(): Uint8Array {
   header.set([0x4e, 0x45, 0x53, 0x1a], 0) // "NES\x1a"
   header[4] = 1 // 1 × 16KB PRG
   header[5] = 1 // 1 × 8KB CHR
-  header[6] = 0x00 // mapper 0 / 水平镜像 / 无 trainer
+  // 电池变体：mapper 低 4 位 = 1（MMC1）+ bit1 = 电池；普通变体：mapper 0、无电池
+  header[6] = battery ? 0x12 : 0x00
   header[7] = 0x00 // NES 1.0
 
   const rom = new Uint8Array(header.byteLength + prg.byteLength + chr.byteLength)

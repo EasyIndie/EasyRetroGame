@@ -19,6 +19,13 @@ export const MAX_INPUT_DELAY = 12
 export interface LockstepOptions {
   localSlot: Slot
   players: 1 | 2
+  /**
+   * 观战者：不产生输入，只消费两个玩家发来的输入。
+   *
+   * 观战者必须**逐帧**跑同一份内核，否则画面会和玩家跑偏（我们是锁步，不是视频流）。
+   * 因此它需要两个槽位的输入都到齐才推进 —— 这正是"和玩家同一帧"的定义。
+   */
+  spectator?: boolean
   /** 输入延迟（帧）：本地输入要等这么多帧才生效，用来覆盖单程网络延迟 */
   inputDelay: number
   startFrame?: number
@@ -58,6 +65,9 @@ export class LockstepEngine {
 
   private nextFrame: number
   private readonly ownInputs = new Map<number, number>()
+  /** 观战者模式：按槽位分开存两个玩家的输入（玩家模式只用其中一个） */
+  private readonly spectatorInputs: [Map<number, number>, Map<number, number>] = [new Map(), new Map()]
+  readonly spectator: boolean
   /**
    * 下一个"尚未采样"的帧号。
    *
@@ -92,6 +102,7 @@ export class LockstepEngine {
     }
     this.localSlot = options.localSlot
     this.players = options.players
+    this.spectator = options.spectator === true
     this.inputDelay = options.inputDelay
     this.nextFrame = options.startFrame ?? 0
     this.redundancy = options.redundancy ?? 3
@@ -106,7 +117,8 @@ export class LockstepEngine {
       oneWayFrames: Math.ceil(options.inputDelay / 2),
       resends: 0,
     }
-    this.prefill()
+    // 观战者没有"自己的输入"要预填，也不需要广播（起跑对齐由两个玩家的包自然完成）
+    if (!this.spectator) this.prefill()
   }
 
   /**
@@ -127,6 +139,9 @@ export class LockstepEngine {
 
   /** 当前是否在等待对端输入（UI 用来显示"等待对方…"） */
   get waiting(): boolean {
+    if (this.spectator) {
+      return !this.spectatorInputs[0].has(this.nextFrame) || !this.spectatorInputs[1].has(this.nextFrame)
+    }
     return this.players === 2 && !this.remoteInputs.has(this.nextFrame)
   }
 
@@ -154,6 +169,8 @@ export class LockstepEngine {
    * 输入会被排到 `nextFrame + inputDelay` 生效，并立刻广播。
    */
   sampleLocalInput(bits: number): void {
+    // 观战者没有自己的输入：不采样、也不发送（发送只会让玩家端多收一份无主输入）
+    if (this.spectator) return
     this.currentBits = bits >>> 0
     const target = this.nextFrame + this.inputDelay
     // 已经预取到 target 及以后：说明本轮没有新帧要采样（重复调用），直接返回。
@@ -175,6 +192,18 @@ export class LockstepEngine {
 
   /** 收到对端输入包（已解码）。冗余帧会被逐条吸收，过期帧忽略。 */
   receiveInput(packet: { frame: number; slot: Slot; samples: Array<[number, number]> }): void {
+    if (this.spectator) {
+      // 观战者收两个人的输入：**不能**按 localSlot 丢掉任何一方
+      const target = this.spectatorInputs[packet.slot]
+      for (const [frame, bits] of packet.samples) {
+        if (frame < this.nextFrame) {
+          this.stats.stalePackets += 1
+          continue
+        }
+        if (!target.has(frame)) target.set(frame, bits >>> 0)
+      }
+      return
+    }
     if (packet.slot === this.localSlot) return // 自己的回声，忽略
     for (const [frame, bits] of packet.samples) {
       if (frame < this.nextFrame) {
@@ -186,6 +215,7 @@ export class LockstepEngine {
   }
 
   private hasAllInputs(frame: number): boolean {
+    if (this.spectator) return this.spectatorInputs[0].has(frame) && this.spectatorInputs[1].has(frame)
     if (!this.ownInputs.has(frame)) return false
     if (this.players === 1) return true
     return this.remoteInputs.has(frame)
@@ -197,6 +227,24 @@ export class LockstepEngine {
    */
   tryAdvance(): FrameInputs | null {
     const frame = this.nextFrame
+    if (this.spectator) {
+      if (!this.hasAllInputs(frame)) {
+        this.stallStreak += 1
+        this.stats.stallTicks += 1
+        this.stats.maxStallMs = Math.max(this.stats.maxStallMs, (this.stallStreak * 1000) / 60)
+        return null
+      }
+      this.stallStreak = 0
+      const bits: [number, number] = [
+        this.spectatorInputs[0].get(frame) ?? 0,
+        this.spectatorInputs[1].get(frame) ?? 0,
+      ]
+      this.spectatorInputs[0].delete(frame)
+      this.spectatorInputs[1].delete(frame)
+      this.nextFrame = frame + 1
+      this.stats.simulatedFrames += 1
+      return { frame, bits }
+    }
     // 一次 tick 内可能连续推进多帧（例如起跑预填后一次补齐）。此时中间帧的本地输入
     // 没被单独采样过，若直接判定"缺输入"就会永久卡死 —— 这里用最近一次采样值补位。
     // 真实设备上每个模拟帧都会读取一次键盘状态，所以补位与真实行为一致。

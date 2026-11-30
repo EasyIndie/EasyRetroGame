@@ -314,3 +314,83 @@ describe('lockstep · 连发（autofire）在联机下也生效', () => {
     }
   })
 })
+
+describe('观战者（spectator）', () => {
+  it('不产生输入，只按两个玩家的输入逐帧推进', () => {
+    const spectator = new LockstepEngine({
+      localSlot: 0,
+      players: 2,
+      inputDelay: 2,
+      spectator: true,
+      send: () => {},
+    })
+    // 一个真玩家 + 一个观测端：玩家的输入包，观战者必须两边都收
+    spectator.receiveInput({
+      frame: 0,
+      slot: 0,
+      samples: [
+        [0, 0x01],
+        [1, 0x02],
+      ],
+    })
+    spectator.receiveInput({
+      frame: 0,
+      slot: 1,
+      samples: [
+        [0, 0x10],
+        [1, 0x20],
+      ],
+    })
+
+    // 每个 tick 最多推一帧（与玩家侧一致）
+    const first = spectator.tryAdvance()
+    expect(first?.frame).toBe(0)
+    expect(first?.bits).toEqual([0x01, 0x10])
+    const second = spectator.tryAdvance()
+    expect(second?.bits).toEqual([0x02, 0x20])
+  })
+
+  it('缺任一玩家的输入就停下等（不能靠猜，猜了就与玩家画面跑偏）', () => {
+    const spectator = new LockstepEngine({
+      localSlot: 0,
+      players: 2,
+      inputDelay: 2,
+      spectator: true,
+      send: () => {},
+    })
+    spectator.receiveInput({ frame: 0, slot: 0, samples: [[0, 0x01]] })
+    expect(spectator.tryAdvance()).toBeNull()
+    expect(spectator.waiting).toBe(true)
+    spectator.receiveInput({ frame: 0, slot: 1, samples: [[0, 0x02]] })
+    expect(spectator.waiting).toBe(false) // 齐了：可以推
+    expect(spectator.tryAdvance()?.bits).toEqual([0x01, 0x02])
+    expect(spectator.waiting).toBe(true) // 推完就看下一帧，当然还没到
+  })
+
+  it('绝不发送自己的输入包（观战不占用带宽预算）', () => {
+    const sent: unknown[] = []
+    const spectator = new LockstepEngine({
+      localSlot: 0,
+      players: 2,
+      inputDelay: 2,
+      spectator: true,
+      send: (packet) => sent.push(packet),
+    })
+    spectator.sampleLocalInput(0xff)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('slot 0 的输入不会被当成"自己的回声"丢掉（观战者两个槽位都要）', () => {
+    const spectator = new LockstepEngine({
+      localSlot: 0,
+      players: 2,
+      inputDelay: 2,
+      spectator: true,
+      send: () => {},
+    })
+    // localSlot=0，但 slot 0 的包来自玩家，绝不能忽略
+    spectator.receiveInput({ frame: 0, slot: 0, samples: [[0, 0x80]] })
+    spectator.receiveInput({ frame: 0, slot: 1, samples: [[0, 0x00]] })
+    expect(spectator.tryAdvance()?.bits).toEqual([0x80, 0x00])
+  })
+})

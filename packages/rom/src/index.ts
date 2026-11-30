@@ -7,6 +7,7 @@
  */
 export * from './fingerprint.ts'
 export * from './store.ts'
+export * from './saves.ts'
 
 export const SUPPORTED_MAPPERS = [0, 1, 2, 3, 4, 7, 23] as const
 
