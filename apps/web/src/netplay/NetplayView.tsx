@@ -19,7 +19,13 @@ import {
 } from '@erg/input'
 import type { RoomTarget, Transport } from '@erg/protocol'
 import type { StoredRomMeta } from '@erg/rom'
-import { NetplaySession, describeSession, recommendInputDelay } from '@erg/netplay'
+import {
+  NetplaySession,
+  createRomReceiver,
+  createRomSender,
+  describeSession,
+  recommendInputDelay,
+} from '@erg/netplay'
 import { createRelayTransport, createWebRtcTransport, parseIceServers } from '@erg/transport-webrtc'
 import { createBroadcastTransport } from '@erg/transport-broadcast'
 import { createFanoutTransport } from './fanout.ts'
@@ -37,7 +43,8 @@ import { useLobby } from './useLobby.ts'
 export interface NetplayViewProps {
   coreId: string
   coreBuildId: string
-  rom: { name: string; sha1: string; bytes: Uint8Array }
+  /** null = 受邀方还没有 ROM（等房主直传） */
+  rom: { name: string; sha1: string; bytes: Uint8Array } | null
   displayName: string
   profile: InputProfile
   turboHz: number
@@ -51,6 +58,10 @@ export interface NetplayViewProps {
   onTargetChange?(target: RoomTarget): Promise<boolean>
   /** 大厅里用户自己挑了文件（本机没有房主要求的 ROM 时） */
   onPickRomFile?(file: File, expectedSha1: string): Promise<boolean>
+  /** 收到房主直传的 ROM（内存态：上层不要落盘） */
+  onRomReceived?(rom: { name: string; sha1: string; bytes: Uint8Array }): void
+  /** 用户自己提供文件成功后，交给上层当作当前 ROM */
+  onRomUploaded?(meta: { name: string; sha1: string }, bytes: Uint8Array): void
   /** 以观众身份加入（只看不打：不占玩家位、不参与开局判定） */
   spectator?: boolean
   /** 设置面板是否打开（打开时要暂停接管按键，否则改键会被游戏吃掉） */
@@ -81,8 +92,8 @@ export function NetplayView(props: NetplayViewProps) {
     ...(props.spectator ? { spectator: true } : {}),
     coreId: props.coreId,
     coreBuildId: props.coreBuildId,
-    romSha1: props.rom.sha1,
-    romName: props.rom.name,
+    romSha1: props.rom?.sha1 ?? '',
+    ...(props.rom?.name ? { romName: props.rom.name } : {}),
     displayName: props.displayName,
     ...(props.initialRoom ? { initialRoom: props.initialRoom } : {}),
   })
@@ -136,6 +147,21 @@ export function NetplayView(props: NetplayViewProps) {
   const peerLostAt = lobby.peerLostAt ?? sessionByeAt
   /** 宽限倒计时用的"现在"：每 500ms 走一格（只在掉线时才转） */
   const [now, setNow] = useState(() => Date.now())
+  /**
+   * ROM 直传的 UI 状态机（ADR 0003 第五次决议的护栏都落在这里）：
+   * idle → waiting(等对方接受) → sending/receiving → done | error
+   */
+  const [handoff, setHandoff] = useState<
+    | { phase: 'idle' }
+    | { phase: 'connecting' }
+    | { phase: 'waiting' }
+    | { phase: 'sending'; done: number; total: number }
+    | { phase: 'receiving'; done: number; total: number }
+    | { phase: 'done' }
+    | { phase: 'error'; message: string }
+  >({ phase: 'idle' })
+  /** 收到但对不上目标指纹时也要能看见原因 */
+  const handoffCleanup = useRef<(() => void) | undefined>(undefined)
 
   useEffect(() => {
     if (peerLostAt === null) return
@@ -178,6 +204,124 @@ export function NetplayView(props: NetplayViewProps) {
   } = lobby
 
   /**
+   * 建一条到指定对端的传输（P2P 优先，失败降级中继）。
+   *
+   * ⚠️ ROM 直传**不允许**走中继（中继经我们的服务器转发 → 违反 ADR 0003 G1），
+   * 所以直传调用时传 `allowRelay: false`：连不上就直接失败，UI 说明原因。
+   */
+  const createPairTransport = useCallback(
+    async (peerId: string, label: { value: 'P2P' | '中继' | '本机' }): Promise<Transport> => {
+      const params = new URLSearchParams(globalThis.location?.search ?? '')
+      const mode = params.get('transport') ?? 'auto'
+      if (mode === 'broadcast') {
+        label.value = '本机'
+        return createBroadcastTransport({ channel: lobbyRoomCode, selfId: lobbyPeerId })
+      }
+      if (mode === 'relay') {
+        label.value = '中继'
+        return createRelayTransport({ channel: lobbyRelayChannel(peerId), to: peerId })
+      }
+      let p2p: ReturnType<typeof createWebRtcTransport> | undefined
+      try {
+        p2p = createWebRtcTransport({
+          role: lobbyIsHost ? 'host' : 'guest',
+          signaling: lobbySignalingChannel(peerId),
+          iceServers: parseIceServers(params.get('ice')),
+          connectTimeoutMs: 8000,
+          onQuality: (quality) => {
+            runtime.current.rttMs = quality.rttMs
+          },
+        })
+        await p2p.connect()
+        label.value = 'P2P'
+        return p2p
+      } catch (cause) {
+        p2p?.close()
+        label.value = '中继'
+        throw cause
+      }
+    },
+    [lobbyIsHost, lobbyPeerId, lobbyRelayChannel, lobbyRoomCode, lobbySignalingChannel],
+  )
+
+  /**
+   * ROM 直传：**只走 P2P**（中继会让服务器碰到 ROM 字节）。
+   * 失败时明确告诉用户"这是网络限制，不是文件坏了"。
+   */
+  const localRom = props.rom
+  const onRomReceived = props.onRomReceived
+  const startHandoff = useCallback(
+    async (role: 'sender' | 'receiver') => {
+      if (!remotePeerId) return
+      setHandoff({ phase: 'connecting' })
+      const params = new URLSearchParams(globalThis.location?.search ?? '')
+      const mode = params.get('transport') ?? 'auto'
+      if (mode === 'relay') {
+        setHandoff({
+          phase: 'error',
+          message: '当前是强制中继模式：ROM 直传不经过服务器，请改用 P2P 或让对端自备文件。',
+        })
+        return
+      }
+      try {
+        const label = { value: 'P2P' as 'P2P' | '中继' | '本机' }
+        const transport = await createPairTransport(remotePeerId, label)
+        if (label.value === '中继') {
+          transport.close()
+          setHandoff({
+            phase: 'error',
+            message: 'P2P 没连上（只能走中继）：ROM 直传不经服务器，请换网络或让对端自备文件。',
+          })
+          return
+        }
+        handoffCleanup.current?.()
+        if (role === 'sender' && localRom) {
+          setHandoff({ phase: 'waiting' })
+          const sender = createRomSender({
+            transport,
+            rom: { name: localRom.name, sha1: localRom.sha1, bytes: localRom.bytes },
+            onProgress: (done, total) => setHandoff({ phase: 'sending', done, total }),
+            onSettled: (result) => {
+              if (result === 'already-have') setHandoff({ phase: 'done' })
+            },
+            onError: (message) => setHandoff({ phase: 'error', message }),
+          })
+          handoffCleanup.current = () => {
+            sender.dispose()
+            transport.close()
+          }
+          return
+        }
+        const receiver = createRomReceiver({
+          transport,
+          hasRom: () => false,
+          onProgress: (done, total) => setHandoff({ phase: 'receiving', done, total }),
+          onReceived: (payload) => {
+            setHandoff({ phase: 'done' })
+            onRomReceived?.(payload)
+          },
+          onError: (message) => setHandoff({ phase: 'error', message }),
+        })
+        handoffCleanup.current = () => {
+          receiver.dispose()
+          transport.close()
+        }
+        setHandoff({ phase: 'receiving', done: 0, total: 1 })
+      } catch (cause) {
+        setHandoff({
+          phase: 'error',
+          message: cause instanceof Error ? cause.message : String(cause),
+        })
+      }
+    },
+    [createPairTransport, localRom, onRomReceived, remotePeerId],
+  )
+
+  useEffect(() => {
+    return () => handoffCleanup.current?.()
+  }, [])
+
+  /**
    * 房主换游戏：把本机 ROM 换过来（真正的字节替换在 App 里做）。
    *
    * 只在"房间要的指纹 ≠ 本机指纹"时才触发，避免死循环：
@@ -186,7 +330,8 @@ export function NetplayView(props: NetplayViewProps) {
   const roomTargetSha1 = lobby.target?.romSha1
   const onTargetChange = props.onTargetChange
   useEffect(() => {
-    if (!roomTargetSha1 || roomTargetSha1 === props.rom.sha1) return
+    if (!roomTargetSha1 || !props.rom) return
+    if (roomTargetSha1 === props.rom.sha1) return
     if (!onTargetChange) return
     let cancelled = false
     void onTargetChange(lobby.target as RoomTarget).then((ok) => {
@@ -197,10 +342,15 @@ export function NetplayView(props: NetplayViewProps) {
     return () => {
       cancelled = true
     }
-  }, [lobby.target, onTargetChange, props.rom.sha1, roomTargetSha1])
+  }, [lobby.target, onTargetChange, props.rom, roomTargetSha1])
 
   const startMatch = useCallback(async () => {
     if (!lobbyStart || !remotePeerId || starting) return
+    // 受邀方还没拿到 ROM（房主直传未完成）时不能开局：内核无从加载
+    if (!props.rom) {
+      setNotice('还没有 ROM：等房主发送，或自己选一个文件。')
+      return
+    }
     setStarting(true)
     setError(undefined)
     try {
@@ -458,7 +608,7 @@ export function NetplayView(props: NetplayViewProps) {
     props.coreBuildId,
     props.coreId,
     props.profile,
-    props.rom.bytes,
+    props.rom,
     remotePeerId,
     starting,
   ])
@@ -499,8 +649,9 @@ export function NetplayView(props: NetplayViewProps) {
       <Lobby
         lobby={lobby}
         onBack={props.onExit}
-        romName={props.rom.name}
-        romSha1={props.rom.sha1}
+        {...(props.rom ? { romName: props.rom.name, romSha1: props.rom.sha1 } : {})}
+        handoff={handoff}
+        onStartHandoff={(role: 'sender' | 'receiver') => void startHandoff(role)}
         library={props.library ?? []}
         onPickTarget={(target) => {
           // 房主换游戏：本机也要跟着换（受邀方切换由上面的 effect 负责）
@@ -509,7 +660,7 @@ export function NetplayView(props: NetplayViewProps) {
         {...(props.onPickRomFile
           ? {
               onPickFile: (file: File) => {
-                const expected = lobby.target?.romSha1 ?? props.rom.sha1
+                const expected = lobby.target?.romSha1 ?? props.rom?.sha1 ?? ''
                 void props.onPickRomFile?.(file, expected)
               },
             }
@@ -542,7 +693,7 @@ export function NetplayView(props: NetplayViewProps) {
       <div className="stage-bar stage-bar-top">
         <div className="stage-title">
           <span className={`status-dot ${live && live.desyncs === 0 ? 'on' : ''}`} aria-hidden="true" />
-          <strong>{props.rom.name}</strong>
+          <strong>{props.rom?.name ?? '对局'}</strong>
           <span className="chip chip-quiet">{props.spectator ? '观战' : '联机'}</span>
         </div>
         <div className="stage-actions">

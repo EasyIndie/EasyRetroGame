@@ -19,6 +19,13 @@ export interface JoinRoomProps {
   error: string | null
   onPick(file: File): void
   onPickStored(meta: StoredRomMeta): void
+  /**
+   * 本机没有这份 ROM：进入大厅等房主直传。
+   *
+   * 注意这与"下载 ROM"不同：传输只发生在两台设备之间（WebRTC），
+   * 服务器不参与，接收方只放在内存里（ADR 0003 第五次决议）。
+   */
+  onRequestFromHost(): void
 
   onBack(): void
 }
@@ -76,6 +83,24 @@ export function JoinRoom(props: JoinRoomProps) {
           </p>
         ) : (
           <>
+            {/* 最短路径放最前：本机没有这份文件时，让房主直接发过来 */}
+            <section className="choice-block" data-testid="join-handoff">
+              <h3>让房主发给我（推荐）</h3>
+              <p className="note">
+                两台设备直接传（P2P），不经过我们的服务器；文件只在内存里，退出即丢。 中继模式下不可用 ——
+                那时请自己准备文件。
+              </p>
+              <button
+                type="button"
+                className="btn-go"
+                onClick={props.onRequestFromHost}
+                disabled={props.busy}
+                data-testid="join-request-rom"
+              >
+                进入大厅，等房主发送
+              </button>
+            </section>
+
             <section
               className={`dropzone${dragging ? ' is-dragging' : ''}`}
               data-testid="rom-dropzone"
@@ -131,9 +156,8 @@ export function JoinRoom(props: JoinRoomProps) {
             </section>
 
             <p className="note">
-              必须和对方<strong>一模一样</strong>的那份文件（指纹相同才算）。游戏本体不经过我们的服务，
-              也不提供下载 —— 请使用你自己那份；如果它在另一台设备上，用隔空投送 / 文件传输 / U 盘
-              传过来即可。
+              也可以自己提供文件：必须是和对方<strong>一模一样</strong>的那份（指纹相同才算）。
+              如果文件在另一台设备上，用隔空投送 / 文件传输 / U 盘传过来即可。
             </p>
           </>
         )}

@@ -8,7 +8,13 @@
  *  4. 输入包带**最近 N 帧冗余**：丢一个包不会卡帧，乱序也能自愈。
  */
 
-export const PROTOCOL_VERSION = 1 as const
+/**
+ * 协议版本。
+ *
+ * v2（2026-11）：新增"房主 → 受邀方 ROM 直传"三个消息（见下方 ROM handoff 段）。
+ * 版本不一致直接拒绝，不做兼容层 —— 直传涉及"字节离开设备"，两端行为必须完全一致。
+ */
+export const PROTOCOL_VERSION = 2 as const
 
 /** 输入冗余帧数：每包附带宽高最近 3 帧，抵抗丢包/乱序 */
 export const INPUT_REDUNDANCY = 3
@@ -229,6 +235,9 @@ export type ClientMessage = HelloMessage | ReadyMessage | SignalMessage | PickMe
 export type ServerMessage =
   RoomMessage | StartMessage | RejectMessage | ByeMessage | SignalMessage | RelayMessage | PongMessage
 export type PeerMessage =
+  | RomOfferMessage
+  | RomAcceptMessage
+  | RomChunkMessage
   | InputMessage
   | HashMessage
   | DelayMessage
@@ -343,6 +352,21 @@ export function decode(raw: string): Message {
       requireString(parsed, 'code')
       requireString(parsed, 'detail')
       return parsed as unknown as RejectMessage
+    case 'rom-offer':
+      requireString(parsed, 'romSha1')
+      requireString(parsed, 'name')
+      requireNumber(parsed, 'bytes')
+      requireNumber(parsed, 'chunks')
+      return parsed as unknown as RomOfferMessage
+    case 'rom-accept':
+      if (typeof parsed.accept !== 'boolean') throw new ProtocolError('accept 必须是布尔值', 'shape')
+      return parsed as unknown as RomAcceptMessage
+    case 'rom-chunk':
+      requireNumber(parsed, 'index')
+      requireString(parsed, 'data')
+      // 单块 base64 上限：16KB 原始数据约 21.9KB 的 base64，留出余量
+      if ((parsed.data as string).length > 32_768) throw new ProtocolError('rom-chunk.data 过大', 'shape')
+      return parsed as unknown as RomChunkMessage
     case 'ping':
     case 'pong':
       requireNumber(parsed, 'id')
@@ -393,6 +417,42 @@ export function comparePeerIdentity(
     }
   }
   return null
+}
+
+/**
+ * ── ROM 直传（P2P handoff）───────────────────────────────────────────────
+ *
+ * 边界（ADR 0003 第五次决议）：
+ *   - 只允许走 WebRTC DataChannel / 本机广播；**中继模式禁用**（中继经服务器转发）；
+ *   - 发送方必须显式同意；接收方显式接受；
+ *   - 接收方只在内存里持有，不写 IndexedDB；
+ *   - 收完立刻校验 SHA-1，不符丢弃。
+ *
+ * 三个消息都只在**客户端之间**传，服务端（`/signal`）不认识也不会转发它们。
+ */
+export interface RomOfferMessage {
+  t: 'rom-offer'
+  v: number
+  romSha1: string
+  name: string
+  bytes: number
+  /** 分块数，接收方据此显示进度 */
+  chunks: number
+}
+
+export interface RomAcceptMessage {
+  t: 'rom-accept'
+  v: number
+  accept: boolean
+  reason?: 'declined' | 'already-have'
+}
+
+export interface RomChunkMessage {
+  t: 'rom-chunk'
+  v: number
+  index: number
+  /** base64（JSON 通道友好；一份 ROM 320KB → 约 20 个 16KB 块） */
+  data: string
 }
 
 /** 房间码：6 位大写字母数字，去掉易混字符（0/O、1/I） */

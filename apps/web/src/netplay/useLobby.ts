@@ -248,12 +248,18 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     }
   }, [])
 
-  /** 自动校验：对端 ROM/内核必须一致（不一致不允许开局） */
+  /**
+   * 自动校验：对端 ROM/内核必须一致（不一致不允许开局）。
+   *
+   * 例外：本机还**没有** ROM 时不做判定 —— 受邀方可能是"等房主直传"进来的，
+   * 这时候弹"ROM 不一致"只会把人挡住，而且他也确实无从比对。
+   */
   const compatibility = useMemo(() => {
+    if (!options.romSha1) return null
     const peer = state.peers.find((item) => item.peerId !== state.peerId)
     if (!peer) return null
     return comparePeerIdentity({ ...selfSummary, peerId: peer.peerId }, peer)
-  }, [selfSummary, state.peers, state.peerId])
+  }, [options.romSha1, selfSummary, state.peers, state.peerId])
 
   return {
     ...state,

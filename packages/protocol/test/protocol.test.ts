@@ -4,7 +4,8 @@ import { PROTOCOL_VERSION } from '../src/index.ts'
 describe('protocol', () => {
   it('版本号是正整数且已冻结', () => {
     expect(Number.isInteger(PROTOCOL_VERSION)).toBe(true)
-    expect(PROTOCOL_VERSION).toBe(1)
+    // v2：新增 ROM 直传消息（ADR 0003 第五次决议）。改这个数字必须同步改 ADR 与两端。
+    expect(PROTOCOL_VERSION).toBe(2)
   })
 })
 

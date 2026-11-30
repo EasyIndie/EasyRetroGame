@@ -1195,6 +1195,28 @@ button.ghost:hover:not(:disabled) {
   border-color: var(--accent);
 }
 
+.handoff {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-elev);
+}
+
+.handoff-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.handoff-consent input {
+  margin-top: 2px;
+}
+
 .lobby-mismatch {
   display: grid;
   gap: 8px;

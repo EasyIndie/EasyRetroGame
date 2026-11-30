@@ -31,8 +31,8 @@ scripts/verify.mjs  校验编排；scripts/verify.steps.mjs 是步骤真源
 
 ```bash
 pnpm install     # 首次
-# 23 个步骤全绿（format / lint / typecheck / unit+覆盖率 / cores / determinism /
-# turbo-perf / audio-sim / e2e-smoke / prod-ui / rom-egress / perf-budget）
+# 14 个步骤全绿（format / worklet-sync / lint / typecheck / unit+覆盖率 / cores /
+# determinism / turbo-perf / audio-sim / e2e-smoke / e2e-heavy / prod-ui / perf-budget / rom-egress）
 pnpm verify
 pnpm verify --strict   # pending 也算失败（当前已无 pending，等价于 verify）
 ERG_E2E_NO_WEBKIT=1 pnpm e2e  # 某台机器未装 webkit 时临时降级

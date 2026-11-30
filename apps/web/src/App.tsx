@@ -33,6 +33,18 @@ interface LoadedRom {
 
 export function App() {
   const [loaded, setLoaded] = useState<LoadedRom | null>(null)
+  /**
+   * 房主直传过来、只存在于内存里的 ROM（ADR 0003 第五次决议）。
+   * 与 `loaded` 的区别只有一个：**不写 IndexedDB**，退出对局即丢。
+   */
+  const [handoffRom, setHandoffRom] = useState<LoadedRom | null>(null)
+  /**
+   * 受邀方在"加入页"里选择了"让房主发给我"。
+   *
+   * 必须显式记下来：否则"没有 ROM 也能进大厅"会让所有带 `?room=` 的链接
+   * 直接跳过加入页，用户就再也没机会自己选文件或点"让房主发"。
+   */
+  const [wantHostRom, setWantHostRom] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -261,15 +273,16 @@ export function App() {
     />
   )
 
-  // 联机：URL 带 ?room=CODE 时直接进大厅（ROM 仍需本机提供）
-  if (netplayRoom !== null && loaded) {
+  // 联机：URL 带 ?room=CODE 时直接进大厅（ROM 可以是本机库里的，也可以是房主刚传过来的）
+  const activeRom = loaded ?? handoffRom
+  if (netplayRoom !== null && (activeRom || wantHostRom)) {
     return (
       <>
         <NetplayView
           coreId={coreId}
           coreBuildId={coreBuildId}
-          rom={{ name: loaded.name, sha1: loaded.sha1, bytes: loaded.bytes }}
-          displayName={displayName(loaded.sha1)}
+          rom={activeRom ? { name: activeRom.name, sha1: activeRom.sha1, bytes: activeRom.bytes } : null}
+          displayName={displayName(activeRom?.sha1 ?? 'handoff')}
           profile={profile}
           turboHz={turboHz}
           settingsOpen={settingsOpen}
@@ -278,12 +291,16 @@ export function App() {
           library={library}
           onTargetChange={adoptTarget}
           onPickRomFile={adoptFile}
+          onRomReceived={(rom) => setHandoffRom({ ...rom })}
+          onRomUploaded={(meta, bytes) => setLoaded({ name: meta.name, sha1: meta.sha1, bytes })}
           {...(urlParams.spectate ? { spectator: true } : {})}
           onExit={() => {
             globalThis.history.replaceState(null, '', globalThis.location.pathname)
             setJoinCode('')
             setNetplayRoom(null)
             setLoaded(null)
+            setHandoffRom(null)
+            setWantHostRom(false)
           }}
         />
         {settings}
@@ -358,6 +375,10 @@ export function App() {
         error={error}
         onPick={(file) => void openRom(file)}
         onPickStored={(meta) => void openStored(meta)}
+        onRequestFromHost={() => {
+          setWantHostRom(true)
+          setNetplayRoom(joinCode)
+        }}
         onBack={() => {
           globalThis.history.replaceState(null, '', globalThis.location.pathname)
           setJoinCode('')

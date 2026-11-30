@@ -35,9 +35,10 @@ test.describe('邀请链接 · ROM 解析', () => {
     await page.goto(`/?core=mock&room=ABCDEF&rom=${fakeSha}`)
     const screen = page.getByTestId('join-screen')
     await expect(screen).toContainText('aaaaaaaaaaaa')
-    // 说明只能用自己的文件（我们不做 ROM 传输/下载）
+    // 两条路都摆在页面上：房主直传（推荐）或自己提供文件
+    await expect(screen).toContainText('让房主发给我')
+    await expect(screen).toContainText('不经过我们的服务器')
     await expect(screen).toContainText('隔空投送')
-    await expect(screen).toContainText('不提供下载')
     await expect(page.getByTestId('rom-dropzone')).toBeVisible()
   })
 

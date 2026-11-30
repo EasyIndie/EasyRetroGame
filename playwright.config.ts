@@ -11,7 +11,14 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  workers: process.env.CI ? 2 : undefined,
+  /**
+   * 并行度要压住：一批用例要真起 wasm 内核 + 2~3 个页面（联机/观战/直传/存档），
+   * 不设上限时本机会跑到 CPU 数量那么多的 worker，互相抢 CPU → 随机超时。
+   * 重用例另有 `heavy` 项目串行跑（见下方 projects）。
+   */
+  workers: 3,
+  /** 单条用例超时：重内核用例在并行下会慢到 20s+，默认 30s 太紧 */
+  timeout: 45_000,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: 'http://127.0.0.1:5173',
@@ -35,9 +42,34 @@ export default defineConfig({
     },
   },
   projects: [
-    // channel: 'chromium' 使用完整浏览器二进制（不依赖 chromium-headless-shell 额外下载）
-    { name: 'chromium', use: { ...devices['Desktop Chrome'], channel: 'chromium' } },
-    ...(withWebkit ? [{ name: 'webkit', use: { ...devices['Desktop Safari'] } }] : []),
+    /**
+     * 重用例（多个页面 + 真 wasm + 传输）单独作为一个**串行**项目跑。
+     *
+     * 为什么拆：它们在并行时会互相抢 CPU，实测会随机 45s 超时；
+     * 而它们覆盖的恰恰是最关键的三条路径（观战、ROM 直传、电池存档）。
+     * 拆出去之后它们仍然是门禁的一部分，只是不跟 80 条快用例抢资源。
+     */
+    {
+      name: 'heavy',
+      testMatch: /(spectate|rom-handoff|sram)\.spec\.ts/,
+      fullyParallel: false,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], channel: 'chromium' },
+    },
+    {
+      name: 'chromium',
+      testIgnore: /(spectate|rom-handoff|sram)\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], channel: 'chromium' },
+    },
+    ...(withWebkit
+      ? [
+          {
+            name: 'webkit',
+            testIgnore: /(spectate|rom-handoff|sram)\.spec\.ts/,
+            use: { ...devices['Desktop Safari'] },
+          },
+        ]
+      : []),
   ],
   webServer: {
     command: 'pnpm --filter @erg/web dev --port 5173 --strictPort',

@@ -15,7 +15,7 @@ const USER_ROM = resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes
 
 test('@smoke 第三人以观众身份加入：不占玩家位、能看到对局画面', async ({ browser }) => {
   // 三个页面各自载入内核 + 大厅，比单页用例慢得多：给足时间，别让它在并行下随机超时
-  test.slow()
+  test.setTimeout(150_000)
   const context = await browser.newContext()
   const host = await context.newPage()
   await host.goto('/?core=mock&transport=broadcast')

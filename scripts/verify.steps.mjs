@@ -66,7 +66,16 @@ export const steps = [
     id: 'e2e-smoke',
     status: 'ready',
     description: 'Playwright smoke（chromium + webkit）',
-    command: ['playwright', 'test', '--grep', '@smoke'],
+    // 快用例并行跑
+    command: ['playwright', 'test', '--grep', '@smoke', '--project=chromium', '--project=webkit'],
+  },
+  {
+    id: 'e2e-heavy',
+    status: 'ready',
+    description: 'Playwright 重用例（观战 / ROM 直传 / 电池存档），串行跑',
+    // 这些用例要多页面 + 真 wasm + 传输；和 80 条快用例抢 CPU 会随机超时，
+    // 所以放到独立阶段串行执行（仍然是门禁的一部分）。
+    command: ['node', 'scripts/e2e-heavy.mjs'],
   },
   {
     id: 'prod-ui',

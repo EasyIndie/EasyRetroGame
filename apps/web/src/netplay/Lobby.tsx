@@ -6,6 +6,16 @@ import { QrCode } from '../ui/QrCode.tsx'
 import type { LobbyState } from './useLobby.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 
+/** ROM 直传的 UI 状态（护栏都在这里体现：显式同意、进度、失败原因） */
+export type HandoffState =
+  | { phase: 'idle' }
+  | { phase: 'connecting' }
+  | { phase: 'waiting' }
+  | { phase: 'sending'; done: number; total: number }
+  | { phase: 'receiving'; done: number; total: number }
+  | { phase: 'done' }
+  | { phase: 'error'; message: string }
+
 export interface LobbyProps {
   /** 本次要联机的 ROM 名称（让用户确认"我邀请的是哪个游戏"） */
   romName?: string
@@ -24,6 +34,9 @@ export interface LobbyProps {
   onPickTarget?(target: RoomTarget): void
   /** 本机没有房主要求的 ROM：让用户选文件 */
   onPickFile?(file: File): void
+  /** ROM 直传状态与发起入口（sender = 房主发，receiver = 受邀方收） */
+  handoff?: HandoffState
+  onStartHandoff?(role: 'sender' | 'receiver'): void
   onBack(): void
 }
 
@@ -36,8 +49,12 @@ export function Lobby({
   library = [],
   onPickTarget,
   onPickFile,
+  handoff = { phase: 'idle' },
+  onStartHandoff,
 }: LobbyProps) {
   const [copied, setCopied] = useState(false)
+  /** 发送 ROM 的显式同意（默认关闭、不做诱导 —— G3） */
+  const [romConsent, setRomConsent] = useState(false)
   const [codeInput, setCodeInput] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
 
@@ -49,8 +66,22 @@ export function Lobby({
    * 而不是等点了准备才弹出"ROM 不一致"。
    */
   const target = lobby.target
-  const localMatches = !target || !romSha1 || target.romSha1 === romSha1
+  // 本机还没有 ROM（等直传）也算"不一致"：这样才会显示"发送 / 接收"入口
+  const localMatches = !target ? true : Boolean(romSha1 && target.romSha1 === romSha1)
+  /**
+   * 玩家位和观众位分开算：观众不该让"还差一个人"的判断失效
+   * （以前 peerCount<2 会把一个观众也算成"人已到齐"）。
+   */
+  const playerPeers = lobby.peers.filter((item) => (lobby.roles[item.peerId] ?? 'player') === 'player')
+  const spectatorPeers = lobby.peers.filter((item) => lobby.roles[item.peerId] === 'spectator')
   const targetName = target?.romName ?? romName ?? '（未知）'
+  /**
+   * 需不需要 ROM 直传：
+   *   - 受邀方：本机没有这份（`!localMatches`）；
+   *   - 房主：自己当然有，但**对端没有**（对端的 ROM 指纹为空）—— 房主也要能主动发。
+   */
+  const otherLacksRom = playerPeers.some((peer) => peer.peerId !== lobby.peerId && !peer.romSha1)
+  const handoffNeeded = !localMatches || otherLacksRom
 
   const chooseTarget = (next: RoomTarget): void => {
     setPickerOpen(false)
@@ -72,12 +103,6 @@ export function Lobby({
 
   // 兼容性/房间错误时禁止准备（由 message 表达）
   const blocked = Boolean(lobby.message)
-  /**
-   * 玩家位和观众位分开算：观众不该让"还差一个人"的判断失效
-   * （以前 peerCount<2 会把一个观众也算成"人已到齐"）。
-   */
-  const playerPeers = lobby.peers.filter((item) => (lobby.roles[item.peerId] ?? 'player') === 'player')
-  const spectatorPeers = lobby.peers.filter((item) => lobby.roles[item.peerId] === 'spectator')
   const peerCount = playerPeers.length
   const spectateUrl = spectateLink(
     lobby.roomCode,
@@ -312,7 +337,9 @@ export function Lobby({
         {!localMatches && (
           <div className="lobby-mismatch" data-testid="lobby-mismatch">
             <p className="warn">
-              房主换成了《{targetName}》，你本机正跑的不是这一份。换成同一份 ROM 才能开局。
+              {romSha1
+                ? `房间要的是《${targetName}》，你本机正在跑的不是这一份。换成同一份 ROM 才能开局。`
+                : `这局要玩《${targetName}》，你本机还没有这份 ROM。让房主发给你，或者自己选文件。`}
             </p>
             {onPickFile && (
               <label className="btn-ghost btn-file">
@@ -329,6 +356,87 @@ export function Lobby({
               </label>
             )}
           </div>
+        )}
+
+        {/*
+          ROM 直传（ADR 0003 第五次决议）：
+          房主必须**显式勾选**"我有权分享"才会出现发送按钮；受邀方自己点"接收"。
+          只走 P2P —— 中继会让服务器碰到 ROM 字节，所以失败就明说。
+        */}
+        {(handoffNeeded || handoff.phase !== 'idle') && onStartHandoff && (
+          <section className="lobby-mismatch" data-testid="lobby-handoff">
+            <p className="note">
+              {lobby.isHost
+                ? '对方本机还没有这份 ROM。可以直接把文件发过去（两台设备直传，不经服务器）。'
+                : '本机没有这份 ROM：让房主发过来，或者自己选文件。'}
+            </p>
+            {/*
+              ROM 直传（ADR 0003 第五次决议）：
+              房主要**显式勾选**"我有权分享"才会出现发送按钮；受邀方自己点"接收"。
+              只走 P2P —— 中继会让服务器碰到 ROM 字节，所以失败就明说。
+            */}
+            {handoff.phase === 'idle' && onStartHandoff && (
+              <div className="handoff" data-testid="handoff-idle">
+                {lobby.isHost ? (
+                  <>
+                    <label className="handoff-consent">
+                      <input
+                        type="checkbox"
+                        checked={romConsent}
+                        onChange={(event) => setRomConsent(event.target.checked)}
+                        data-testid="handoff-consent"
+                      />
+                      我有权把这份 ROM 分享给对方（两台设备直传，不经服务器）
+                    </label>
+                    <button
+                      type="button"
+                      className="btn-play"
+                      disabled={!romConsent}
+                      onClick={() => onStartHandoff('sender')}
+                      data-testid="handoff-send"
+                    >
+                      把 ROM 发给对方
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-play"
+                    onClick={() => onStartHandoff('receiver')}
+                    data-testid="handoff-receive"
+                  >
+                    接收房主发来的 ROM
+                  </button>
+                )}
+              </div>
+            )}
+
+            {handoff.phase === 'connecting' && (
+              <p className="note" data-testid="handoff-status">
+                正在建立直连（不经服务器）…
+              </p>
+            )}
+            {handoff.phase === 'waiting' && (
+              <p className="note" data-testid="handoff-status">
+                已发出请求，等对方接受…
+              </p>
+            )}
+            {(handoff.phase === 'sending' || handoff.phase === 'receiving') && (
+              <p className="note" data-testid="handoff-status">
+                {handoff.phase === 'sending' ? '正在发送' : '正在接收'} {handoff.done}/{handoff.total} 块
+              </p>
+            )}
+            {handoff.phase === 'done' && (
+              <p className="hint" data-testid="handoff-done">
+                ROM 已就位（只存在内存里，退出即丢）。双方准备好就能开局。
+              </p>
+            )}
+            {handoff.phase === 'error' && (
+              <p className="warn" data-testid="handoff-error">
+                {handoff.message}
+              </p>
+            )}
+          </section>
         )}
 
         <ul className="lobby-peers">
