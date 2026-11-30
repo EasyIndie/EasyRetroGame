@@ -3,7 +3,6 @@ import type { StoredRomMeta } from '@erg/rom'
 import { type ImportSummary, describeImport, formatBytes, pickRomFiles } from '../app/import-roms.ts'
 import { type RomFilter, type RomSort, queryRoms, romStatus } from '../app/rom-query.ts'
 import { useDevMode } from '../dev/useDevMode.ts'
-import type { HomebrewGame } from '../games/catalog.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { IconFilePlus, IconLogo } from '../ui/icons.tsx'
@@ -17,9 +16,6 @@ import { IconFilePlus, IconLogo } from '../ui/icons.tsx'
 const PAGE_SIZE = 200
 
 export interface HomeProps {
-  /** 内置游戏（零准备即可开玩，也是唯一能让"没有 ROM 的人"进来的入口） */
-  games: HomebrewGame[]
-  onPlayGame(game: HomebrewGame, mode: 'single' | 'netplay' | 'ask'): void
   library: StoredRomMeta[]
   /** 邀请链接里要求的 ROM 指纹（受邀方进来时用于标注） */
   expectedSha1: string
@@ -92,19 +88,8 @@ export function Home(props: HomeProps) {
   const visible = filtered.slice(0, limit)
   const remaining = filtered.length - visible.length
   const searching = deferredQuery.trim().length > 0 || filter !== 'all'
-  /**
-   * 搜索/筛选时内置游戏也要跟着过滤：
-   * 否则"搜 contra"下面还挂着两款不相关的内置游戏，看起来像搜索没生效。
-   */
-  const visibleGames = useMemo(() => {
-    if (!searching) return props.games
-    if (filter === 'unsupported') return []
-    const terms = deferredQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
-    if (terms.length === 0) return props.games
-    return props.games.filter((game) => terms.every((term) => game.title.toLowerCase().includes(term)))
-  }, [deferredQuery, filter, props.games, searching])
-  const totalCount = props.games.length + props.library.length
-  const matchedCount = visibleGames.length + filtered.length
+  const totalCount = props.library.length
+  const matchedCount = filtered.length
 
   const runImport = async (files: File[]): Promise<void> => {
     const romFiles = pickRomFiles(files)
@@ -143,27 +128,6 @@ export function Home(props: HomeProps) {
   }
 
   const selectedMetas = props.library.filter((meta) => selected.has(meta.sha1))
-
-  const actions = (callbacks: { play: () => void; netplay: () => void; testId?: string }) => (
-    <span className="rom-actions">
-      <button
-        type="button"
-        className="btn-go"
-        onClick={callbacks.play}
-        data-testid={callbacks.testId ? `play-${callbacks.testId}` : undefined}
-      >
-        立即游玩
-      </button>
-      <button
-        type="button"
-        className="btn-ghost"
-        onClick={callbacks.netplay}
-        data-testid={callbacks.testId ? `netplay-${callbacks.testId}` : undefined}
-      >
-        邀请联机
-      </button>
-    </span>
-  )
 
   const dropzone = (
     <div
@@ -450,38 +414,6 @@ export function Home(props: HomeProps) {
         )}
 
         <ul>
-          {visibleGames.map((game) => {
-            const needed = game.sha1 === props.expectedSha1
-            return (
-              <li
-                className={`rom-row${needed ? ' needed' : ''}`}
-                key={`game-${game.id}`}
-                data-testid={`game-${game.id}`}
-              >
-                <span className="rom-info">
-                  <strong>{game.title}</strong>
-                  <span className="rom-meta">
-                    <em className="rom-tag built-in">内置</em>
-                    {game.players === 2 && <em className="rom-tag duo">双人</em>}
-                    {needed && (
-                      <em className="rom-tag go" data-testid="library-needed">
-                        邀请所需
-                      </em>
-                    )}
-                    {game.author} · {(game.bytes / 1024).toFixed(0)}KB
-                  </span>
-                  <span className="rom-blurb">{game.blurb}</span>
-                </span>
-                {!managing &&
-                  actions({
-                    play: () => props.onPlayGame(game, 'single'),
-                    netplay: () => props.onPlayGame(game, 'netplay'),
-                    testId: `game-${game.id}`,
-                  })}
-              </li>
-            )
-          })}
-
           {visible.map((meta, index) => {
             const needed = meta.sha1 === props.expectedSha1
             const short = meta.sha1.slice(0, 8)
@@ -549,7 +481,7 @@ export function Home(props: HomeProps) {
             )
           })}
 
-          {props.library.length > 0 && filtered.length === 0 && visibleGames.length === 0 && (
+          {filtered.length === 0 && (
             <li className="rom-row empty" data-testid="library-no-result">
               <span className="rom-info">
                 <strong>没有匹配的 ROM</strong>

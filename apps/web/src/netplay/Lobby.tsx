@@ -5,7 +5,6 @@ import { PEER_GRACE_MS, isLocalOnlyUrl, spectateLink } from './lobby-state.ts'
 import { QrCode } from '../ui/QrCode.tsx'
 import type { LobbyState } from './useLobby.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
-import { HOMEBREW_GAMES } from '../games/catalog.ts'
 
 export interface LobbyProps {
   /** 本次要联机的 ROM 名称（让用户确认"我邀请的是哪个游戏"） */
@@ -84,7 +83,6 @@ export function Lobby({
     lobby.roomCode,
     target?.romSha1 ?? romSha1 ?? '',
     target?.romName ?? romName,
-    target?.gameId,
   )
 
   /**
@@ -292,19 +290,10 @@ export function Lobby({
 
         {pickerOpen && (
           <div className="lobby-picker" data-testid="lobby-picker">
-            <p className="note">换完双方都要重新点「准备开始」。</p>
-            {HOMEBREW_GAMES.map((game) => (
-              <button
-                key={game.id}
-                type="button"
-                className="picker-row"
-                onClick={() => chooseTarget({ romSha1: game.sha1, romName: game.title, gameId: game.id })}
-                data-testid={`picker-game-${game.id}`}
-              >
-                <strong>{game.title}</strong>
-                <em className="rom-tag mine">内置</em>
-              </button>
-            ))}
+            <p className="note">
+              换完双方都要重新点「准备开始」。对方没有这份文件时，可以直接把 ROM 发过去。
+            </p>
+            {library.length === 0 && <p className="note">你的 ROM 库还是空的，先回首页拖入一个 .nes。</p>}
             {library.map((meta) => (
               <button
                 key={meta.sha1}

@@ -97,7 +97,7 @@ describeMessages('房间码', () => {
     const message = {
       t: 'pick' as const,
       v: PROTOCOL_VERSION,
-      target: { romSha1: 'aabbcc', romName: 'game.nes', gameId: 'dabg' },
+      target: { romSha1: 'aabbcc', romName: 'game.nes' },
     }
     expect(decode(encode(message))).toEqual(message)
 
@@ -118,7 +118,7 @@ describeMessages('房间码', () => {
       state: 'waiting' as const,
       slots: {},
       ready: {},
-      target: { romSha1: 'aabbcc', gameId: 'dabg' },
+      target: { romSha1: 'aabbcc' },
     }
     expect(decode(encode(room))).toEqual(room)
   })

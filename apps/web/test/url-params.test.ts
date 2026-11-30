@@ -41,18 +41,17 @@ describe('指纹归一化', () => {
 describe('readUrlParams', () => {
   it('一次取出全部参数', () => {
     const sha = 'b'.repeat(40)
-    const params = readUrlParams(`?room=ab3d5f&rom=${sha}&name=Contra.nes&game=dabg`)
+    const params = readUrlParams(`?room=ab3d5f&rom=${sha}&name=Contra.nes`)
     expect(params).toEqual({
       room: 'AB3D5F',
       romSha1: sha,
       romName: 'Contra.nes',
-      game: 'dabg',
       spectate: false,
     })
   })
 
   it('什么都没带时全是空串（而不是 undefined）', () => {
-    const empty = { room: '', romSha1: '', romName: '', game: '', spectate: false }
+    const empty = { room: '', romSha1: '', romName: '', spectate: false }
     expect(readUrlParams('')).toEqual(empty)
     expect(readUrlParams(null)).toEqual(empty)
   })

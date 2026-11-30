@@ -44,7 +44,7 @@ test('@smoke 批量导入 + 搜索 + 筛选：合集里也能立刻找到要玩�
   const search = page.getByTestId('rom-search-input')
   await search.fill('contra')
   // 命中数 / 总数：搜索时内置游戏也一起过滤（否则看起来像搜索没生效）
-  await expect(page.getByTestId('rom-count')).toHaveText('1 / 5') // 2 内置 + 3 份库内 ROM
+  await expect(page.getByTestId('rom-count')).toHaveText('1 / 3') // 库里 3 份（含那份不支持的）
   await expect(page.getByTestId('library-no-result')).toHaveCount(0)
 
   // 搜索不区分大小写，中文/英文都走文件名

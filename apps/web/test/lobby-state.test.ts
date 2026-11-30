@@ -96,13 +96,13 @@ describe('applyRoom', () => {
     const next = applyRoom(
       baseState(),
       room({
-        target: { romSha1: 'b'.repeat(40), romName: 'DABG', gameId: 'dabg' },
+        target: { romSha1: 'b'.repeat(40), romName: 'DABG' },
       }),
       invite,
     )
     expect(next.target?.romSha1).toBe('b'.repeat(40))
     expect(next.inviteUrl).toContain(`rom=${'b'.repeat(40)}`)
-    expect(next.inviteUrl).toContain('game=dabg')
+
     // 链接里的名字也要跟着换，不然对方看到的还是旧游戏名
     expect(next.inviteUrl).toContain('name=DABG')
   })
@@ -231,15 +231,14 @@ describe('建房/加入', () => {
 })
 
 describe('邀请链接', () => {
-  it('只带房间码、指纹、文件名与内置游戏 id，不带任何内容', () => {
-    const url = inviteLink('ABC123', 'b'.repeat(40), 'Contra.nes', 'dabg')
+  it('只带房间码、指纹与文件名，不带任何内容', () => {
+    const url = inviteLink('ABC123', 'b'.repeat(40), 'Contra.nes')
     const params = new URLSearchParams(url.split('?')[1] ?? '')
     expect(params.get('room')).toBe('ABC123')
     expect(params.get('rom')).toBe('b'.repeat(40))
     expect(params.get('name')).toBe('Contra.nes')
-    expect(params.get('game')).toBe('dabg')
-    // 参数只有这 4 个：多一点都可能是在往外带东西
-    expect([...params.keys()].sort()).toEqual(['game', 'name', 'rom', 'room'])
+    // 参数只有这 3 个：多一点都可能是在往外带东西
+    expect([...params.keys()].sort()).toEqual(['name', 'rom', 'room'])
   })
 })
 

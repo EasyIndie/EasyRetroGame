@@ -24,6 +24,8 @@ import { chromium, webkit } from '@playwright/test'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
+/** 仓库自带的最小测试 ROM（无版权争议、可复现）：内置游戏已移除，门禁改用这份 */
+const FIXTURE_ROM = join(ROOT, 'fixtures/open/minimal-nrom.nes')
 
 const argv = process.argv.slice(2)
 const flag = (name, fallback) => {
@@ -87,8 +89,9 @@ async function runOne(browserType, browserName, opts) {
   const consoleErrors = []
   page.on('pageerror', (error) => consoleErrors.push(error.message))
   await page.goto(`${baseUrl}/?core=${core}`)
-  // 直接点内置游戏卡片「立即游玩」（不再依赖已删除的开发版按钮）
-  await page.locator('[data-testid^="play-game-"]').first().click()
+  // 内置游戏已移除：上传仓库自带的最小测试 ROM 后再测（指标与具体 ROM 无关）
+  await page.setInputFiles('[data-testid=rom-input]', FIXTURE_ROM)
+  await page.getByTestId('ready-single').click()
   await page.getByTestId('start').click()
   await page.getByTestId('hud-status').waitFor({ state: 'visible' })
   await page.waitForTimeout(1500) // 预热，避开启动抖动

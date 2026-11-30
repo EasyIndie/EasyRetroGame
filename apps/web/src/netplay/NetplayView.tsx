@@ -39,8 +39,6 @@ export interface NetplayViewProps {
   coreBuildId: string
   rom: { name: string; sha1: string; bytes: Uint8Array }
   displayName: string
-  /** 内置免费游戏 id（邀请链接用） */
-  gameId?: string
   profile: InputProfile
   turboHz: number
   initialRoom?: string
@@ -85,7 +83,6 @@ export function NetplayView(props: NetplayViewProps) {
     coreBuildId: props.coreBuildId,
     romSha1: props.rom.sha1,
     romName: props.rom.name,
-    ...(props.gameId ? { gameId: props.gameId } : {}),
     displayName: props.displayName,
     ...(props.initialRoom ? { initialRoom: props.initialRoom } : {}),
   })

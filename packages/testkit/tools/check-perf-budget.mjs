@@ -28,6 +28,8 @@ import { chromium } from '@playwright/test'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
+/** 仓库自带的最小测试 ROM（无版权争议、可复现）：内置游戏已移除，门禁改用这份 */
+const FIXTURE_ROM = join(ROOT, 'fixtures/open/minimal-nrom.nes')
 const PORT = Number(process.env.ERG_PERF_PORT ?? 4183)
 const SECONDS = Number(process.env.ERG_PERF_SECONDS ?? 12)
 
@@ -85,7 +87,8 @@ try {
   page.on('pageerror', (error) => pageErrors.push(error.message))
 
   await page.goto(`https://127.0.0.1:${PORT}/`)
-  await page.locator('[data-testid^="play-game-"]').first().click()
+  await page.setInputFiles('[data-testid=rom-input]', FIXTURE_ROM)
+  await page.getByTestId('ready-single').click()
   await page.getByTestId('player').waitFor({ timeout: 30_000 })
   await page.getByTestId('start').click()
   await page.getByTestId('hud-status').waitFor({ timeout: 30_000 })

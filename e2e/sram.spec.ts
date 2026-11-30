@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { resolve } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { buildTestRom } from '../packages/emulator-core/tools/test-rom.ts'
 
@@ -75,12 +76,16 @@ test('没有电池的 ROM：不显示存档标记，也不写 IndexedDB', async 
   // 这条要用真内核（无电池的判定来自内核），webkit 并行跑套件时加载 wasm 很慢
   test.slow()
   await page.goto('/?core=quicknes')
-  await page.locator('[data-testid^="play-game-"]').first().click()
+  await page.setInputFiles(
+    '[data-testid=rom-input]',
+    resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes'),
+  )
+  await page.getByTestId('ready-single').click()
   await page.getByTestId('start').click()
   await page.waitForTimeout(800)
   await page.getByTestId('pause').click()
 
-  // 内置游戏（NROM，无电池）不该出现存档标记
+  // 测试 ROM（NROM，无电池）不该出现存档标记
   await expect(page.getByTestId('sram-chip')).toHaveCount(0)
   expect(await readStoredSave(page)).toBeNull()
 })

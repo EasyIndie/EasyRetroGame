@@ -6,12 +6,19 @@ import { type Page, expect, test } from '@playwright/test'
  * 不依赖内置游戏目录 —— 内置游戏换掉也不会把这里全部拖红。
  */
 const USER_ROM = resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes')
-/** 第二份「我的 ROM」（内容与内置游戏相同也无所谓：它只是另一份本机文件） */
-const BUILT_IN_ROM = resolve(import.meta.dirname, '../apps/web/public/games/dabg.nes')
+import { buildTestRom } from '../packages/emulator-core/tools/test-rom.ts'
 
-/** 直接点内置游戏卡片上的「立即游玩」，省掉上传文件的步骤 */
+/** 第二份「我的 ROM」：内容与 USER_ROM 不同（用来验证库里能有多份、且各自可玩） */
+const SECOND_ROM = {
+  name: 'second.nes',
+  mimeType: 'application/octet-stream',
+  buffer: Buffer.from(buildTestRom({ battery: true })),
+}
+
+/** 上传测试 ROM 并直接开玩（内置游戏已移除，所有路径都需要一份 ROM） */
 async function startBundledGame(page: Page): Promise<void> {
-  await page.locator('[data-testid^="play-game-"]').first().click()
+  await page.setInputFiles('[data-testid=rom-input]', USER_ROM)
+  await page.getByTestId('ready-single').click()
   await expect(page.getByTestId('player')).toBeVisible()
 }
 
@@ -52,8 +59,8 @@ async function nonBlackRatio(page: Page): Promise<number> {
 }
 
 test('@smoke 选完 ROM 先问"自己玩 / 和朋友玩"，再进播放器', async ({ page }) => {
-  // 邀请链接带 ?game=<内置游戏> 时，受邀方打开就先落到「准备就绪」
-  await page.goto('/?core=mock&game=dabg')
+  await page.goto('/?core=mock')
+  await page.setInputFiles('[data-testid=rom-input]', USER_ROM)
 
   // 不能直接冲进单人播放器：单人/联机是最上层的分叉
   await expect(page.getByTestId('rom-ready')).toBeVisible()
@@ -67,7 +74,8 @@ test('@smoke 选完 ROM 先问"自己玩 / 和朋友玩"，再进播放器', asy
 })
 
 test('@smoke 准备页可以直接进入联机（不再需要先退出单人）', async ({ page }) => {
-  await page.goto('/?core=mock&game=dabg')
+  await page.goto('/?core=mock')
+  await page.setInputFiles('[data-testid=rom-input]', USER_ROM)
   await expect(page.getByTestId('rom-ready')).toBeVisible()
   await page.getByTestId('ready-netplay').click()
   await expect(page.getByTestId('lobby-create')).toBeVisible()
@@ -425,7 +433,7 @@ test('@smoke 主题可在亮/暗之间切换并持久化，游戏画面始终保
  *   - 单行不再挂「移除」按钮，避免和「立即游玩」并排误点；
  *   - 删除需要第二次点击确认（不弹窗）。
  */
-test('@smoke 管理模式可多选删除本机 ROM，内置游戏不可删', async ({ page }) => {
+test('@smoke 管理模式可多选删除本机 ROM', async ({ page }) => {
   await page.goto('/?core=mock')
   await uploadRomAndStart(page)
   await expect(page.getByTestId('player')).toBeVisible()
@@ -434,13 +442,13 @@ test('@smoke 管理模式可多选删除本机 ROM，内置游戏不可删', asy
   const list = page.getByTestId('rom-list')
   await expect(list).toContainText('minimal-nrom.nes')
 
-  // 再加一份「我的 ROM」
-  await page.setInputFiles('[data-testid=rom-input]', BUILT_IN_ROM)
+  // 再加一份「我的 ROM」（内容不同 → 库里两条）
+  await page.setInputFiles('[data-testid=rom-input]', SECOND_ROM)
   await expect(page.getByTestId('rom-ready')).toBeVisible()
   await page.getByTestId('ready-back').click()
 
   // 平时每行只有两颗按钮：立即游玩 / 邀请联机（不再有第三颗「移除」）
-  await expect(list.locator('.rom-row').first().locator('.rom-actions button')).toHaveCount(2)
+  await expect(list.locator('li[data-testid^="rom-"]').first().locator('.rom-actions button')).toHaveCount(2)
 
   // 进入管理：只有「我的」行有勾选框
   await page.getByTestId('manage-roms').click()
@@ -458,10 +466,9 @@ test('@smoke 管理模式可多选删除本机 ROM，内置游戏不可删', asy
 
   await page.getByTestId('delete-selected').click()
   await expect(list).not.toContainText('minimal-nrom.nes')
-  // 内置游戏还在（它们从来不在可删除集合里）：行数应等于目录里内置游戏的款数
-  const builtIn = await page.locator('[data-testid^="game-"]').count()
-  await expect(list.locator('.rom-row')).toHaveCount(builtIn)
-  await expect(list).toContainText('内置')
+  // 内置游戏已下架：删完之后列表就是空的，并给出"拖一个进来"的引导
+  await expect(list.locator('li[data-testid^="rom-"]')).toHaveCount(0)
+  await expect(page.getByTestId('library-no-result')).toBeVisible()
   // 没有「我的 ROM」了，管理入口随之消失
   await expect(page.getByTestId('manage-roms')).toHaveCount(0)
 })
@@ -616,7 +623,7 @@ test('@smoke 触屏控制器：方向与按键真的送到内核', async ({ brow
   })
   const page = await context.newPage()
   await page.goto('/?core=mock')
-  await page.locator('[data-testid^="play-game-"]').first().click()
+  await startBundledGame(page)
   await page.getByTestId('start').click()
 
   await expect(page.getByTestId('touch-controls')).toBeVisible()

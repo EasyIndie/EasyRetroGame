@@ -24,8 +24,6 @@ export interface UseLobbyOptions {
   romSha1: string
   /** ROM 文件名（写进邀请链接，让受邀方知道该找哪个文件） */
   romName?: string
-  /** 内置免费游戏 id：邀请链接带上它，受邀方无需任何文件即可加入 */
-  gameId?: string
   displayName: string
   /** URL 里已有的房间码（加入者） */
   initialRoom?: string
@@ -124,8 +122,8 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   }, [])
 
   const inviteFor = useCallback(
-    (code: string) => inviteLink(code, options.romSha1, options.romName, options.gameId),
-    [options.gameId, options.romName, options.romSha1],
+    (code: string) => inviteLink(code, options.romSha1, options.romName),
+    [options.romName, options.romSha1],
   )
 
   const createRoom = useCallback(() => {
@@ -173,9 +171,8 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     clientRef.current?.pick({
       romSha1: options.romSha1,
       ...(options.romName ? { romName: options.romName } : {}),
-      ...(options.gameId ? { gameId: options.gameId } : {}),
     })
-  }, [options.gameId, options.romName, options.romSha1, state.peerId, state.roomCode])
+  }, [options.romName, options.romSha1, state.peerId, state.roomCode])
 
   const leave = useCallback(() => {
     clientRef.current?.leave()

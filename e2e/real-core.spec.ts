@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 
 /**
@@ -7,7 +8,7 @@ import { expect, test } from '@playwright/test'
  * 于是"真 wasm 能不能在浏览器里加载并出画面"其实没有任何自动覆盖 ——
  * 内核制品换版本、CSP 头、wasm MIME、内存增长任何一处坏了，测试都还是绿的。
  *
- * 这条用**真的内置游戏 + 真的内核**跑几百帧，断言：
+ * 这条用**真的 ROM + 真的内核**跑几百帧，断言：
  *   1. 画布上有内容（不是全黑）；
  *   2. 帧号持续增长（内核没卡死）；
  *   3. 缩放与后端信息正常（WebGL2 或 Canvas2D 后备都算通过）。
@@ -16,8 +17,12 @@ test('@smoke 真内核：内置游戏用 QuickNES 跑起来并持续出帧', asy
   await page.goto('/') // 不带 ?core=mock → 真内核
   await page.getByTestId('rom-list').waitFor()
 
-  // 用 DABG：标题画面是大片浅蓝 + 红字，非黑像素占比有意义（乒乓球多为黑底）
-  await page.getByTestId('play-game-dabg').click()
+  // 测试 ROM 的画面每帧都在变（程序每帧写调色板），非黑像素占比稳定可断言
+  await page.setInputFiles(
+    '[data-testid=rom-input]',
+    resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes'),
+  )
+  await page.getByTestId('ready-single').click()
   await expect(page.getByTestId('player')).toBeVisible({ timeout: 30_000 })
 
   // wasm 编译 + 首帧在慢机器上可能吃几秒，给足余量

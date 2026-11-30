@@ -87,14 +87,18 @@ test('@smoke 退出对局后不再沿用邀请链接里的房间码', async ({ p
 /**
  * 离开对局必须真的回到首页。
  *
- * 这是一个真机发现的 bug：从邀请链接（`?game=`）进来的玩家打完点「离开对局」，
+ * 这是一个真机发现的 bug：从邀请链接进来的玩家打完点「离开对局」，
  * 会因为 "自动打开内置游戏" 的 effect 再次触发而被送回"单人或联机"选择页 ——
  * 表现就是"点离开对局退不出来"。
  */
 test('@smoke 从邀请链接进房打完一局后，离开对局回到首页（不是准备页）', async ({ context }) => {
   const host = await context.newPage()
   await host.goto('/?core=mock&transport=broadcast')
-  await host.getByTestId('netplay-game-dabg').click()
+  await host.setInputFiles(
+    '[data-testid=rom-input]',
+    resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes'),
+  )
+  await host.getByTestId('ready-netplay').click()
   await host.getByTestId('lobby-create').click()
   const invite = await host.getByTestId('lobby-invite').inputValue()
 

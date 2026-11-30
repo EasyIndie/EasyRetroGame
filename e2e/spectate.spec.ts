@@ -27,7 +27,7 @@ test('@smoke 第三人以观众身份加入：不占玩家位、能看到对局�
 
   const guest = await context.newPage()
   await guest.goto(`${invite}&core=mock&transport=broadcast`)
-  await expect(guest.getByTestId('lobby')).toBeVisible()
+  await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
 
   // 房主能看到"复制观战链接"入口
   await expect(host.getByTestId('lobby-copy-spectate')).toBeVisible()
@@ -35,10 +35,11 @@ test('@smoke 第三人以观众身份加入：不占玩家位、能看到对局�
   // 观众在大厅里就位（开局前）：以观众身份加入，不占玩家位
   const watcher = await context.newPage()
   await watcher.goto(`${invite}&spectate=1&core=mock&transport=broadcast&dev=1`)
-  await expect(watcher.getByTestId('lobby-spectators')).toContainText('观众')
+  // 三个页面 + 信令往返，在并行跑套件时比单跑慢得多：所有跨页面断言都给足时间
+  await expect(watcher.getByTestId('lobby-spectators')).toContainText('观众', { timeout: 20000 })
   // 观众没有"准备开始"按钮，也不占玩家位（P2 仍然在等另一个玩家）
   await expect(watcher.getByTestId('lobby-ready')).toHaveCount(0)
-  await expect(host.getByTestId('lobby-spectators')).toContainText('观众')
+  await expect(host.getByTestId('lobby-spectators')).toContainText('观众', { timeout: 20000 })
 
   // 两位玩家准备 → 三人同时开局
   await host.getByTestId('lobby-ready').click()
@@ -46,8 +47,8 @@ test('@smoke 第三人以观众身份加入：不占玩家位、能看到对局�
   await expect(host.getByTestId('netplay-view')).toBeVisible({ timeout: 15000 })
   await expect(guest.getByTestId('netplay-view')).toBeVisible({ timeout: 15000 })
   await expect(watcher.getByTestId('netplay-view')).toBeVisible({ timeout: 15000 })
-  await expect(watcher.locator('.stage-title')).toContainText('观战')
-  await expect(watcher.getByTestId('netplay-sync')).toContainText('观战中')
+  await expect(watcher.locator('.stage-title')).toContainText('观战', { timeout: 20000 })
+  await expect(watcher.getByTestId('netplay-sync')).toContainText('观战中', { timeout: 20000 })
   // 观众不该有键位提示（他不打球，提示只会误导）
   await expect(watcher.getByTestId('key-hints')).toHaveCount(0)
 

@@ -13,8 +13,6 @@ export interface UrlParams {
   romSha1: string
   /** 邀请链接里带的文件名（只是提示，判定始终靠指纹） */
   romName: string
-  /** 内置免费游戏 id（受邀方无需任何文件） */
-  game: string
   /** 以观众身份加入（只看不打：不占玩家位、不需要手柄） */
   spectate: boolean
 }
@@ -43,7 +41,6 @@ export function readUrlParams(search: string | undefined | null): UrlParams {
     room: normalizeRoomCode(params.get('room')),
     romSha1: normalizeSha1(params.get('rom')),
     romName: (params.get('name') ?? '').trim(),
-    game: (params.get('game') ?? '').trim(),
     spectate: params.get('spectate') === '1',
   }
 }

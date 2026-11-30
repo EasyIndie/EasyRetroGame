@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { computeRomSha1, validateRom } from '@erg/rom'
 import type { StoredRomMeta } from '@erg/rom'
 import {
@@ -18,7 +18,6 @@ import { InputSettings } from './player/InputSettings.tsx'
 import { NetplayView } from './netplay/NetplayView.tsx'
 import { JoinRoom } from './netplay/JoinRoom.tsx'
 import { RomReady } from './home/RomReady.tsx'
-import { HOMEBREW_GAMES, findGame, type HomebrewGame } from './games/catalog.ts'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
 import { Home } from './home/Home.tsx'
 import { installDevModeShortcut, isDevMode } from './dev/devmode.ts'
@@ -30,8 +29,6 @@ interface LoadedRom {
   name: string
   sha1: string
   bytes: Uint8Array
-  /** 来自内置免费游戏时记录 id：邀请链接用它让受邀方零点击拿到同一份 ROM */
-  gameId?: string
 }
 
 export function App() {
@@ -49,8 +46,6 @@ export function App() {
   const expectedRomSha1 = urlParams.romSha1
   // 邀请链接里带文件名：受邀方据此确认"是不是同一个文件"（文件名只是提示，真正判定靠指纹）
   const expectedRomName = urlParams.romName
-  /** 邀请链接里的内置游戏 id（`?game=`）：受邀方无需任何文件即可加入 */
-  const gameFromUrl = urlParams.game
   /** null = 非联机；'' = 联机大厅（未指定房间）；其它 = 直接进该房间 */
   const [netplayRoom, setNetplayRoom] = useState<string | null>(roomFromUrl ? roomFromUrl : null)
   /**
@@ -69,7 +64,6 @@ export function App() {
   const [picked, setPicked] = useState<{
     meta: StoredRomMeta
     bytes: Uint8Array
-    gameId?: string
   } | null>(null)
 
   const changeTurboHz = useCallback((hz: number) => {
@@ -171,21 +165,6 @@ export function App() {
     [expectedRomSha1, joinCode, libraryStore],
   )
 
-  /**
-   * 取内置游戏的字节并校验指纹（目录里记了 sha1：文件被改过就拒绝运行）。
-   * 单独抽出来是因为"大厅里换游戏"也要用同一条路径，避免两份校验逻辑各说各话。
-   */
-  const fetchGameBytes = useCallback(async (game: HomebrewGame): Promise<Uint8Array> => {
-    const response = await fetch(game.file)
-    if (!response.ok) throw new Error(`内置游戏加载失败（HTTP ${response.status}）`)
-    const bytes = new Uint8Array(await response.arrayBuffer())
-    const validation = validateRom(bytes)
-    if (!validation.supported) throw new Error(validation.reason ?? '内置游戏校验失败')
-    const sha1 = await computeRomSha1(bytes)
-    if (sha1 !== game.sha1) throw new Error(`内置游戏 ${game.title} 校验失败（指纹不匹配），请刷新页面重试`)
-    return bytes
-  }, [])
-
   const openStored = useCallback(
     async (meta: StoredRomMeta) => {
       if (!libraryStore.available) return
@@ -213,70 +192,14 @@ export function App() {
   )
 
   /**
-   * 打开内置免费游戏。
-   *
-   * 这是"没有 ROM 也能开一局"的唯一合法入口：作品都是可再分发的开源游戏（见 games/catalog.ts），
-   * 联机时双方用同一份内置文件，指纹天然一致 —— 受邀方**不需要任何文件**。
-   */
-  const openGame = useCallback(
-    async (game: HomebrewGame, mode: 'single' | 'netplay' | 'ask' | 'join' = 'ask') => {
-      setError(null)
-      setBusy(true)
-      try {
-        const bytes = await fetchGameBytes(game)
-        const validation = validateRom(bytes)
-        if (!validation.supported) {
-          setError(validation.reason ?? '内置游戏校验失败')
-          return
-        }
-        const sha1 = game.sha1
-        if (mode === 'ask') {
-          setPicked({
-            meta: {
-              sha1,
-              name: game.title,
-              bytes: bytes.byteLength,
-              header: validation.header,
-              addedAt: Date.now(),
-            },
-            bytes,
-            gameId: game.id,
-          })
-          return
-        }
-        setLoaded({ name: game.title, sha1, bytes, gameId: game.id })
-        if (mode === 'netplay') setNetplayRoom('')
-        if (mode === 'join') setNetplayRoom(joinCode)
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause))
-      } finally {
-        setBusy(false)
-      }
-    },
-    [fetchGameBytes, joinCode],
-  )
-
-  /**
    * 联机大厅里"换游戏"：把本机运行的 ROM 换到房间要的那一份。
    *
-   * 只认两种来源：内置免费游戏（id 命中且指纹一致）或本机 ROM 库里已有同一份指纹。
-   * 两条都拿不到就返回 false —— 上层会提示用户自己选文件，而不是悄悄留在旧 ROM 上
-   * （那会在开局瞬间变成 desync，最难排查）。
+   * 只认本机 ROM 库里有同一份指纹；没有就返回 false —— 上层会让房主直传，
+   * 或者提示用户自己选文件。绝不在"悄悄留在旧 ROM 上"的情况下继续（开局瞬间必 desync）。
    */
   const adoptTarget = useCallback(
-    async (target: { romSha1: string; romName?: string; gameId?: string }): Promise<boolean> => {
+    async (target: { romSha1: string; romName?: string }): Promise<boolean> => {
       setError(null)
-      const game = target.gameId ? findGame(target.gameId) : undefined
-      if (game && game.sha1 === target.romSha1) {
-        try {
-          const bytes = await fetchGameBytes(game)
-          setLoaded({ name: game.title, sha1: game.sha1, bytes, gameId: game.id })
-          return true
-        } catch (cause) {
-          setError(cause instanceof Error ? cause.message : String(cause))
-          return false
-        }
-      }
       const hit = await libraryStore.find(target.romSha1)
       if (hit) {
         const bytes = await libraryStore.read(hit.sha1)
@@ -287,7 +210,7 @@ export function App() {
       }
       return false
     },
-    [fetchGameBytes, libraryStore],
+    [libraryStore],
   )
 
   /** 大厅里用户自己选文件：校验指纹必须与房间要的一致 */
@@ -319,23 +242,6 @@ export function App() {
     [libraryStore],
   )
 
-  /**
-   * 邀请链接带 `?game=`（内置免费游戏）：受邀方零点击进入，不需要任何文件。
-   *
-   * **每个链接只自动开一次**（`autoOpenedGame`）。否则退出对局后 `loaded` 变 null、
-   * 这个 effect 会再次触发，把用户从首页拽回"单人或联机"的选择页 ——
-   * 真机表现是"点了离开对局，却退不出来"。
-   */
-  const autoOpenedGame = useRef<string | null>(null)
-  useEffect(() => {
-    if (!gameFromUrl || loaded) return
-    if (autoOpenedGame.current === gameFromUrl) return
-    const game = findGame(gameFromUrl)
-    if (!game) return
-    autoOpenedGame.current = gameFromUrl
-    void openGame(game, joinCode ? 'join' : 'ask')
-  }, [gameFromUrl, joinCode, loaded, openGame])
-
   // 开发者模式快捷键：`Ctrl/Cmd + Alt + Shift + D`（页面任意位置都生效，含游戏内）
   useEffect(() => installDevModeShortcut(), [])
 
@@ -364,7 +270,6 @@ export function App() {
           coreBuildId={coreBuildId}
           rom={{ name: loaded.name, sha1: loaded.sha1, bytes: loaded.bytes }}
           displayName={displayName(loaded.sha1)}
-          {...(loaded.gameId ? { gameId: loaded.gameId } : {})}
           profile={profile}
           turboHz={turboHz}
           settingsOpen={settingsOpen}
@@ -418,7 +323,6 @@ export function App() {
               name: picked.meta.name,
               sha1: picked.meta.sha1,
               bytes: picked.bytes,
-              ...(picked.gameId ? { gameId: picked.gameId } : {}),
             })
             setPicked(null)
           }}
@@ -428,7 +332,6 @@ export function App() {
               name: picked.meta.name,
               sha1: picked.meta.sha1,
               bytes: picked.bytes,
-              ...(picked.gameId ? { gameId: picked.gameId } : {}),
             })
             setPicked(null)
           }}
@@ -466,8 +369,6 @@ export function App() {
   return (
     <>
       <Home
-        games={HOMEBREW_GAMES}
-        onPlayGame={(game, mode) => void openGame(game, mode)}
         library={library}
         expectedSha1={expectedRomSha1}
         busy={busy}

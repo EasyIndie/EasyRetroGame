@@ -1,4 +1,5 @@
 import { type Page, expect, test } from '@playwright/test'
+import { FIXTURE_SHA1, hostRoom, joinRoomWithFixtureRom } from './helpers.ts'
 
 /**
  * 真浏览器双实例联机验收（需要信令服务 + WebRTC）。
@@ -28,13 +29,10 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
     const guest = await context.newPage()
 
     await host.goto('/?core=mock&transport=broadcast')
-    // 内置双人游戏：「邀请联机」直接进大厅（不再有开发版"试玩"入口）
-    await host.getByTestId('netplay-game-dabg').click()
-    await host.getByTestId('lobby-create').click()
-    const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
+    const roomCode = await hostRoom(host)
 
-    // 邀请链接自带 &game=<内置游戏>：受邀方零点击进大厅，不需要任何文件
-    await guest.goto(`/?core=mock&room=${roomCode}&transport=broadcast&game=dabg`)
+    // 同一个 context 共享 IndexedDB：受邀方打开邀请链接即命中同一份 ROM（零点击进大厅）
+    await guest.goto(`/?core=mock&room=${roomCode}&rom=${FIXTURE_SHA1}`)
     await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
 
     // 双方都必须能看到对方的准备状态（曾经完全看不到，导致不知道在等谁）
@@ -80,15 +78,10 @@ test.describe('netplay · 双实例 WebRTC', () => {
 
     // 房主：加载 ROM → 点"联机开一局" → 建房
     await host.goto('/?core=mock')
-    // 内置双人游戏：「邀请联机」直接进大厅（不再有开发版"试玩"入口）
-    await host.getByTestId('netplay-game-dabg').click()
-    await host.getByTestId('lobby-create').click()
-    const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
-    expect(roomCode).toMatch(/^[A-Z0-9]{6}$/)
+    const roomCode = await hostRoom(host)
 
-    // 受邀者：打开邀请链接 → 给 ROM → 自动进大厅
-    await guest.goto(`/?core=mock&room=${roomCode}`)
-    await guest.getByTestId('load-test-rom').click()
+    // 受邀者：打开邀请链接 → 给 ROM → 自动进大厅（独立上下文，库是空的）
+    await joinRoomWithFixtureRom(guest, `/?core=mock&room=${roomCode}`)
     await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 15000 })
     await expect(host.getByTestId('lobby')).toContainText('玩家', { timeout: 15000 })
 
@@ -134,11 +127,9 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
 
     await host.goto('/?core=mock&transport=relay')
     // 内置双人游戏：「邀请联机」直接进大厅（不再有开发版"试玩"入口）
-    await host.getByTestId('netplay-game-dabg').click()
-    await host.getByTestId('lobby-create').click()
-    const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
+    const roomCode = await hostRoom(host)
 
-    await guest.goto(`/?core=mock&room=${roomCode}&transport=relay&game=dabg`)
+    await joinRoomWithFixtureRom(guest, `/?core=mock&room=${roomCode}&transport=relay`)
     await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
     // 双方都必须能看到对方的准备状态（曾经完全看不到，导致不知道在等谁）
     await expect(host.getByTestId('peer-ready-peer')).toHaveText('未准备')
@@ -196,12 +187,10 @@ test.describe('netplay · P2P 失败自动降级', () => {
 
     await host.goto('/?core=mock')
     // 内置双人游戏：「邀请联机」直接进大厅（不再有开发版"试玩"入口）
-    await host.getByTestId('netplay-game-dabg').click()
-    await host.getByTestId('lobby-create').click()
-    const roomCode = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
+    const roomCode = await hostRoom(host)
 
-    // 邀请链接自带 &game=<内置游戏>：受邀方零点击进大厅
-    await guest.goto(`/?core=mock&room=${roomCode}&game=dabg`)
+    // 同一个 context 共享 IndexedDB：受邀方打开邀请链接即命中同一份 ROM
+    await guest.goto(`/?core=mock&room=${roomCode}&rom=${FIXTURE_SHA1}`)
     await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
     await host.getByTestId('lobby-ready').click()
     await guest.getByTestId('lobby-ready').click()

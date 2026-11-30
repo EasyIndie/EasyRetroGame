@@ -112,8 +112,10 @@ for (const viewport of VIEWPORTS) {
   await page.screenshot({ path: homeLibrary, fullPage: true })
   written.push(homeLibrary)
 
-  // 8. 联机大厅（用内置双人游戏发起，无需任何 ROM 文件）
-  await page.getByTestId('netplay-game-dabg').click()
+  // 8. 联机大厅（用刚才上传的那份 ROM 发起）
+  await page.getByTestId('exit').click()
+  await page.waitForTimeout(200)
+  await page.locator('li[data-testid^="rom-"] [data-testid^="netplay-"]').first().click()
   await page.waitForTimeout(200)
   const lobbyIdle = join(OUT, `${tag}-08-lobby-idle.png`)
   await page.screenshot({ path: lobbyIdle })

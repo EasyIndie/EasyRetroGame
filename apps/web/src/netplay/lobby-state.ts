@@ -57,17 +57,15 @@ export const PEER_GRACE_MS = 10_000
 export interface InviteContext {
   romSha1: string
   romName?: string
-  gameId?: string
 }
 
 /**
  * 邀请链接：房间码 + ROM 指纹（本机有同一份 → 零点击进大厅）+ 文件名（帮助对方找文件）。
  * 只带"指纹"和"文件名"，**不**带任何内容 —— 见 ADR 0003。
  */
-export function inviteLink(code: string, sha1: string, name?: string, gameId?: string): string {
+export function inviteLink(code: string, sha1: string, name?: string): string {
   const params = new URLSearchParams({ room: code, rom: sha1 })
   if (name) params.set('name', name)
-  if (gameId) params.set('game', gameId)
   return `${globalThis.location?.origin ?? ''}/?${params.toString()}`
 }
 
@@ -75,8 +73,8 @@ export function inviteLink(code: string, sha1: string, name?: string, gameId?: s
  * 观众邀请链接：和玩家链接同一份 ROM（观众要在本机跑同一份内核才能逐帧跟上），
  * 只多一个 `spectate=1` —— 它让客户端"以观众身份加入"，不占玩家位、不参与开局判定。
  */
-export function spectateLink(code: string, sha1: string, name?: string, gameId?: string): string {
-  return `${inviteLink(code, sha1, name, gameId)}&spectate=1`
+export function spectateLink(code: string, sha1: string, name?: string): string {
+  return `${inviteLink(code, sha1, name)}&spectate=1`
 }
 
 /**
@@ -117,12 +115,7 @@ export function applyRoom(previous: LobbyState, room: RoomMessage, invite: Invit
     roles: room.roles ?? {},
     isSpectator: (room.roles?.[room.you] ?? 'player') === 'spectator',
     // 受邀方若本机已有同一份 ROM，可直接进大厅
-    inviteUrl: inviteLink(
-      room.room,
-      inviteRom,
-      target?.romName ?? invite.romName,
-      target?.gameId ?? invite.gameId,
-    ),
+    inviteUrl: inviteLink(room.room, inviteRom, target?.romName ?? invite.romName),
     // 房间里重新出现两个人 → 掉线状态清零（对方回来了）
     peerLostAt: room.peers.length >= 2 ? null : previous.peerLostAt,
   }

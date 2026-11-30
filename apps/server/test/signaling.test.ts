@@ -225,10 +225,10 @@ describe('signaling server', () => {
     host.send({
       t: 'pick',
       v: PROTOCOL_VERSION,
-      target: { romSha1: 'rom-b', romName: 'B.nes', gameId: 'dabg' },
+      target: { romSha1: 'rom-b', romName: 'B.nes' },
     })
     const retargeted = await waitForNewRoom(guest, retargetMarker)
-    expect(retargeted.target).toEqual({ romSha1: 'rom-b', romName: 'B.nes', gameId: 'dabg' })
+    expect(retargeted.target).toEqual({ romSha1: 'rom-b', romName: 'B.nes' })
     expect(retargeted.ready).toEqual({ host: false, guest: false })
     expect(retargeted.state).toBe('waiting')
     // 房主自己的身份也跟着更新（否则一会儿握手比对会判成"ROM 不一致"）

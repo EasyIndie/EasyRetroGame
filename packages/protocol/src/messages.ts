@@ -34,10 +34,8 @@ export interface PeerSummary {
  */
 export interface RoomTarget {
   romSha1: string
-  /** 文件名或游戏标题（只用于显示，帮助对方找文件） */
+  /** 文件名（只用于显示，帮助对方找文件） */
   romName?: string
-  /** 内置免费游戏 id：受邀方零点击即可拿到同一份 ROM */
-  gameId?: string
 }
 
 /** 客户端 → 服务端：加入房间并声明自己的 ROM/内核身份 */
@@ -358,7 +356,7 @@ export function decode(raw: string): Message {
 function assertTarget(value: unknown): asserts value is RoomTarget {
   if (!isObject(value)) throw new ProtocolError('target 必须是对象', 'shape')
   if (!isString(value.romSha1)) throw new ProtocolError('target.romSha1 必须是字符串', 'shape')
-  for (const key of ['romName', 'gameId']) {
+  for (const key of ['romName']) {
     const field = value[key]
     if (field !== undefined && !isString(field))
       throw new ProtocolError(`target.${key} 必须是字符串`, 'shape')

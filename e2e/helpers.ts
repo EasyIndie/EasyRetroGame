@@ -1,0 +1,49 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { expect, type Page } from '@playwright/test'
+
+/**
+ * e2e 公共入口。
+ *
+ * 内置免费游戏已下架（ADR 0004 追加），所以"开一局"必须有一份 ROM。
+ * 这里统一用仓库自带的最小测试 ROM（无版权争议、可复现），
+ * 这样用例不依赖任何外部资产，也不会因为"内置目录换人"而集体变红。
+ */
+export const FIXTURE_ROM = resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes')
+/** 与 FIXTURE_ROM 对应的 SHA-1（邀请链接里的 `?rom=` 用它，才能在本机库命中） */
+export const FIXTURE_SHA1 = createHash('sha1').update(readFileSync(FIXTURE_ROM)).digest('hex')
+
+/** 首页拖入测试 ROM（走真实用户路径） */
+export async function uploadFixtureRom(page: Page): Promise<void> {
+  await page.setInputFiles('[data-testid=rom-input]', FIXTURE_ROM)
+  await expect(page.getByTestId('rom-ready')).toBeVisible()
+}
+
+/** 单人开一局：上传 → 准备页选"自己玩" → 播放器就绪 */
+export async function startSinglePlayer(page: Page): Promise<void> {
+  await uploadFixtureRom(page)
+  await page.getByTestId('ready-single').click()
+  await expect(page.getByTestId('player')).toBeVisible()
+}
+
+/** 房主开联机房间：上传 → 准备页选"邀请联机" → 建房 */
+export async function hostRoom(page: Page): Promise<string> {
+  await uploadFixtureRom(page)
+  await page.getByTestId('ready-netplay').click()
+  await page.getByTestId('lobby-create').click()
+  const code = (await page.getByTestId('lobby').locator('.count').innerText()).trim()
+  expect(code).toMatch(/^[A-Z0-9]{6}$/)
+  return code
+}
+
+/**
+ * 受邀方加入（**独立存储分区**的上下文：库是空的，必须自己提供 ROM）。
+ * 走的是"受邀方专用加入页"：打开链接 → 拖入同一份文件 → 自动进大厅。
+ */
+export async function joinRoomWithFixtureRom(page: Page, url: string): Promise<void> {
+  await page.goto(url)
+  await expect(page.getByTestId('join-screen')).toBeVisible()
+  await page.setInputFiles('[data-testid=rom-input]', FIXTURE_ROM)
+  await expect(page.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
+}

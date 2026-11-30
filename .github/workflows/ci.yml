@@ -20,14 +20,13 @@ jobs:
       - name: 禁止提交游戏 ROM
         run: |
           set -e
-          # 例外：apps/web/public/games/ 下是**明确允许再分发**的内置游戏（docs/games.md 逐款记录许可与 sha1）
-          matches=$(git ls-files | grep -Ei '\.(nes|fds|unf|unif)$' | grep -v '^apps/web/public/games/' || true)
+          matches=$(git ls-files | grep -Ei '\.(nes|fds|unf|unif)$' || true)
           if [ -n "$matches" ]; then
             echo "::error::仓库中出现了 ROM 文件："
             echo "$matches"
             exit 1
           fi
-          echo "OK: 无用户 ROM 入库（内置免费游戏已白名单）"
+          echo "OK: 仓库内无任何 ROM 文件（用户 ROM 与内置游戏都不入库）"
       - name: golden 变更提示
         if: github.event_name == 'pull_request'
         run: |
