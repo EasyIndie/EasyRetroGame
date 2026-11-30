@@ -258,6 +258,8 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     if (!options.romSha1) return null
     const peer = state.peers.find((item) => item.peerId !== state.peerId)
     if (!peer) return null
+    // 对端还没有 ROM（正在等直传）：这不是"不一致"，别用一条警告把人挡住
+    if (!peer.romSha1) return null
     return comparePeerIdentity({ ...selfSummary, peerId: peer.peerId }, peer)
   }, [options.romSha1, selfSummary, state.peers, state.peerId])
 
