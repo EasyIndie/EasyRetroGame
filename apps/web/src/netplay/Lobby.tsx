@@ -343,7 +343,8 @@ export function Lobby({
         )}
 
         <ul className="lobby-peers">
-          {lobby.peers.map((peer) => {
+          {/* 只列玩家：观众单独一段，否则同一个人会在两个列表里各出现一次 */}
+          {playerPeers.map((peer) => {
             const isSelf = peer.peerId === lobby.peerId
             const slot = lobby.slots?.[peer.peerId]
             const ready = Boolean(lobby.ready[peer.peerId])
