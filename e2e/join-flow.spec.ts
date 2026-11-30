@@ -83,3 +83,31 @@ test('@smoke 退出对局后不再沿用邀请链接里的房间码', async ({ p
   await expect(page.getByTestId('lobby')).toBeVisible()
   await expect(page.getByTestId('lobby')).not.toContainText('ZZZZZZ')
 })
+
+/**
+ * 离开对局必须真的回到首页。
+ *
+ * 这是一个真机发现的 bug：从邀请链接（`?game=`）进来的玩家打完点「离开对局」，
+ * 会因为 "自动打开内置游戏" 的 effect 再次触发而被送回"单人或联机"选择页 ——
+ * 表现就是"点离开对局退不出来"。
+ */
+test('@smoke 从邀请链接进房打完一局后，离开对局回到首页（不是准备页）', async ({ context }) => {
+  const host = await context.newPage()
+  await host.goto('/?core=mock&transport=broadcast')
+  await host.getByTestId('netplay-game-dabg').click()
+  await host.getByTestId('lobby-create').click()
+  const invite = await host.getByTestId('lobby-invite').inputValue()
+
+  const guest = await context.newPage()
+  await guest.goto(`${invite}&core=mock&transport=broadcast`)
+  await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 10000 })
+
+  await host.getByTestId('lobby-ready').click()
+  await guest.getByTestId('lobby-ready').click()
+  await expect(guest.getByTestId('netplay-view')).toBeVisible({ timeout: 15000 })
+
+  await guest.getByTestId('netplay-leave').click()
+  await expect(guest.getByTestId('home')).toBeVisible({ timeout: 10000 })
+  // 不能再冒出来"自己玩 / 和朋友玩"的选择页
+  await expect(guest.getByTestId('rom-ready')).toHaveCount(0)
+})

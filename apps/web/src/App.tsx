@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { computeRomSha1, validateRom } from '@erg/rom'
 import type { StoredRomMeta } from '@erg/rom'
 import {
@@ -319,11 +319,20 @@ export function App() {
     [libraryStore],
   )
 
-  // 邀请链接带 ?game=（内置免费游戏）：受邀方零点击进入，不需要任何文件
+  /**
+   * 邀请链接带 `?game=`（内置免费游戏）：受邀方零点击进入，不需要任何文件。
+   *
+   * **每个链接只自动开一次**（`autoOpenedGame`）。否则退出对局后 `loaded` 变 null、
+   * 这个 effect 会再次触发，把用户从首页拽回"单人或联机"的选择页 ——
+   * 真机表现是"点了离开对局，却退不出来"。
+   */
+  const autoOpenedGame = useRef<string | null>(null)
   useEffect(() => {
     if (!gameFromUrl || loaded) return
+    if (autoOpenedGame.current === gameFromUrl) return
     const game = findGame(gameFromUrl)
     if (!game) return
+    autoOpenedGame.current = gameFromUrl
     void openGame(game, joinCode ? 'join' : 'ask')
   }, [gameFromUrl, joinCode, loaded, openGame])
 
