@@ -48,12 +48,22 @@ export function QrCode(props: QrCodeProps) {
     return { path: parts.join(''), modules: count }
   }, [value])
 
+  /**
+   * 让每个模块正好落在整数像素上。
+   *
+   * 固定 150px 时 29 个模块 → 5.17px/模块，浏览器做亚像素插值，模块边缘发灰 ——
+   * 实测那样手机扫不出来（同一张码用整数倍缩放就能扫）。
+   * 所以按请求尺寸反算整数倍（至少 3px/模块），实际尺寸可能略大于 `size`。
+   */
+  const scale = Math.max(3, Math.round(size / (modules + 4)))
+  const pixels = (modules + 4) * scale
+
   return (
     <svg
       className="qr"
       viewBox={`-2 -2 ${modules + 4} ${modules + 4}`}
-      width={size}
-      height={size}
+      width={pixels}
+      height={pixels}
       role="img"
       aria-label={label}
       data-testid="invite-qr"
