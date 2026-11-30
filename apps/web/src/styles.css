@@ -708,6 +708,18 @@ button.ghost:hover:not(:disabled) {
   flex-wrap: wrap;
 }
 
+/* 按钮里的小键位提示：告诉用户"这一步有键盘捷径"，而不是让他去猜 */
+.hd-key {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
 .kbd-hint {
   display: flex;
   align-items: center;
@@ -2988,5 +3000,138 @@ button:disabled,
 
   .home-swap .dropzone .btn-play {
     width: 100%;
+  }
+}
+
+/* ---------- 触屏控制器（只在触屏设备出现） ---------- */
+
+.touch-pad {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  /* 触屏设备上"键帽"没有意义（没有物理键盘），让位给触屏控制器 */
+  [data-testid='key-hints'] {
+    display: none;
+  }
+
+  .touch-pad {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'dpad actions'
+      'system system';
+    align-items: center;
+    justify-items: center;
+    gap: 8px 10px;
+    padding: 4px;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+}
+
+.touch-dpad {
+  grid-area: dpad;
+  display: grid;
+  grid-template-columns: repeat(3, 44px);
+  grid-template-rows: repeat(3, 44px);
+  gap: 4px;
+}
+
+.touch-actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.touch-system {
+  grid-area: system;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.touch-key {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  touch-action: none;
+  transition:
+    transform 60ms ease,
+    background 60ms ease,
+    border-color 60ms ease;
+}
+
+.touch-key.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: scale(0.94);
+}
+
+.touch-key:disabled {
+  opacity: 0.4;
+}
+
+.pad-up {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.pad-left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.pad-right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.pad-down {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+.touch-small {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.touch-round {
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  font-size: 16px;
+}
+
+/* 窄屏（绝大多数手机）：再缩一档，保证一行放得下、不横向溢出 */
+@media (pointer: coarse) and (width <= 480px) {
+  .touch-dpad {
+    grid-template-columns: repeat(3, 38px);
+    grid-template-rows: repeat(3, 38px);
+  }
+
+  .touch-round {
+    width: 54px;
+    height: 54px;
+  }
+
+  .touch-key {
+    font-size: 13px;
   }
 }

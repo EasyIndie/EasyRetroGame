@@ -312,12 +312,12 @@ function median(values: number[]): number {
   return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!
 }
 
-/** 供 UI 展示的中文状态文案 */
+/** 供 UI 展示的中文状态文案（先说结论，再说人话，最后给一句可行动作） */
 export function describeSession(snapshot: NetplaySnapshot): string {
-  if (snapshot.desyncs > 0) return `已检测到不同步（${snapshot.desyncs} 次）`
+  if (snapshot.desyncs > 0) return `画面已不同步（${snapshot.desyncs} 次）· 建议重开一局`
   // "等待对端输入"是正常的偶尔现象；只有明显卡顿时才算问题，
   // 否则状态条会长期显示"等待对方输入…"，让人误以为有问题（实测 4% 卡顿也会常亮）。
-  if (snapshot.stallRatio > 0.25) return '网络不稳（频繁等待对端）'
-  if (snapshot.stallRatio > 0.1) return '偶有等待对端输入'
+  if (snapshot.stallRatio > 0.25) return '网络不稳：经常在等对方 · 试着靠近路由器或换中继'
+  if (snapshot.stallRatio > 0.1) return '偶尔要等对方输入 · 还打得动'
   return '同步正常'
 }

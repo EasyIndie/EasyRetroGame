@@ -100,6 +100,23 @@ test('@smoke 校验失败时给出可读原因，不进入播放器', async ({ p
   await expect(page.getByTestId('player')).toHaveCount(0)
 })
 
+test('@smoke 不支持的 mapper 会说明"这块板子叫什么"，而不是只丢一个数字', async ({ page }) => {
+  await page.goto('/?core=mock')
+  // mapper 24（VRC6）：iNES 头 flags6=0x80 / flags7=0x10
+  const rom = Buffer.alloc(16 + 16 * 1024)
+  rom.set([0x4e, 0x45, 0x53, 0x1a, 1, 0, 0x80, 0x10], 0)
+  await page.setInputFiles('[data-testid=rom-input]', {
+    name: 'vrc6.nes',
+    mimeType: 'application/octet-stream',
+    buffer: rom,
+  })
+  const error = page.getByTestId('rom-error')
+  await expect(error).toContainText('VRC6')
+  await expect(error).toContainText('mapper 24')
+  await expect(error).toContainText('NROM') // 告诉用户"我们能跑哪些"
+  await expect(page.getByTestId('player')).toHaveCount(0)
+})
+
 test('@smoke 播放后可暂停与退出，暂停期间帧不再推进', async ({ page }) => {
   await page.goto('/?core=mock')
   await uploadRomAndStart(page)
@@ -579,4 +596,50 @@ test('@smoke 顶栏按钮图标统一使用 SVG（不用 emoji）', async ({ pag
     }),
   )
   expect(new Set(sizes).size).toBe(1)
+})
+
+/**
+ * 触屏：手机上必须真的能玩。
+ *
+ * 之前移动端能打开页面却完全没法操作 —— 点进游戏就是一张不能动的画面。
+ * 这里用触屏上下文真实点按，断言内核收到的位掩码确实变了（不是"看起来有个按钮"）。
+ */
+test('@smoke 触屏控制器：方向与按键真的送到内核', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    storageState: {
+      cookies: [],
+      origins: [{ origin: 'http://127.0.0.1:5173', localStorage: [{ name: 'erg.devmode', value: '1' }] }],
+    },
+  })
+  const page = await context.newPage()
+  await page.goto('/?core=mock')
+  await page.locator('[data-testid^="play-game-"]').first().click()
+  await page.getByTestId('start').click()
+
+  await expect(page.getByTestId('touch-controls')).toBeVisible()
+  const applied = () =>
+    page.evaluate(
+      () => (globalThis as never as { __ergInput?: { applied: number[] } }).__ergInput?.applied[0] ?? 0,
+    )
+
+  // 按住方向键：位 7（RIGHT）
+  const right = page.getByTestId('touch-right')
+  await right.dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true, bubbles: true })
+  await expect.poll(applied, { timeout: 3000 }).toBeGreaterThan(0)
+  expect(await applied()).toBe(1 << 7)
+  // 按钮要给出按下的视觉反馈（手机上"有没有按到"只能靠这个）
+  await expect(right).toHaveClass(/is-on/)
+  await right.dispatchEvent('pointerup', { pointerId: 1, isPrimary: true, bubbles: true })
+  await expect.poll(applied, { timeout: 3000 }).toBe(0)
+
+  // A 键：位 8
+  const jump = page.getByTestId('touch-a')
+  await jump.dispatchEvent('pointerdown', { pointerId: 2, isPrimary: true, bubbles: true })
+  await expect.poll(async () => ((await applied()) & (1 << 8)) !== 0, { timeout: 3000 }).toBe(true)
+  await jump.dispatchEvent('pointerup', { pointerId: 2, isPrimary: true, bubbles: true })
+
+  await context.close()
 })

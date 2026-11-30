@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { isValidRoomCode } from '@erg/protocol'
+import { PEER_GRACE_MS } from './lobby-state.ts'
 import type { LobbyState } from './useLobby.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 
@@ -213,10 +214,12 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
             )
           })}
           {lobby.peers.length < 2 && (
-            <li className="empty">
+            <li className="empty" data-testid="lobby-peer-missing">
               <span className="peer-slot">P2</span>
-              <span className="peer-name">等待对方加入…</span>
-              <span className="peer-ready">未加入</span>
+              <span className="peer-name">
+                {lobby.peerLostAt ? '对方断线了，正在等它回来…' : '等待对方加入…'}
+              </span>
+              <span className="peer-ready">{lobby.peerLostAt ? '重连中' : '未加入'}</span>
             </li>
           )}
         </ul>
@@ -229,6 +232,13 @@ export function Lobby({ lobby, onBack, romName }: LobbyProps) {
         {lobby.message && (
           <p className="warn" data-testid="lobby-message">
             {lobby.message}
+          </p>
+        )}
+
+        {/* 掉线宽限：10 秒内对方回来就不用重开房（以前是一次抖动就把房间拆了） */}
+        {lobby.peerLostAt !== null && lobby.peers.length < 2 && (
+          <p className="note" data-testid="lobby-reconnect">
+            对方断线了，最多等 {Math.round(PEER_GRACE_MS / 1000)} 秒；房间码仍然有效。
           </p>
         )}
 

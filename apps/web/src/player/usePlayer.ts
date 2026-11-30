@@ -30,6 +30,7 @@ import {
   pollGamepads,
   resolveInput,
 } from '@erg/input'
+import type { TouchState } from '@erg/input'
 import { loadEmulator } from './loadCore.ts'
 import { HUD_INTERVAL_MS, emptyHud, p95, pushSample } from './hud-sample.ts'
 import type { HudSnapshot, PlayerStatus } from './types.ts'
@@ -45,6 +46,8 @@ export interface UsePlayerOptions {
   turboHz: number
   /** 设置面板是否打开：打开时不要让游戏同时吃掉按键（改键时会被自己按的键带跑） */
   settingsOpen?: boolean
+  /** 触屏输入（手机/平板）。不传则只能靠键盘/手柄 */
+  touch?: TouchState
   /** 联机会话（存在时由它驱动帧推进与输入） */
   netplay?: {
     pump(): boolean
@@ -229,8 +232,11 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
   const settingsOpenRef = useRef(options.settingsOpen ?? false)
   useEffect(() => {
     settingsOpenRef.current = options.settingsOpen ?? false
-    if (settingsOpenRef.current) runtime.current.keyboard?.reset()
-  }, [options.settingsOpen])
+    if (settingsOpenRef.current) {
+      runtime.current.keyboard?.reset()
+      options.touch?.clear()
+    }
+  }, [options.settingsOpen, options.touch])
 
   // 人数与键盘端口同样走 ref：tick 是长生命周期的闭包，
   // 直接读 props 会一直用初始值（改了设置没反应，必须重开才生效）。
@@ -329,6 +335,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       const [port0, port1] = resolveInput({
         keyboard: state.keyboard?.bits() ?? 0,
         gamepads: pollGamepads(() => navigator.getGamepads?.() ?? []),
+        touch: options.touch?.bits() ?? 0,
         players: playersRef.current,
         keyboardPort: keyboardPortRef.current,
       })

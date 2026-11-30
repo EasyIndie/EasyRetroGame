@@ -1,4 +1,5 @@
-import type { StoredRomMeta } from '@erg/rom'
+import { useEffect } from 'react'
+import { type StoredRomMeta, describeMapper } from '@erg/rom'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 
@@ -19,6 +20,25 @@ export interface RomReadyProps {
  * 不该由一次拖拽替用户决定。这一屏只有一个问题、两个按钮。
  */
 export function RomReady(props: RomReadyProps) {
+  const { onSingle, onBack } = props
+  /**
+   * 键盘也能走完这一屏：Enter 直接单人开局，Esc 退回。
+   * 拖文件 → 回车 → 开玩，中间不再需要找鼠标（路径再压一步）。
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        onSingle()
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        onBack()
+      }
+    }
+    globalThis.addEventListener?.('keydown', onKeyDown)
+    return () => globalThis.removeEventListener?.('keydown', onKeyDown)
+  }, [onBack, onSingle])
+
   return (
     <main className="sheetpage" data-testid="rom-ready">
       <div className="card ready-card">
@@ -33,7 +53,7 @@ export function RomReady(props: RomReadyProps) {
         <div className="ready-rom">
           <strong data-testid="ready-rom-name">{props.rom.name}</strong>
           <span>
-            mapper {props.rom.header.mapper} · {(props.rom.bytes / 1024).toFixed(0)}KB · 指纹{' '}
+            {describeMapper(props.rom.header.mapper)} · {(props.rom.bytes / 1024).toFixed(0)}KB · 指纹{' '}
             {props.rom.sha1.slice(0, 8)}
           </span>
         </div>
@@ -42,7 +62,7 @@ export function RomReady(props: RomReadyProps) {
           <h3>自己玩</h3>
           <p className="note">直接开始单人对局。</p>
           <button type="button" className="btn-go" onClick={props.onSingle} data-testid="ready-single">
-            单人开始
+            单人开始 <kbd className="hd-key">Enter</kbd>
           </button>
         </section>
 
@@ -60,7 +80,7 @@ export function RomReady(props: RomReadyProps) {
 
         <div className="card-actions">
           <button type="button" className="btn-quiet" onClick={props.onBack} data-testid="ready-back">
-            换一个 ROM
+            换一个 ROM <kbd className="hd-key">Esc</kbd>
           </button>
         </div>
       </div>

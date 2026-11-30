@@ -22,6 +22,7 @@ import { NetplaySession, describeSession, recommendInputDelay } from '@erg/netpl
 import { createRelayTransport, createWebRtcTransport, parseIceServers } from '@erg/transport-webrtc'
 import { createBroadcastTransport } from '@erg/transport-broadcast'
 import { loadEmulator } from '../player/loadCore.ts'
+import { PEER_GRACE_MS } from './lobby-state.ts'
 import { Lobby } from './Lobby.tsx'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
@@ -113,6 +114,36 @@ export function NetplayView(props: NetplayViewProps) {
   const [error, setError] = useState<string | undefined>(undefined)
   const [starting, setStarting] = useState(false)
   const [notice, setNotice] = useState<string | undefined>(undefined)
+  /**
+   * 对端掉线时间戳（宽限期起点）；null = 正常。
+   *
+   * 两个来源都要接：
+   *   - 信令层（`lobby.peerLostAt`）：对方关页面/断网 → 服务端通知，最可靠；
+   *   - 传输层（session 的 bye）：对局中数据通道先断的情况。
+   */
+  const [sessionByeAt, setSessionByeAt] = useState<number | null>(null)
+  const peerLostAt = lobby.peerLostAt ?? sessionByeAt
+  /** 宽限倒计时用的"现在"：每 500ms 走一格（只在掉线时才转） */
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (peerLostAt === null) return
+    const timer = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(timer)
+  }, [peerLostAt])
+
+  // 宽限期内对端回来（大厅快照里重新出现两个人）→ 清掉掉线状态并恢复推进
+  useEffect(() => {
+    if (peerLostAt !== null && lobby.peers.length >= 2) {
+      setSessionByeAt(null)
+      setNotice('对方回来了，继续对局')
+    }
+  }, [lobby.peers.length, peerLostAt])
+
+  // 暂停/恢复跟着掉线状态走：掉线时必须停（锁步两端同帧才安全）
+  useEffect(() => {
+    runtime.current.session?.setPaused(peerLostAt !== null)
+  }, [peerLostAt])
 
   const remotePeerId = lobby.peers.find((peer) => peer.peerId !== lobby.peerId)?.peerId
 
@@ -242,7 +273,11 @@ export function NetplayView(props: NetplayViewProps) {
           return applyTurbo(port0, frame, turboRef.current)
         },
         onDesync: ({ frame }) => setError(`第 ${frame} 帧检测到不同步。请确认双方 ROM 与内核完全一致。`),
-        onRemoteBye: () => setError('对端已离开对局'),
+        onRemoteBye: () => {
+          // 不立刻结束对局：先走 10 秒宽限（见 PEER_GRACE_MS），
+          // 网络抖动/切后台很常见，一次抖动就把人踢出去会让产品显得不稳。
+          setSessionByeAt(Date.now())
+        },
       })
 
       runtime.current = {
@@ -374,9 +409,20 @@ export function NetplayView(props: NetplayViewProps) {
 
   // 正式版只显示"能不能玩"（同步正常 / 不同步 / 连接中）；帧号、卡顿率、RTT、
   // 传输类型这些是排障用的，收进开发版。
-  const statusText = live
-    ? describeSession({ ...live, resends: 0, hashesSent: 0, hashesReceived: 0 })
-    : '正在连接…'
+  /**
+   * 掉线宽限：暂停推进，倒计时 10 秒；超时才算真的断了。
+   * 暂停是必须的 —— 一方继续推进就会 desync（锁步的前提是两边同帧）。
+   */
+  const graceLeftMs = peerLostAt === null ? 0 : Math.max(0, PEER_GRACE_MS - (now - peerLostAt))
+  const graceExpired = peerLostAt !== null && graceLeftMs === 0
+
+  const statusText = graceExpired
+    ? '对方已断开 · 对局结束'
+    : peerLostAt !== null
+      ? `对方断线了 · 等待重连 ${Math.ceil(graceLeftMs / 1000)}s`
+      : live
+        ? describeSession({ ...live, resends: 0, hashesSent: 0, hashesReceived: 0 })
+        : '正在连接…'
 
   return (
     <div className="stage" data-testid="netplay-view" ref={stageRef}>

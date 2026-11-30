@@ -38,11 +38,17 @@ export function resolveInput(options: {
   gamepads: [InputBits, InputBits]
   players: PlayerCount
   keyboardPort: KeyboardPort
+  /**
+   * 触屏输入（手机/平板）。和键盘一样"属于某个端口的玩家"：
+   * 单人时就是 P1；双人时跟随 `keyboardPort` 的归属（触屏是那块屏幕的主人在用）。
+   */
+  touch?: InputBits
 }): [InputBits, InputBits] {
   const { keyboard, gamepads, players, keyboardPort } = options
-  if (players === 1) return [((gamepads[0] | keyboard) >>> 0) as InputBits, 0]
-  const port0 = (gamepads[0] | (keyboardPort === 0 ? keyboard : 0)) >>> 0
-  const port1 = (gamepads[1] | (keyboardPort === 1 ? keyboard : 0)) >>> 0
+  const touch = options.touch ?? 0
+  if (players === 1) return [((gamepads[0] | keyboard | touch) >>> 0) as InputBits, 0]
+  const port0 = (gamepads[0] | ((keyboardPort === 0 ? keyboard | touch : 0) >>> 0)) >>> 0
+  const port1 = (gamepads[1] | ((keyboardPort === 1 ? keyboard | touch : 0) >>> 0)) >>> 0
   return [port0 as InputBits, port1 as InputBits]
 }
 

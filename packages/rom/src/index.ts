@@ -79,6 +79,39 @@ export interface RomValidation {
   sizeMatches: boolean
 }
 
+/**
+ * mapper 号 → 常见叫法。用户看到 "mapper 24 暂不支持" 是没有信息量的；
+ * 说出"这块板子叫什么"才知道是不是自己这台机器的能力问题。
+ */
+const MAPPER_NAMES: Record<number, string> = {
+  0: 'NROM',
+  1: 'MMC1',
+  2: 'UNROM',
+  3: 'CNROM',
+  4: 'MMC3',
+  5: 'MMC5',
+  7: 'AxROM',
+  9: 'MMC2',
+  10: 'MMC4',
+  11: 'Color Dreams',
+  19: 'Namco 163',
+  21: 'VRC4a/c',
+  23: 'VRC2/VRC4',
+  24: 'VRC6',
+  25: 'VRC4b/d',
+  30: 'UNROM-512',
+  69: 'Sunsoft FME-7',
+  85: 'VRC7',
+  163: 'FC 小霸王',
+  682: 'Rainbow 板（Super Tilt Bro）',
+}
+
+/** 名字 + 编号，UI 直接用 */
+export function describeMapper(mapper: number): string {
+  const name = MAPPER_NAMES[mapper]
+  return name ? `${name}（mapper ${mapper}）` : `mapper ${mapper}`
+}
+
 export function validateRom(rom: Uint8Array): RomValidation {
   const header = parseHeader(rom)
   const expected = 16 + (header.hasTrainer ? 512 : 0) + header.prgBytes + header.chrBytes
@@ -90,7 +123,9 @@ export function validateRom(rom: Uint8Array): RomValidation {
       header,
       supported,
       sizeMatches,
-      reason: `mapper ${header.mapper} 暂不支持（当前白名单：${SUPPORTED_MAPPERS.join('/')}）`,
+      reason:
+        `这份 ROM 用的是 ${describeMapper(header.mapper)}，当前内核还跑不了。` +
+        `目前支持 ${SUPPORTED_MAPPERS.map((item) => describeMapper(item)).join('、')}。`,
     }
   }
   if (!sizeMatches) {
@@ -98,7 +133,9 @@ export function validateRom(rom: Uint8Array): RomValidation {
       header,
       supported,
       sizeMatches,
-      reason: `文件长度与头部声明不符（期望 ${expected} 字节，实际 ${rom.byteLength}）`,
+      reason:
+        `文件不完整：头部声明应为 ${expected} 字节，实际 ${rom.byteLength} 字节` +
+        `（多半是下载被截断，或头部被改过）。换一份完整文件再试。`,
     }
   }
   return { header, supported, sizeMatches }

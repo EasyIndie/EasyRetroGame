@@ -141,7 +141,12 @@ export interface ByeMessage {
   t: 'bye'
   v: number
   peerId: PeerId
-  reason: 'left' | 'desync' | 'error' | 'rejected'
+  /**
+   * 'left'         对方主动离开（点了「离开房间」）
+   * 'disconnected' 连接意外断开（关页面/断网/切后台被系统杀掉）—— 与 'left' 区分开，
+   *                因为前者不需要重连宽限，后者需要（见 PEER_GRACE_MS）。
+   */
+  reason: 'left' | 'disconnected' | 'desync' | 'error' | 'rejected'
   detail?: string
 }
 

@@ -1,6 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { InputProfile, KeyboardPort, PlayerCount } from '@erg/input'
 import { usePlayer } from './usePlayer.ts'
+import { TouchControls } from '../ui/TouchControls.tsx'
+import { type JoypadButton, createTouchState } from '@erg/input'
 import { Hud } from './Hud.tsx'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
@@ -45,6 +47,12 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 export function PlayerView(props: PlayerViewProps) {
   const dev = useDevMode()
   const { coreId, rom, romName, onExit, onOpenSettings } = props
+  /**
+   * 触屏控制器：只在触屏设备上显示（CSS `pointer: coarse`），桌面完全不出现。
+   * 状态放在组件里（不是 hook 里），因为这个对象要同时给"输入采样"和"按钮高亮"用。
+   */
+  const touch = useMemo(() => createTouchState(), [])
+  const [touchPressed, setTouchPressed] = useState<readonly JoypadButton[]>([])
   const player = usePlayer({
     coreId,
     rom,
@@ -54,7 +62,13 @@ export function PlayerView(props: PlayerViewProps) {
     keyboardPort: props.keyboardPort,
     turboHz: props.turboHz,
     settingsOpen: props.settingsOpen ?? false,
+    touch,
   })
+
+  useEffect(() => {
+    const timer = setInterval(() => setTouchPressed([...touch.pressed()]), 100)
+    return () => clearInterval(timer)
+  }, [touch])
 
   const stageRef = useRef<HTMLDivElement | null>(null)
   const [hudExpanded, setHudExpanded] = useState(false)
@@ -181,6 +195,8 @@ export function PlayerView(props: PlayerViewProps) {
       </div>
 
       <div className="stage-bar stage-bar-bottom">
+        <TouchControls touch={touch} pressed={touchPressed} disabled={props.settingsOpen ?? false} />
+
         <div className="stage-hint" data-testid="key-hints">
           <KeyHints profile={props.profile} />
         </div>

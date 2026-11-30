@@ -168,9 +168,13 @@ describe('describeSession · 状态文案', () => {
     expect(describeSession({ ...base, waiting: true, stallRatio: 0.04 })).toBe('同步正常')
   })
 
-  it('卡顿分级', () => {
-    expect(describeSession({ ...base, stallRatio: 0.15 })).toContain('偶有等待')
+  it('卡顿分级：文案要说清"是什么问题 + 可以怎么办"', () => {
+    expect(describeSession({ ...base, stallRatio: 0.15 })).toContain('偶尔要等对方')
     expect(describeSession({ ...base, stallRatio: 0.5 })).toContain('网络不稳')
+    // 严重卡顿时给出可行动作，而不是只报数字
+    expect(describeSession({ ...base, stallRatio: 0.5 })).toMatch(/路由器|中继/)
+    // 不同步时建议重开，而不是让玩家盯着"不同步 1 次"猜
+    expect(describeSession({ ...base, desyncs: 1 })).toContain('重开一局')
   })
 })
 

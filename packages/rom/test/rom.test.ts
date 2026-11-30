@@ -69,12 +69,25 @@ describe('rom', () => {
     expect(validation.reason).toBeUndefined()
   })
 
+  it('不支持的 mapper：说明"这块板子叫什么" + 列出支持范围（而不是只丢一个数字）', () => {
+    // iNES 1.0：mapper 低 4 位在 flags6 高半字节，高 4 位在 flags7 高半字节
+    const rom = new Uint8Array(16 + 16 * 1024)
+    rom.set([0x4e, 0x45, 0x53, 0x1a, 1, 0, 0x80, 0x10], 0) // flags6=0x80, flags7=0x10 → mapper 24
+    const validation = validateRom(rom)
+    expect(validation.header.mapper).toBe(24)
+    expect(validation.supported).toBe(false)
+    expect(validation.reason).toContain('VRC6')
+    expect(validation.reason).toContain('mapper 24')
+    expect(validation.reason).toContain('NROM')
+  })
+
   it('截断的 ROM 会被识别为长度不符', () => {
     const rom = new Uint8Array(1000)
     rom.set([0x4e, 0x45, 0x53, 0x1a, 1, 1, 0, 0], 0)
     const validation = validateRom(rom)
     expect(validation.sizeMatches).toBe(false)
-    expect(validation.reason).toContain('长度')
+    expect(validation.reason).toContain('文件不完整')
+    expect(validation.reason).toContain('换一份完整文件')
   })
 
   it('不支持的 mapper 会给出可展示的原因', () => {

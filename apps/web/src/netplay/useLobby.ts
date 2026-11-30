@@ -76,6 +76,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     peerReady: false,
     message: undefined,
     start: undefined,
+    peerLostAt: null,
   })
 
   const clientRef = useRef<ReturnType<typeof createSignalingClient> | null>(null)

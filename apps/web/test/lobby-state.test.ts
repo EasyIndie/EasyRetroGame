@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PeerSummary, RoomMessage } from '@erg/protocol'
 import {
+  PEER_GRACE_MS,
   applyBye,
   applyReject,
   applyRoom,
@@ -157,14 +158,30 @@ describe('离开 / 拒绝 / 对端离开', () => {
     expect(next.message).toBe('双方 ROM 不一致（rom）')
   })
 
-  it('对端离开：从 peers 里移除，并给出可读提示', () => {
+  it('主动离开：从 peers 里移除，给一句中性提示，不进入掉线宽限', () => {
     const inRoom = applyRoom(baseState(), room({ peers: [peer('p1'), peer('p2')] }), invite)
     const after = applyBye(inRoom, 'p2', 'left')
     expect(after.peers.map((item) => item.peerId)).toEqual(['p1'])
-    expect(after.message).toBe('对端已离开')
+    expect(after.message).toBe('对方已离开房间')
+    expect(after.peerLostAt).toBeNull()
+  })
 
-    const dropped = applyBye(inRoom, 'p2', 'network')
-    expect(dropped.message).toBe('对端断开：network')
+  it('异常断开：不立刻报错，而是进入 10 秒宽限（记时间戳）', () => {
+    const inRoom = applyRoom(baseState(), room({ peers: [peer('p1'), peer('p2')] }), invite)
+    const dropped = applyBye(inRoom, 'p2', 'network', 1_000)
+    expect(dropped.message).toBeUndefined()
+    expect(dropped.peerLostAt).toBe(1_000)
+  })
+
+  it('宽限期内对方回来：房间快照把掉线标记清掉', () => {
+    const inRoom = applyRoom(baseState(), room({ peers: [peer('p1'), peer('p2')] }), invite)
+    const dropped = applyBye(inRoom, 'p2', 'network', 1_000)
+    const back = applyRoom(dropped, room({ peers: [peer('p1'), peer('p2')] }), invite)
+    expect(back.peerLostAt).toBeNull()
+  })
+
+  it('宽限期常量是 10 秒（产品承诺，不是随手写的数）', () => {
+    expect(PEER_GRACE_MS).toBe(10_000)
   })
 
   it('开局后阶段变成 starting 并保存参数', () => {

@@ -373,7 +373,9 @@ export function createSignalingServer(
           t: 'bye',
           v: PROTOCOL_VERSION,
           peerId: session.peerId,
-          reason: 'left',
+          // 走到这里说明连接是被动的（客户端已发过 bye 的话 peer 早就被移除了），
+          // 所以对另一端来说是"意外断开"，需要走重连宽限。
+          reason: 'disconnected',
         })
       }
       if (room.peers.size === 0) rooms.delete(room.code)

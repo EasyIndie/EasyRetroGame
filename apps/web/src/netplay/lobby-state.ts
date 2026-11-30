@@ -33,7 +33,17 @@ export interface LobbyState {
   peerReady: boolean
   /** 对局开始参数（由服务端下发） */
   start: { startFrame: number; inputDelay: number; players: 1 | 2 } | undefined
+  /**
+   * 对端掉线的时间戳（毫秒）。null = 对方在线。
+   *
+   * 为什么要记时间而不是立刻报错：局域网抖动、切后台、Wi-Fi 换 AP 都会让连接断一下，
+   * 立刻踢人会让"我们网络抖了一下"变成"这产品联机不稳"。宽限期内对端回来就继续。
+   */
+  peerLostAt: number | null
 }
+
+/** 掉线宽限：超过这个时间才算真的断了 */
+export const PEER_GRACE_MS = 10_000
 
 /** 邀请链接需要的最新 ROM 信息（用参数传，避免状态机依赖 options 对象） */
 export interface InviteContext {
@@ -82,15 +92,30 @@ export function applyRoom(previous: LobbyState, room: RoomMessage, invite: Invit
     message: undefined,
     // 受邀方若本机已有同一份 ROM，可直接进大厅
     inviteUrl: inviteLink(room.room, invite.romSha1, invite.romName, invite.gameId),
+    // 房间里重新出现两个人 → 掉线状态清零（对方回来了）
+    peerLostAt: room.peers.length >= 2 ? null : previous.peerLostAt,
   }
 }
 
-/** 对端离开 */
-export function applyBye(previous: LobbyState, peerId: string, reason: string): LobbyState {
+/**
+ * 对端离开。
+ *
+ * 注意**不在这里报错**：只记下时间戳，由 UI 走"10 秒宽限期"（见 PEER_GRACE_MS）。
+ * 之前是立刻把 message 设成"对端断开"，看起来像产品出错，而实际大多是一次网络抖动。
+ */
+export function applyBye(
+  previous: LobbyState,
+  peerId: string,
+  reason: string,
+  now: number = Date.now(),
+): LobbyState {
+  const peers = previous.peers.filter((peer) => peer.peerId !== peerId)
   return {
     ...previous,
-    peers: previous.peers.filter((peer) => peer.peerId !== peerId),
-    message: reason === 'left' ? '对端已离开' : `对端断开：${reason}`,
+    peers,
+    // 主动离开（"离开房间"）不是故障，按正常结束处理；异常断开才走宽限
+    peerLostAt: reason === 'left' ? null : (previous.peerLostAt ?? now),
+    message: reason === 'left' ? '对方已离开房间' : undefined,
   }
 }
 
@@ -131,10 +156,16 @@ export function resetForLeave(previous: LobbyState): LobbyState {
     peerReady: false,
     start: undefined,
     message: undefined,
+    peerLostAt: null,
   }
 }
 
 /** 建房/加入：先进入 connecting（真正进房间等服务端快照） */
+/** 对方回来（宽限期内）：清掉掉线标记 */
+export function clearPeerLost(previous: LobbyState): LobbyState {
+  return previous.peerLostAt === null ? previous : { ...previous, peerLostAt: null }
+}
+
 export function beginJoin(
   previous: LobbyState,
   roomCode: string,
