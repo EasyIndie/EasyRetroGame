@@ -41,6 +41,8 @@ async function readStoredSave(page: Page): Promise<number | null> {
 }
 
 test('@smoke 带电池的 ROM：进度自动存到本机，重开一局自动恢复', async ({ page }) => {
+  // 真内核 + IndexedDB + 两次进游戏：比 mock 用例慢得多
+  test.slow()
   await page.goto('/?core=quicknes')
   await page.setInputFiles('[data-testid=rom-input]', BATTERY_FILE)
   await expect(page.getByTestId('rom-ready')).toBeVisible()
@@ -70,6 +72,8 @@ test('@smoke 带电池的 ROM：进度自动存到本机，重开一局自动恢
 })
 
 test('没有电池的 ROM：不显示存档标记，也不写 IndexedDB', async ({ page }) => {
+  // 这条要用真内核（无电池的判定来自内核），webkit 并行跑套件时加载 wasm 很慢
+  test.slow()
   await page.goto('/?core=quicknes')
   await page.locator('[data-testid^="play-game-"]').first().click()
   await page.getByTestId('start').click()

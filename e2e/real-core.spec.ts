@@ -61,12 +61,13 @@ test('@smoke 真内核：内置游戏用 QuickNES 跑起来并持续出帧', asy
     .toBeGreaterThan(0.2)
 
   // 2) 帧号持续推进（真内核的帧计数来自 turbo 计数器，与 mock 无关）
+  //
+  // 用 poll 而不是"睡 1.2 秒再比一次"：webkit 走 Canvas2D 后备 + 并行跑套件时帧率会掉到
+  // 十几帧，固定窗口会偶发不达标。这里只关心"确实在前进"，给足时间（最多 15 秒）。
   const frameOf = () =>
     page.evaluate(() => (globalThis as unknown as { __ergInput?: { frame: number } }).__ergInput?.frame ?? 0)
   const before = await frameOf()
-  await page.waitForTimeout(1200)
-  const after = await frameOf()
-  expect(after - before).toBeGreaterThan(20)
+  await expect.poll(async () => (await frameOf()) - before, { timeout: 15_000 }).toBeGreaterThan(20)
 
   // 3) 渲染后端与缩放可用（内核 av 信息正确 → 渲染器算出 >0 的缩放）
   const hud = await page.locator('.hud').innerText()
