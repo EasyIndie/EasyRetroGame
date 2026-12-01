@@ -125,7 +125,7 @@ R1–R8 都是"**不加功能**"的收尾动作。**规则：结项期间不写�
 ## 7. 发布步骤
 
 ```bash
-pnpm verify                     # 1. 14 步全绿（本地跑全量；CI 只跑无 GPU 子集）
+pnpm verify                     # 1. 15 步全绿（本地跑全量；CI 只跳过需要 GPU 的 4 步）
 pnpm serve                      # 2. 起服务，按 §6 走一遍
 git push                        # 3. 直推 main（不打 tag、不发 release）
 ```

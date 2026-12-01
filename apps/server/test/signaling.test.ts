@@ -195,6 +195,83 @@ describe('signaling server', () => {
     guest.close()
   })
 
+  it('中继数据不计入信令条数限速（否则开局一秒后就被断开）', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const code = generateRoomCode()
+    host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    await guest.waitFor('room')
+
+    // 一帧一条：60fps × 2s 就是 120 条，正好顶到信令限速门槛上。
+    for (let index = 0; index < 200; index += 1) {
+      guest.send({ t: 'relay', v: PROTOCOL_VERSION, to: 'host', payload: 'eA' })
+    }
+    // 中继帧之后连接必须还活着：还能正常准备
+    guest.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    const marker = host.messages.length
+    const view = await waitForNewRoom(host, marker)
+    expect(view.ready.guest).toBe(true)
+    await expect.poll(() => guest.socket.readyState).toBe(WebSocket.OPEN)
+
+    host.close()
+    guest.close()
+  })
+
+  it('同一个 peerId 重连：顶掉旧连接，而不是判"房间已满"', async () => {
+    const host = await connect(server.port)
+    const code = generateRoomCode()
+    host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+    await host.waitFor('room')
+
+    // 第一次进来（比如 StrictMode 双挂载的第一条连接），不关闭就再连一次 —— 房间已满的场景
+    const first = await connect(server.port)
+    first.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    await first.waitFor('room')
+
+    // 同一个 peerId 再连：必须被接受（重连），而不是 '房间已满（full）'
+    const second = await connect(server.port)
+    second.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    const view = await second.waitFor('room')
+    if (view.t !== 'room') throw new Error('重连后被拒绝了')
+    expect(view.peers.map((item) => item.peerId).sort()).toEqual(['guest', 'host'])
+    // 旧连接被服务端关掉，避免两条连接同时算一个人
+    await expect.poll(() => first.socket.readyState).toBe(WebSocket.CLOSED)
+
+    host.close()
+    first.close()
+    second.close()
+  })
+
+  it('同一条连接重复 hello：幂等，不会把自己算成"再来一个人"', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const code = generateRoomCode()
+
+    host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    await guest.waitFor('room')
+
+    // 客户端换 ROM 后会带着新指纹重新声明身份；客户端换 ROM 只是换 romSha1，
+    // 房间已经坐满两人，但 repeat hello 不该被拒。
+    guest.send({
+      t: 'hello',
+      v: PROTOCOL_VERSION,
+      room: code,
+      peer: peer('guest', 'sha-bbb'),
+      create: false,
+    })
+    const marker = host.messages.length
+    const view = await waitForNewRoom(host, marker)
+    expect(view.peers.map((item) => item.peerId).sort()).toEqual(['guest', 'host'])
+    expect(guest.messages.some((message) => message.t === 'reject')).toBe(false)
+
+    host.close()
+    guest.close()
+  })
+
   it('大厅里换游戏：房主换 → 目标更新、所有人重新准备（不用退出重建房间）', async () => {
     const host = await connect(server.port)
     const guest = await connect(server.port)

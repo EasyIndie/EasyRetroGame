@@ -63,8 +63,31 @@ export function resolveSignalingUrl(): string {
   return `${protocol}//${host}/signal`
 }
 
+/**
+ * 同一个房间的身份必须**稳定**（按标签页）：
+ *
+ * 之前每次构造客户端都随机生成 peerId，于是"换 ROM 重建客户端""网络抖动后重连"
+ * 在服务端眼里都是**又来了一个人** —— 两个人就坐满的房间会判成"房间已满"，
+ * 而且旧连接的准备状态还挂在那里，把人卡在大厅。
+ *
+ * 放在 sessionStorage（而不是 localStorage）：两个标签页应该是两个玩家。
+ */
+export function stablePeerId(room: string): string {
+  const key = `erg.peer.${room}`
+  try {
+    const existing = globalThis.sessionStorage?.getItem(key)
+    if (existing) return existing
+    const created = `peer-${Math.random().toString(36).slice(2, 10)}`
+    globalThis.sessionStorage?.setItem(key, created)
+    return created
+  } catch {
+    // 隐私模式下 sessionStorage 可能直接抛异常：退化成随机 id（重连会退化成新人）
+    return `peer-${Math.random().toString(36).slice(2, 10)}`
+  }
+}
+
 export function createSignalingClient(events: SignalingEvents, url = resolveSignalingUrl()): SignalingClient {
-  const peerId = `peer-${Math.random().toString(36).slice(2, 10)}`
+  let peerId = `peer-${Math.random().toString(36).slice(2, 10)}`
   let socket: WebSocket | null = null
   let room: RoomMessage | null = null
   let slot: Slot | null = null
@@ -172,7 +195,9 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
   connect()
 
   return {
-    peerId,
+    get peerId() {
+      return peerId
+    },
     get room() {
       return room
     },
@@ -180,6 +205,8 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
       return slot
     },
     join(options) {
+      // 进房间时才定身份：同一个房间用同一个 peerId（见 stablePeerId 注释）
+      peerId = stablePeerId(options.room)
       pendingHello = options
       if (socket?.readyState === WebSocket.OPEN) socket.send(encode(buildHello(options, peerId)))
     },

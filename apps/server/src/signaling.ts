@@ -71,8 +71,10 @@ export interface ServerOptions {
   maxMessageBytes?: number
   /** 同时存在的房间上限（防止有人脚本无限建房把内存吃光） */
   maxRooms?: number
-  /** 单个连接每窗口允许的消息数（基础限速，挡住批量刷包） */
+  /** 单个连接每窗口允许的信令消息数（不含中继数据，挡住批量刷包） */
   maxMessagesPerWindow?: number
+  /** 单个连接每窗口允许的中继字节数（中继数据量随帧率走，必须单独算） */
+  maxRelayBytesPerWindow?: number
   /** 限速窗口（毫秒） */
   rateWindowMs?: number
   /** 允许的来源（浏览器直连时需要） */
@@ -91,6 +93,15 @@ const DEFAULT_MAX_ROOMS = 200
 /** 限速：正常操作是每秒 <10 条（ping 每 2s 一次）；给到 60 条/秒已经很宽松 */
 const DEFAULT_MAX_MESSAGES_PER_WINDOW = 120
 const DEFAULT_RATE_WINDOW_MS = 2000
+/**
+ * 中继数据单独限速（按字节）。
+ *
+ * 为什么必须分开：中继模式下一帧一条消息（60 条/秒）是**正常工作状态**，
+ * 和信令消息混用一个"每秒 60 条"的窗口，会在开局一秒后就被判成刷包并断开
+ * —— 表现是"两边都卡在同一帧，然后提示对方断线"。中继载荷本身很小（每帧几十字节），
+ * 用字节窗口既能容纳正常流量，又挡得住真的往信令通道灌数据。
+ */
+const DEFAULT_MAX_RELAY_BYTES_PER_WINDOW = 512 * 1024
 
 /**
  * 两种启动方式：
@@ -118,6 +129,7 @@ export function createSignalingServer(
   const maxBytes = options.maxMessageBytes ?? 64 * 1024
   const maxRooms = options.maxRooms ?? DEFAULT_MAX_ROOMS
   const maxMessagesPerWindow = options.maxMessagesPerWindow ?? DEFAULT_MAX_MESSAGES_PER_WINDOW
+  const maxRelayBytesPerWindow = options.maxRelayBytesPerWindow ?? DEFAULT_MAX_RELAY_BYTES_PER_WINDOW
   const rateWindowMs = options.rateWindowMs ?? DEFAULT_RATE_WINDOW_MS
   const log = options.onLog ?? (() => {})
   const attachPath = options.path ?? '/signal'
@@ -240,6 +252,29 @@ export function createSignalingServer(
       return
     }
     /**
+     * 同一个 peerId 的重连：**顶掉旧连接**，而不是当成新占位。
+     *
+     * 旧连接可能还挂在房间表里（StrictMode 双挂载、换 ROM 后重建客户端、真实网络抖动）。
+     * 不处理的话，一个只有两个人的房间会判"房间已满"，而且旧连接残留的 ready 状态会一直
+     * 卡着开局判定 —— 表现是"我什么都没做，界面却说房间满了"。
+     */
+    const stale = room.peers.get(message.peer.peerId)
+    if (stale) {
+      // 同一条 socket 重发 hello（客户端换 ROM 后重新声明身份）也必须走这里：
+      // 否则"我自己"会被算进占位人数，两个人就坐满的房间直接判"房间已满"。
+      sessions.delete(stale.socket)
+      room.peers.delete(message.peer.peerId)
+      if (stale.socket !== socket) {
+        try {
+          stale.socket.close(4000, 'reconnect')
+        } catch {
+          // 已经断开：忽略
+        }
+      }
+      log('room.reconnect', { code, peerId: message.peer.peerId, sameSocket: stale.socket === socket })
+    }
+
+    /**
      * 玩家位与观众位分别计算：房间坐满两个玩家之后仍然可以进观众位，
      * 这样"三缺一先观战"不用另开房间。观众位也有上限（单进程不能无限人）。
      */
@@ -342,7 +377,11 @@ export function createSignalingServer(
   }
 
   /** 每连接的限速窗口（惰性重建，避免为每个连接存一个定时器） */
-  const rateState = new WeakMap<WebSocket, { windowStart: number; count: number }>()
+  /** 两个独立窗口：信令条数 + 中继字节数（见 DEFAULT_MAX_RELAY_BYTES_PER_WINDOW 的注释） */
+  const rateState = new WeakMap<
+    WebSocket,
+    { windowStart: number; count: number; relayStart: number; relayBytes: number }
+  >()
 
   wss.on('connection', (socket: WebSocket) => {
     // ws 在超过 maxPayload 时会直接抛 RangeError（连接被强制关闭）：
@@ -359,10 +398,47 @@ export function createSignalingServer(
     socket.on('message', (data: unknown, isBinary: boolean) => {
       // 限速：窗口内超量直接断开。放在最前面，二进制/超大帧也要计入（否则刷大包绕过）
       const now = Date.now()
-      const rate = rateState.get(socket)
-      if (!rate || now - rate.windowStart >= rateWindowMs) {
-        rateState.set(socket, { windowStart: now, count: 1 })
+      const rate = rateState.get(socket) ?? {
+        windowStart: now,
+        count: 0,
+        relayStart: now,
+        relayBytes: 0,
+      }
+      rateState.set(socket, rate)
+      // 中继帧：看前 32 个字符就够判断类型，不必先解析整个 JSON
+      /**
+       * 判断是不是中继帧时要注意 `ws` 的默认行为：文本帧在这里**通常是 Buffer**，
+       * 不是字符串。早先只处理了字符串，于是所有中继帧都被算进"信令条数"，
+       * 开局一秒后就被限速断开（表现为"两边同时卡住，然后提示对方断线"）。
+       */
+      const payload = data as string | Buffer | ArrayBuffer | Buffer[]
+      const buffer =
+        typeof payload === 'string'
+          ? null
+          : Buffer.isBuffer(payload)
+            ? payload
+            : Array.isArray(payload)
+              ? Buffer.concat(payload)
+              : Buffer.from(payload)
+      const size = buffer ? buffer.byteLength : String(data).length
+      const preview = (buffer ? buffer.toString('utf8', 0, 32) : String(data)).slice(0, 32)
+      const relayFrame = preview.includes('"t":"relay"')
+      if (relayFrame) {
+        if (now - rate.relayStart >= rateWindowMs) {
+          rate.relayStart = now
+          rate.relayBytes = 0
+        }
+        rate.relayBytes += size
+        if (rate.relayBytes > maxRelayBytesPerWindow) {
+          log('socket.rate_limited', { relayBytes: rate.relayBytes })
+          socket.close(1008, 'relay flood')
+          return
+        }
       } else {
+        if (now - rate.windowStart >= rateWindowMs) {
+          rate.windowStart = now
+          rate.count = 0
+        }
         rate.count += 1
         if (rate.count > maxMessagesPerWindow) {
           log('socket.rate_limited', { count: rate.count })

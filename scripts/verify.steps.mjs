@@ -75,6 +75,19 @@ export const steps = [
     command: ['playwright', 'test', '--grep', '@smoke', '--project=chromium', '--project=webkit'],
   },
   {
+    /**
+     * 联机真链路：真 WebSocket 信令 + 真 WebRTC DataChannel + 中继降级 + ROM 直传。
+     *
+     * 这是"两台设备之间"的那部分自动化：同一台机器上用两个浏览器上下文模拟两端，
+     * 走的是和真机**完全相同**的代码路径（信令、ICE、DataChannel、锁步、直传校验）。
+     * 真机仍要人工验收的部分只剩：跨网段的 NAT 打洞、手机浏览器、扫码。
+     */
+    id: 'e2e-netplay',
+    status: 'ready',
+    description: '联机真链路：本机双标签 / 真 P2P / 中继降级 / ROM 直传（需要真建链）',
+    command: ['node', 'scripts/e2e-netplay.mjs'],
+  },
+  {
     id: 'e2e-heavy',
     status: 'ready',
     ci: 'skip',

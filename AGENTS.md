@@ -40,7 +40,7 @@ ERG_E2E_NO_WEBKIT=1 pnpm e2e  # 某台机器未装 webkit 时临时降级
 pnpm serve                    # 唯一服务：构建 + 静态页面 + 信令（https://<IP>:4173，单进程单端口）
 pnpm serve:only               # 同上但不重新构建（复用现有 dist）
 pnpm --filter @erg/server dev # 只起信令 :8787（开发时配合 pnpm dev 用；e2e 会自己拉起）
-ERG_NETPLAY=1 pnpm e2e        # 含真 P2P 联机用例（需要真实 WebRTC/局域网环境）
+node scripts/e2e-netplay.mjs  # 联机真链路：广播双标签 / 真 P2P / 中继降级 / ROM 直传（verify 已含）
 ```
 
 Playwright 固定 **1.55.0**（1.56 起不支持 macOS 13，见 ADR 0005）。chromium 跑完整浏览器二进制（`channel: 'chromium'`），不需要额外的 headless-shell 下载。

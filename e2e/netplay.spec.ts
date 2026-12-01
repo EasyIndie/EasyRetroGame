@@ -32,7 +32,7 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
     const roomCode = await hostRoom(host)
 
     // 同一个 context 共享 IndexedDB：受邀方打开邀请链接即命中同一份 ROM（零点击进大厅）
-    await guest.goto(`/?core=mock&room=${roomCode}&rom=${FIXTURE_SHA1}`)
+    await guest.goto(`/?core=mock&room=${roomCode}&rom=${FIXTURE_SHA1}&transport=broadcast`)
     await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
 
     // 双方都必须能看到对方的准备状态（曾经完全看不到，导致不知道在等谁）

@@ -31,6 +31,19 @@ export default defineConfig({
      * 所以在浏览器上下文初始化时直接把它打开——用例本身不用每处都写一遍。
      * 想验证"关掉开发者模式后是什么样"的用例，自己 `localStorage.clear()` 即可。
      */
+    /**
+     * 关掉后台标签页的定时器节流。
+     *
+     * 联机用例天生要"两个标签页同时跑"：被切到后台的那个会被 Chromium 限流到 1 次/秒，
+     * 于是锁步的另一端永远等不到输入 —— 表现是"帧号卡住不动"，看起来像产品坏了。
+     */
+    launchOptions: {
+      args: [
+        '--disable-background-timer-throttling',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+      ],
+    },
     storageState: {
       cookies: [],
       origins: [
