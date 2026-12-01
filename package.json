@@ -15,7 +15,7 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "vitest run",
-    "prepare": "node scripts/make-test-rom.mjs",
+    "prepare": "node scripts/make-test-rom.mjs && node scripts/sync-worklet.mjs",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "e2e": "playwright test",

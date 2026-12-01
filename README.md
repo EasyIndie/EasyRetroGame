@@ -22,6 +22,7 @@ pnpm verify     # 单命令全量校验（23 步：含确定性、法务出站�
 
 开发时用 `pnpm dev`（Vite HMR，http://127.0.0.1:5173）；联机调试再单独起信令
 `pnpm --filter @erg/server dev`（默认 :8787，Vite 会把 `/signal` 代理过去）。
+`pnpm e2e` 会自己拉起这两个服务，不需要手工准备环境。
 
 ## 联机（MVP）
 

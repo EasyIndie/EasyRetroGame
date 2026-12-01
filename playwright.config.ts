@@ -71,10 +71,25 @@ export default defineConfig({
         ]
       : []),
   ],
-  webServer: {
-    command: 'pnpm --filter @erg/web dev --port 5173 --strictPort',
-    url: 'http://127.0.0.1:5173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-  },
+  /**
+   * 两个服务：Vite（页面）+ 信令（大厅/联机用例依赖 `/signal` 代理）。
+   *
+   * 之前只起 Vite，大厅用例靠"开发者本机恰好开着 :8787"才绿 —— 典型的隐式依赖，
+   * 在 CI 上 100% 失败（ECONNREFUSED 127.0.0.1:8787）。现在由 Playwright 自己拉起。
+   */
+  webServer: [
+    {
+      command: 'pnpm --filter @erg/web dev --port 5173 --strictPort',
+      url: 'http://127.0.0.1:5173',
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+    {
+      command: 'ERG_SIGNAL_ONLY=1 pnpm --filter @erg/server dev',
+      // 用 port 而不是 url：这个服务只接受 WebSocket，普通 GET 会返回 426（Playwright 会判定"没就绪"）
+      port: 8787,
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+  ],
 })
