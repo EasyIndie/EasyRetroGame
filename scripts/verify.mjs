@@ -8,6 +8,12 @@ import { spawnSync } from 'node:child_process'
 import { steps } from './verify.steps.mjs'
 
 const strict = process.argv.includes('--strict')
+/**
+ * CI 模式：跳过需要真实桌面/GPU 的步骤（真浏览器 e2e、性能预算、生产界面门禁）。
+ * 这不是"降低标准"，而是承认 CI runner 没有 GPU：性能阈值是红线，不能为了适应 runner 去调它。
+ * 发版前本地必须跑完整的 `pnpm verify`。
+ */
+const ciMode = process.env.ERG_VERIFY_CI === '1'
 const results = []
 
 function run(step) {
@@ -32,6 +38,12 @@ for (const step of steps) {
     console.log(`  ${label}: 尚未实现，跳过执行`)
     results.push({ id: step.id, status: strict ? 'FAIL' : label, durationMs: 0 })
     if (strict) failed = true
+    continue
+  }
+  if (ciMode && step.ci === 'skip') {
+    console.log(`\n▶ ${step.id} — ${step.description}`)
+    console.log('  SKIP(CI): 需要真实桌面/GPU，本地 `pnpm verify` 才能跑（见 scripts/verify.steps.mjs）')
+    results.push({ id: step.id, status: 'SKIP(CI)', durationMs: 0 })
     continue
   }
   console.log(`\n▶ ${step.id} — ${step.description}`)

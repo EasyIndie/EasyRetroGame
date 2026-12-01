@@ -35,6 +35,7 @@ pnpm install     # 首次
 # determinism / turbo-perf / audio-sim / e2e-smoke / e2e-heavy / prod-ui / perf-budget / rom-egress）
 pnpm verify
 pnpm verify --strict   # pending 也算失败（当前已无 pending，等价于 verify）
+ERG_VERIFY_CI=1 pnpm verify   # CI 子集：跳过 e2e / perf-budget / prod-ui（runner 无 GPU）
 ERG_E2E_NO_WEBKIT=1 pnpm e2e  # 某台机器未装 webkit 时临时降级
 pnpm serve                    # 唯一服务：构建 + 静态页面 + 信令（https://<IP>:4173，单进程单端口）
 pnpm serve:only               # 同上但不重新构建（复用现有 dist）

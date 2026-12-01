@@ -54,9 +54,12 @@ jobs:
           pnpm --version
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
-      - name: 安装 Playwright 浏览器
-        run: pnpm exec playwright install --with-deps chromium webkit
-      - name: 校验
+      - name: 校验（CI 子集：没有 GPU，跳过 e2e / 性能预算 / 生产界面门禁）
+        # 为什么跳过：这些步骤要在真实桌面浏览器里跑并采样帧耗时，
+        # ubuntu runner（2 核、无 GPU）达不到性能阈值 —— 阈值是红线，不为了适配 runner 去调。
+        # 发版前必须在本地跑完整的 `pnpm verify`（README「校验」一节）。
+        env:
+          ERG_VERIFY_CI: '1'
         run: pnpm verify
       - name: 上传失败产物
         if: failure()

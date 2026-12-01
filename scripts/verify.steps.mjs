@@ -5,6 +5,10 @@
  *   'ready'   -> 必须通过，否则 verify 失败
  *   'pending' -> 尚未实现的步骤，必须在 summary 中显示，且 --strict 时失败
  *
+ * ci: 'skip' -> 该步骤需要真实桌面/GPU（真浏览器渲染或性能采样），
+ *               `ERG_VERIFY_CI=1` 时跳过并在 summary 里标 SKIP(CI)。
+ *               发版前必须在本地跑完整的 `pnpm verify`（这一点写在 README 里）。
+ *
  * 把 pending 改成 ready 必须与对应实现放在同一个 PR 里，禁止先改这里后补实现。
  */
 export const steps = [
@@ -65,6 +69,7 @@ export const steps = [
   {
     id: 'e2e-smoke',
     status: 'ready',
+    ci: 'skip',
     description: 'Playwright smoke（chromium + webkit）',
     // 快用例并行跑
     command: ['playwright', 'test', '--grep', '@smoke', '--project=chromium', '--project=webkit'],
@@ -72,6 +77,7 @@ export const steps = [
   {
     id: 'e2e-heavy',
     status: 'ready',
+    ci: 'skip',
     description: 'Playwright 重用例（观战 / ROM 直传 / 电池存档），串行跑',
     // 这些用例要多页面 + 真 wasm + 传输；和 80 条快用例抢 CPU 会随机超时，
     // 所以放到独立阶段串行执行（仍然是门禁的一部分）。
@@ -80,12 +86,14 @@ export const steps = [
   {
     id: 'prod-ui',
     status: 'ready',
+    ci: 'skip',
     description: '正式版界面门禁（无「开发」标签 / 无测试入口 / 无运行指标）',
     command: ['node', 'packages/testkit/tools/check-prod-ui.mjs'],
   },
   {
     id: 'perf-budget',
     status: 'ready',
+    ci: 'skip',
     step: 23,
     description: '性能预算门禁（真内核：FPS / 帧间隔 p95 / 分段耗时 / 补静音 / 内存）',
     command: ['node', 'packages/testkit/tools/check-perf-budget.mjs'],

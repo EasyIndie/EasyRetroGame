@@ -12,8 +12,12 @@
 corepack enable pnpm
 pnpm install    # 装依赖，并自动生成 fixtures/ 下的测试 ROM（不入库）
 pnpm serve      # 构建 + 启动唯一服务：https://<本机IP>:4173
-pnpm verify     # 单命令全量校验（23 步：含确定性、法务出站、性能预算门禁）
+pnpm verify     # 单命令全量校验（14 步：含确定性、法务出站、性能预算门禁）
 ```
+
+> **CI 与本地不完全等价**：GitHub runner 没有 GPU，`e2e-smoke / e2e-heavy / perf-budget / prod-ui`
+> 这 4 步在 CI 里标 `SKIP(CI)`（性能阈值是红线，不会为了适配 runner 去调低）。
+> **发版前必须在本地跑完整的 `pnpm verify`**。
 
 `pnpm serve` 是**一个进程、一个端口**：页面与联机信令（`/signal`）同源，不需要反向代理。
 必须用 HTTPS —— Web Crypto（ROM 指纹）与 AudioWorklet 都要求安全上下文，
