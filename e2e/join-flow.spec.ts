@@ -5,11 +5,11 @@ import { expect, test } from '@playwright/test'
 const USER_ROM = resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes')
 
 /**
- * "受邀者不想手动找 ROM"的体验验证。
+ * 受邀方体验：打开邀请链接**从来不需要先选文件**。
  *
- * 1) 本机已有匹配 ROM → 打开邀请链接**零点击**进入大厅
- * 2) 本机没有 → 明确告知需要哪一份（指纹）+ 如何把文件弄过来
- * 3) 拖入不匹配的 ROM → 立刻拦住并说明原因
+ * 本机已有匹配 ROM → 零点击进大厅；
+ * 本机没有 → 也直接进大厅，点准备时自动从房主那里接收（详见 rom-handoff.spec.ts）；
+ * 想自己带文件 → 在大厅里就地选，指纹不符会立刻说明。
  */
 test.describe('邀请链接 · ROM 解析', () => {
   test('本机已有同一份 ROM 时，打开邀请链接零点击进大厅', async ({ context }) => {
@@ -27,37 +27,7 @@ test.describe('邀请链接 · ROM 解析', () => {
     const guest = await context.newPage()
     await guest.goto(`${invite}&transport=broadcast`)
     await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 10000 })
-    await expect(guest.getByTestId('rom-dropzone')).toHaveCount(0)
-  })
-
-  test('本机缺少该 ROM 时，专用加入页显示指纹与"如何拿到自己那份"', async ({ page }) => {
-    const fakeSha = 'a'.repeat(40)
-    await page.goto(`/?core=mock&room=ABCDEF&rom=${fakeSha}`)
-    const screen = page.getByTestId('join-screen')
-    await expect(screen).toContainText('aaaaaaaaaaaa')
-    // 两条路都摆在页面上：房主直传（推荐）或自己提供文件
-    await expect(screen).toContainText('让房主发给我')
-    await expect(screen).toContainText('不经过我们的服务器')
-    await expect(screen).toContainText('隔空投送')
-    await expect(page.getByTestId('rom-dropzone')).toBeVisible()
-  })
-
-  test('拖入与房间不一致的 ROM 会被立刻拦下', async ({ page }) => {
-    const fakeSha = 'b'.repeat(40)
-    await page.goto(`/?core=mock&room=ABCDEF&rom=${fakeSha}`)
-    // 用内置测试 ROM（指纹与 fakeSha 不同）
-    const bytes = await page.evaluate(async () => {
-      const mod = await import(
-        '/@fs' + '/Users/bot/Documents/EasyRetroGame/packages/emulator-core/tools/test-rom.ts'
-      )
-      return Array.from(mod.buildTestRom())
-    })
-    await page.getByTestId('rom-input').setInputFiles({
-      name: 'other.nes',
-      mimeType: 'application/octet-stream',
-      buffer: Buffer.from(bytes),
-    })
-    await expect(page.getByTestId('rom-error')).toContainText('不一致')
+    await expect(guest.getByTestId('lobby-handoff')).toHaveCount(0)
   })
 })
 
@@ -67,8 +37,8 @@ test.describe('邀请链接 · ROM 解析', () => {
  * 于是新建房间时会被塞回那个（多半已过期的）房间。
  */
 test('@smoke 退出对局后不再沿用邀请链接里的房间码', async ({ page }) => {
+  // 打开邀请链接直接进大厅（不再有加入页）
   await page.goto('/?core=mock&room=ZZZZZZ')
-  await page.getByTestId('load-test-rom').click()
   await expect(page.getByTestId('lobby')).toBeVisible()
   await expect(page.getByTestId('lobby')).toContainText('ZZZZZZ')
 
@@ -79,7 +49,12 @@ test('@smoke 退出对局后不再沿用邀请链接里的房间码', async ({ p
   // 返回首页后重新发起联机：新建的房间码不能是旧房间
   await page.getByText('返回', { exact: true }).click()
   await expect(page.getByTestId('home')).toBeVisible()
-  await page.getByTestId('landing-netplay').click()
+  // 没有 ROM 时不能建房（房主是这份 ROM 的来源）
+  await page.setInputFiles(
+    '[data-testid=rom-input]',
+    resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes'),
+  )
+  await page.getByTestId('ready-netplay').click()
   await page.getByTestId('lobby-create').click()
   await expect(page.getByTestId('lobby')).toBeVisible()
   await expect(page.getByTestId('lobby')).not.toContainText('ZZZZZZ')

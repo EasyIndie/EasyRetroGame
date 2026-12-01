@@ -50,8 +50,8 @@ export interface NetplayViewProps {
    * 返回 false 表示本机没有这份 ROM（大厅会提示去选文件）。
    */
   onTargetChange?(target: RoomTarget): Promise<boolean>
-  /** 大厅里用户自己挑了文件（本机没有房主要求的 ROM 时） */
-  onPickRomFile?(file: File, expectedSha1: string): Promise<boolean>
+  /** 大厅里用户自己挑了文件（本机没有房主要求的 ROM 时）；返回 null 表示成功，否则是给用户看的原因 */
+  onPickRomFile?(file: File, expectedSha1: string): Promise<string | null>
   /** 收到房主直传的 ROM（内存态：上层不要落盘） */
   onRomReceived?(rom: { name: string; sha1: string; bytes: Uint8Array }): void
   /** 用户自己提供文件成功后，交给上层当作当前 ROM */
@@ -555,6 +555,7 @@ export function NetplayView(props: NetplayViewProps) {
         onBack={props.onExit}
         {...(props.rom ? { romName: props.rom.name, romSha1: props.rom.sha1 } : {})}
         transfer={transfer}
+        {...(notice ? { notice } : {})}
         library={props.library ?? []}
         onPickTarget={(target) => {
           // 房主换游戏：本机也要跟着换（受邀方切换由上面的 effect 负责）
@@ -564,7 +565,9 @@ export function NetplayView(props: NetplayViewProps) {
           ? {
               onPickFile: (file: File) => {
                 const expected = lobby.target?.romSha1 ?? props.rom?.sha1 ?? ''
-                void props.onPickRomFile?.(file, expected)
+                void props.onPickRomFile?.(file, expected).then((reason) => {
+                  if (reason) setNotice(reason)
+                })
               },
             }
           : {})}

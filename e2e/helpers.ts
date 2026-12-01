@@ -38,12 +38,15 @@ export async function hostRoom(page: Page): Promise<string> {
 }
 
 /**
- * 受邀方加入（**独立存储分区**的上下文：库是空的，必须自己提供 ROM）。
- * 走的是"受邀方专用加入页"：打开链接 → 拖入同一份文件 → 自动进大厅。
+ * 受邀方加入（**独立存储分区**的上下文：库是空的）。
+ *
+ * 现在打开邀请链接就**直接进大厅**（不需要先过一屏选文件）：
+ * 没有 ROM 时大厅里点准备会自动从房主那里接收；
+ * 这条辅助函数用于"我要自己带文件"的用例 —— 在大厅里就地选文件。
  */
 export async function joinRoomWithFixtureRom(page: Page, url: string): Promise<void> {
   await page.goto(url)
-  await expect(page.getByTestId('join-screen')).toBeVisible()
-  await page.setInputFiles('[data-testid=rom-input]', FIXTURE_ROM)
   await expect(page.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
+  await page.setInputFiles('[data-testid=lobby-rom-input]', FIXTURE_ROM)
+  await expect(page.getByTestId('lobby-ready')).toBeEnabled({ timeout: 20000 })
 }

@@ -16,7 +16,6 @@ import {
 import { PlayerView } from './player/PlayerView.tsx'
 import { InputSettings } from './player/InputSettings.tsx'
 import { NetplayView } from './netplay/NetplayView.tsx'
-import { JoinRoom } from './netplay/JoinRoom.tsx'
 import { RomReady } from './home/RomReady.tsx'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
 import { Home } from './home/Home.tsx'
@@ -38,13 +37,6 @@ export function App() {
    * 与 `loaded` 的区别只有一个：**不写 IndexedDB**，退出对局即丢。
    */
   const [handoffRom, setHandoffRom] = useState<LoadedRom | null>(null)
-  /**
-   * 受邀方在"加入页"里选择了"让房主发给我"。
-   *
-   * 必须显式记下来：否则"没有 ROM 也能进大厅"会让所有带 `?room=` 的链接
-   * 直接跳过加入页，用户就再也没机会自己选文件或点"让房主发"。
-   */
-  const [wantHostRom, setWantHostRom] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -56,8 +48,6 @@ export function App() {
   const urlParams = useMemo(() => readUrlParams(globalThis.location?.search), [])
   const roomFromUrl = urlParams.room
   const expectedRomSha1 = urlParams.romSha1
-  // 邀请链接里带文件名：受邀方据此确认"是不是同一个文件"（文件名只是提示，真正判定靠指纹）
-  const expectedRomName = urlParams.romName
   /** null = 非联机；'' = 联机大厅（未指定房间）；其它 = 直接进该房间 */
   const [netplayRoom, setNetplayRoom] = useState<string | null>(roomFromUrl ? roomFromUrl : null)
   /**
@@ -225,30 +215,38 @@ export function App() {
     [libraryStore],
   )
 
-  /** 大厅里用户自己选文件：校验指纹必须与房间要的一致 */
+  /**
+   * 大厅里用户自己选文件：校验指纹必须与房间要的一致。
+   *
+   * 返回 `null` = 成功；返回字符串 = 给用户看的原因（在大厅里就地显示，
+   * 因为此时页面已经是大厅，App 的全局 error 不会渲染出来）。
+   */
   const adoptFile = useCallback(
-    async (file: File, expectedSha1: string): Promise<boolean> => {
+    async (file: File, expectedSha1: string): Promise<string | null> => {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer())
         const validation = validateRom(bytes)
         if (!validation.supported || !validation.sizeMatches) {
-          setError(validation.reason ?? 'ROM 校验失败')
-          return false
+          const reason = validation.reason ?? 'ROM 校验失败'
+          setError(reason)
+          return reason
         }
         const sha1 = await computeRomSha1(bytes)
         if (sha1 !== expectedSha1) {
-          setError('这份 ROM 与房间要求的不一致（联机必须使用完全相同的文件）')
-          return false
+          const reason = `这份 ROM 与房间要的不一致（房间：${expectedSha1.slice(0, 12)}… / 你的：${sha1.slice(0, 12)}…）`
+          setError(reason)
+          return reason
         }
         await libraryStore.put(
           { sha1, name: file.name, bytes: bytes.byteLength, header: validation.header },
           bytes,
         )
         setLoaded({ name: file.name, sha1, bytes })
-        return true
+        return null
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause))
-        return false
+        const reason = cause instanceof Error ? cause.message : String(cause)
+        setError(reason)
+        return reason
       }
     },
     [libraryStore],
@@ -275,7 +273,7 @@ export function App() {
 
   // 联机：URL 带 ?room=CODE 时直接进大厅（ROM 可以是本机库里的，也可以是房主刚传过来的）
   const activeRom = loaded ?? handoffRom
-  if (netplayRoom !== null && (activeRom || wantHostRom)) {
+  if (netplayRoom !== null) {
     return (
       <>
         <NetplayView
@@ -300,7 +298,6 @@ export function App() {
             setNetplayRoom(null)
             setLoaded(null)
             setHandoffRom(null)
-            setWantHostRom(false)
           }}
         />
         {settings}
@@ -359,31 +356,6 @@ export function App() {
         />
         {settings}
       </>
-    )
-  }
-
-  // 受邀方且本机还没有这份 ROM：只给一屏"选你的 ROM"，不要塞进落地页（反馈是"不知道该点哪"）
-  if (joinCode && !loaded) {
-    return (
-      <JoinRoom
-        roomCode={joinCode}
-        expectedSha1={expectedRomSha1}
-        expectedName={expectedRomName}
-        autoJoining={Boolean(expectedRomSha1) && library.some((meta) => meta.sha1 === expectedRomSha1)}
-        library={library}
-        busy={busy}
-        error={error}
-        onPick={(file) => void openRom(file)}
-        onPickStored={(meta) => void openStored(meta)}
-        onRequestFromHost={() => {
-          setWantHostRom(true)
-          setNetplayRoom(joinCode)
-        }}
-        onBack={() => {
-          globalThis.history.replaceState(null, '', globalThis.location.pathname)
-          setJoinCode('')
-        }}
-      />
     )
   }
 

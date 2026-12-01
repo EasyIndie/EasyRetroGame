@@ -32,6 +32,8 @@ export interface LobbyProps {
   onPickFile?(file: File): void
   /** ROM 自动传输进度（点准备后自动进行） */
   transfer?: TransferState
+  /** 就地提示（例如"你选的 ROM 和房间要的不一致"） */
+  notice?: string
   onBack(): void
 }
 
@@ -45,6 +47,7 @@ export function Lobby({
   onPickTarget,
   onPickFile,
   transfer = { phase: 'idle' },
+  notice,
 }: LobbyProps) {
   const [copied, setCopied] = useState(false)
   const [codeInput, setCodeInput] = useState('')
@@ -181,8 +184,19 @@ export function Lobby({
               新用户会以为要先输一个码再点"创建房间"。 */}
           <section className="choice-block" data-testid="choice-create">
             <h3>我是房主</h3>
-            <p className="note">生成一个房间，把邀请链接发给朋友，等他进来。</p>
-            <button type="button" className="btn-play" onClick={lobby.createRoom} data-testid="lobby-create">
+            <p className="note">
+              {romSha1
+                ? '生成一个房间，把邀请链接发给朋友，等他进来。'
+                : '先回首页选一份 ROM 才能建房（房主要提供游戏文件）。'}
+            </p>
+            <button
+              type="button"
+              className="btn-play"
+              onClick={lobby.createRoom}
+              // 没有 ROM 就不能建房：房主是这份 ROM 的来源
+              disabled={!romSha1}
+              data-testid="lobby-create"
+            >
               创建房间
             </button>
           </section>
@@ -348,6 +362,11 @@ export function Lobby({
                 ? '对方本机还没有这份 ROM：点「准备开始」时会自动发给他（两机直传，不经服务器）。'
                 : '本机还没有这份 ROM：点「准备开始」时会自动从房主那里接收（两机直传，不经服务器）。'}
             </p>
+            {!lobby.isHost && target && (
+              <p className="note" data-testid="handoff-need">
+                需要的是《{targetName}》· 指纹 <span className="mono">{target.romSha1.slice(0, 12)}…</span>
+              </p>
+            )}
             {transfer.phase !== 'idle' && (
               <p className="hint" data-testid="transfer-progress">
                 {transfer.phase === 'sending' ? '正在发送 ROM' : '正在接收 ROM'} {transfer.done}/
@@ -442,6 +461,12 @@ export function Lobby({
         {lobby.message && (
           <p className="warn" data-testid="lobby-message">
             {lobby.message}
+          </p>
+        )}
+
+        {notice && (
+          <p className="warn" data-testid="netplay-notice">
+            {notice}
           </p>
         )}
 

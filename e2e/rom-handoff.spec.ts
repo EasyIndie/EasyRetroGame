@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test'
+import { buildTestRom } from '../packages/emulator-core/tools/test-rom.ts'
 import { FIXTURE_ROM, FIXTURE_SHA1 } from './helpers.ts'
+
+/** 与 FIXTURE_ROM 不同的一份（用来验证"选错文件"的就地报错） */
+const WRONG_ROM = buildTestRom({ battery: true })
 
 /**
  * ROM 直传（房主 → 受邀方）。
@@ -68,9 +72,12 @@ test('@smoke ROM 直传：点准备就自动传过去，受邀方不用准备文
   )
 
   await guest.goto(`${invite}&core=mock&transport=broadcast`)
-  await expect(guest.getByTestId('join-request-rom')).toBeVisible({ timeout: 20000 })
-  await guest.getByTestId('join-request-rom').click()
+  // 没有加入页：打开链接就在大厅里，点准备才会自动接收 ROM
   await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
+
+  // 大厅里就说清楚：需要哪份（名字 + 指纹）以及"点准备会自动接收"
+  await expect(guest.getByTestId('handoff-need')).toContainText('3679ae30')
+  await expect(guest.getByTestId('lobby-handoff')).toContainText('自动从房主那里接收')
 
   // 按钮文案就是"知情动作"：一次点击同时准备 + 授权传输，不再有额外的勾选步骤
   await expect(host.getByTestId('lobby-ready')).toHaveText('准备并发送 ROM')
@@ -101,6 +108,30 @@ test('@smoke ROM 直传：点准备就自动传过去，受邀方不用准备文
   expect(stored).toBe(false)
 })
 
+test('@smoke 在大厅里选错文件：就地报错并给出两个指纹（不静默失败）', async ({ browser }) => {
+  test.setTimeout(120_000)
+  const context = await browser.newContext()
+  const host = await context.newPage()
+  const guest = await context.newPage()
+
+  await host.goto('/?core=mock&transport=broadcast')
+  await host.setInputFiles('[data-testid=rom-input]', FIXTURE_ROM)
+  await host.getByTestId('ready-netplay').click()
+  await host.getByTestId('lobby-create').click()
+  const invite = await host.getByTestId('lobby-invite').inputValue()
+
+  await guest.goto(`${invite}&core=mock&transport=broadcast`)
+  await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
+  // 选一份**不同**的 ROM（带电池的测试 ROM，指纹必然不同）
+  await guest.setInputFiles('[data-testid=lobby-rom-input]', {
+    name: 'wrong.nes',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from(WRONG_ROM),
+  })
+  await expect(guest.getByTestId('netplay-notice')).toContainText('不一致', { timeout: 15000 })
+  await expect(guest.getByTestId('netplay-notice')).toContainText(FIXTURE_SHA1.slice(0, 12))
+})
+
 test.describe('ROM 直传（真 P2P，需要信令）', () => {
   test.skip(!enabled, '设置 ERG_NETPLAY=1 并启动信令服务后运行')
   test.slow()
@@ -118,10 +149,8 @@ test.describe('ROM 直传（真 P2P，需要信令）', () => {
     await host.getByTestId('lobby-create').click()
     const invite = await host.getByTestId('lobby-invite').inputValue()
 
-    // 受邀方：全新设备（库是空的）→ 加入页里选"让房主发给我"
+    // 受邀方：全新设备（库是空的）→ 打开链接直接在大厅里
     await guest.goto(invite)
-    await expect(guest.getByTestId('join-request-rom')).toBeVisible()
-    await guest.getByTestId('join-request-rom').click()
     await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
 
     // 双方点准备 → 自动建链 + 自动传输（不再需要"发送/接收"两个手动按钮）
