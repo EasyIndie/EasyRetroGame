@@ -83,10 +83,10 @@ pnpm fixtures:build      # 生成无版权争议的测试 ROM（不入库）
 
 ## 7. 工作方式
 
-- **提交身份**：仓库已设本地 `user.name` / `user.email`（`wangzhizhou` +
-  `<id>+wangzhizhou@users.noreply.github.com`，GitHub noreply 地址）。**不要**用
-  `git -c user.name=...` 另编一个身份 —— 编出来的邮箱不绑账号，提交在 GitHub 上会是灰色的
-  "未关联"状态，谁都认不出来。
+- **提交身份**：仓库已设本地 `user.name` / `user.email`
+  （`wangzhizhou <824219521@qq.com>`，该邮箱已在 GitHub 账号上验证，提交能正常关联）。
+  **不要**用 `git -c user.name=...` 另编一个身份 —— 编出来的邮箱不绑账号，提交在 GitHub 上
+  会是灰色的"未关联"状态，谁都认不出来。
 - **不打 tag、不发 release**：`main` 直推（快速迭代期）。提交信息是第一手变更记录，
   `CHANGELOG.md` 按版本段落合并。
 - **一个 task 一个 commit**：`tasks/NNN-slug.md` 存在才动手；提交信息引用编号，如 `feat(netplay): lockstep engine (task 009)`。
