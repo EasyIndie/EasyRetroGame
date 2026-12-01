@@ -75,6 +75,11 @@ pnpm verify     # 单命令全量校验（14 步：含确定性、法务出站�
 终点的定义、收尾清单与 v0.2 backlog 都在 [docs/milestone-v0.1.md](./docs/milestone-v0.1.md)。
 M1/M2 的过程记录保留在 [docs/log/](./docs/log/)。
 
+## 状态
+
+**快速迭代中**：不维护 tag 与 release，`main` 直推。想知道"这一版能做什么"看
+[CHANGELOG.md](./CHANGELOG.md)，版本号在 `package.json` 里。
+
 ## 许可
 
 - 本项目代码以 **GPL-2.0** 发布，全文见 [LICENSE](./LICENSE)。

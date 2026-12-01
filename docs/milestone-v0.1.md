@@ -66,7 +66,8 @@
 5. **README 说真话**：进度、特性、已知限制与文档索引一致（不再写"当前：M1 起点"）。
 6. **可部署**：`pnpm serve` 单进程起得来，`https://<IP>:4173` 能用手机扫码进房间。
 7. **没有 P0**：已知问题清单里没有"会挂进程 / 会静默丢数据 / 会误判同步"的项。
-8. **留了退出标记**：`git tag v0.1.0`（本地标签，暂不推送远端）。
+8. **留了退出标记**：发布提交的记录（原本是 `git tag v0.1.0`；现已按产品决定**不维护 tag**，
+   主分支直推、快速迭代，见 §7）。
 
 ---
 
@@ -124,14 +125,16 @@ R1–R8 都是"**不加功能**"的收尾动作。**规则：结项期间不写�
 ## 7. 发布步骤
 
 ```bash
-pnpm verify                     # 1. 13 步全绿
+pnpm verify                     # 1. 14 步全绿（本地跑全量；CI 只跑无 GPU 子集）
 pnpm serve                      # 2. 起服务，按 §6 走一遍
-git tag -a v0.1.0 -m "v0.1.0: 拖 ROM，一条链接开一局"
-git log --oneline -1            # 3. 记录发布提交
+git push                        # 3. 直推 main（不打 tag、不发 release）
 ```
 
-- 远程推送与正式域名/证书：**等验收完再一起做**（当前只留本地）。
-- 回滚 = `git checkout <上一个 tag>`；服务是单进程，重启即可（房间为内存态，重启即清空）。
+- **不维护 tag / release**：项目处于快速迭代期，主分支就是唯一真相。
+  版本号仍写在 `package.json` 与 `CHANGELOG.md` 里，用于说明"这一版能做什么"。
+- 仓库：<https://github.com/EasyIndie/EasyRetroGame>（公开，`main` 直推）。
+- 回滚 = `git revert <bad-commit>` 或 `git reset --hard <good-commit> && git push --force-with-lease`；
+  服务是单进程，重启即可（房间为内存态，重启即清空）。
 
 ---
 
