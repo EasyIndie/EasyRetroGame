@@ -54,6 +54,9 @@ jobs:
           pnpm --version
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
+      - name: 安装 Playwright chromium
+        # rom-egress 门禁要在真浏览器里跑；webkit 只服务 e2e（CI 跳过），不必装
+        run: pnpm exec playwright install --with-deps chromium
       - name: 校验（CI 子集：没有 GPU，跳过 e2e / 性能预算 / 生产界面门禁）
         # 为什么跳过：这些步骤要在真实桌面浏览器里跑并采样帧耗时，
         # ubuntu runner（2 核、无 GPU）达不到性能阈值 —— 阈值是红线，不为了适配 runner 去调。
