@@ -10,6 +10,8 @@
  * 纯逻辑、无传输依赖：`send()` 由调用方注入，便于用仿真网络测试 9000 帧不 desync。
  */
 
+import { INPUT_REDUNDANCY } from '@erg/protocol'
+
 export type Slot = 0 | 1
 
 export const DEFAULT_INPUT_DELAY = 4
@@ -84,8 +86,6 @@ export class LockstepEngine {
   private stallStreak = 0
   /** 最近一次采样的本地输入（用于覆盖"一次 tick 推进多帧"的补位） */
   private currentBits = 0
-  /** 因补位而自动填充的帧数（正常情况下应接近 0） */
-  private autoFilled = 0
   /**
    * 已消费的本地输入历史（保留最近若干帧）。
    *
@@ -94,6 +94,10 @@ export class LockstepEngine {
    */
   private readonly history = new Map<number, number>()
   private static readonly HISTORY_FRAMES = 32
+  /** 对端可提前发来的最大帧数（防御性上限：否则一个恶意包就能让 Map 无限增长） */
+  private static readonly FUTURE_WINDOW_FRAMES = 600
+  /** 单包最多吸收多少帧冗余（正常 3~22 帧；上限远高于实际，但不允许无上限） */
+  private static readonly MAX_SAMPLES_PER_PACKET = 64
   private readonly stats: LockstepStats
 
   constructor(options: LockstepOptions) {
@@ -105,7 +109,7 @@ export class LockstepEngine {
     this.spectator = options.spectator === true
     this.inputDelay = options.inputDelay
     this.nextFrame = options.startFrame ?? 0
-    this.redundancy = options.redundancy ?? 3
+    this.redundancy = options.redundancy ?? INPUT_REDUNDANCY
     this.nextSampleFrame = this.nextFrame + this.inputDelay
     this.sendFn = options.send
     this.stats = {
@@ -192,11 +196,18 @@ export class LockstepEngine {
 
   /** 收到对端输入包（已解码）。冗余帧会被逐条吸收，过期帧忽略。 */
   receiveInput(packet: { frame: number; slot: Slot; samples: Array<[number, number]> }): void {
+    // 引擎也会被单测/未来传输直接调用：不能假设协议层已经校验过
+    if (packet.slot !== 0 && packet.slot !== 1) return
+    if (!Array.isArray(packet.samples)) return
+    const limit = this.nextFrame + LockstepEngine.FUTURE_WINDOW_FRAMES
+    let absorbed = 0
     if (this.spectator) {
       // 观战者收两个人的输入：**不能**按 localSlot 丢掉任何一方
       const target = this.spectatorInputs[packet.slot]
       for (const [frame, bits] of packet.samples) {
-        if (frame < this.nextFrame) {
+        if (absorbed >= LockstepEngine.MAX_SAMPLES_PER_PACKET) break
+        absorbed += 1
+        if (!Number.isInteger(frame) || frame < this.nextFrame || frame > limit) {
           this.stats.stalePackets += 1
           continue
         }
@@ -206,7 +217,9 @@ export class LockstepEngine {
     }
     if (packet.slot === this.localSlot) return // 自己的回声，忽略
     for (const [frame, bits] of packet.samples) {
-      if (frame < this.nextFrame) {
+      if (absorbed >= LockstepEngine.MAX_SAMPLES_PER_PACKET) break
+      absorbed += 1
+      if (!Number.isInteger(frame) || frame < this.nextFrame || frame > limit) {
         this.stats.stalePackets += 1
         continue
       }
@@ -277,19 +290,14 @@ export class LockstepEngine {
     this.ownInputs.delete(frame)
     this.history.set(frame, local)
     if (this.history.size > LockstepEngine.HISTORY_FRAMES) {
-      const oldest = Math.min(...this.history.keys())
-      this.history.delete(oldest)
+      const oldest = this.history.keys().next().value
+      if (oldest !== undefined) this.history.delete(oldest)
     }
     this.remoteInputs.delete(frame)
     this.nextFrame = frame + 1
     this.stats.simulatedFrames += 1
 
     return { frame, bits }
-  }
-
-  /** 自动补位的帧数（诊断用；持续增长说明调用方没有逐帧采样） */
-  get autoFilledFrames(): number {
-    return this.autoFilled
   }
 
   /**
@@ -349,13 +357,4 @@ export function recommendInputDelay(options: { rttMs: number; jitterMs?: number;
   const jitter = options.jitterMs ?? 0
   const raw = Math.ceil((options.rttMs / 2 + 2 * jitter) / frameMs)
   return Math.max(MIN_INPUT_DELAY, Math.min(MAX_INPUT_DELAY, raw))
-}
-
-/**
- * 状态摘要比较（desync 检测）。
- * 只在同一帧、双方都上报后才比较；返回 true 表示一致。
- */
-export function sameHash(localHash: string | undefined, remoteHash: string | undefined): boolean {
-  if (!localHash || !remoteHash) return true // 数据不全时不误报
-  return localHash === remoteHash
 }

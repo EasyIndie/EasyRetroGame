@@ -114,8 +114,20 @@ const manifest = readManifest()
 const core = manifest.cores[coreId]
 if (!core) throw new Error(`manifest 中没有 ${coreId}，先执行 pnpm cores:build ${coreId}`)
 
-/** 被测 ROM 列表：名字 + 字节（golden 文件名用它做后缀） */
-const ROM_SET = [{ slug: 'minimal-nrom', name: 'minimal-nrom.nes', bytes: buildTestRom() }]
+/**
+ * 被测 ROM 列表：名字 + 字节（golden 文件名用它做后缀）。
+ *
+ * 除了最小 NROM，再覆盖一份 **MMC1 + 电池存档** 的变体：
+ * 真实游戏大量使用 MMC1/MMC3，只测 NROM 无法证明 mapper 分页与 SRAM 路径的确定性。
+ */
+const ROM_SET = [
+  { slug: 'minimal-nrom', name: 'minimal-nrom.nes', bytes: buildTestRom() },
+  {
+    slug: 'minimal-mmc1-battery',
+    name: 'minimal-mmc1-battery.nes',
+    bytes: buildTestRom({ battery: true }),
+  },
+]
 
 let failed = false
 

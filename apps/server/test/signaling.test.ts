@@ -152,6 +152,34 @@ describe('signaling server · 资源上限（防止被一个脚本打垮）', ()
   })
 })
 
+describe('signaling server · 房间回收', () => {
+  it('按最后活动时间回收：长局不会被 createdAt 误杀，空闲房间会被清掉', async () => {
+    const limited = await createSignalingServer({ port: 0, host: '127.0.0.1', roomTtlMs: 1_000 })
+    try {
+      const client = await connect(limited.port)
+      const code = generateRoomCode()
+      client.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+      await client.waitFor('room')
+      const room = limited.rooms.get(code)
+      expect(room).toBeTruthy()
+
+      // 有 peer、且刚活动过：不能因为“创建超过 TTL”被删
+      room!.createdAt = Date.now() - 60_000
+      room!.lastActivityAt = Date.now()
+      limited.sweep()
+      expect(limited.rooms.has(code)).toBe(true)
+
+      // 真正空闲超过 TTL：删掉
+      room!.lastActivityAt = Date.now() - 5_000
+      limited.sweep()
+      expect(limited.rooms.has(code)).toBe(false)
+      client.close()
+    } finally {
+      await limited.close()
+    }
+  })
+})
+
 describe('signaling server', () => {
   let server: SignalingServer
 

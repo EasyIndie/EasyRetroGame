@@ -56,6 +56,14 @@ if (actualCommit !== core.commit) {
   console.error('  可复现构建要求源码与定义完全一致，请先 git checkout 到定义中的 commit。')
   process.exit(1)
 }
+// 脏工作区会产出与 commit 不同的 wasm，但 buildId 不变 —— 联机会误判"内核一致"
+const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: srcDir, encoding: 'utf8' }).trim()
+if (dirty) {
+  console.error('✗ 上游源码工作区不干净（有未提交修改），拒绝构建：')
+  console.error(dirty.split('\n').slice(0, 10).join('\n'))
+  console.error('  先 git stash / git checkout -- . 再重试，否则 coreBuildId 不再代表真正的二进制。')
+  process.exit(1)
+}
 
 const buildId = computeBuildId(core)
 mkdirSync(outDir, { recursive: true })

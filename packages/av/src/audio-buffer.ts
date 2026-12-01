@@ -145,27 +145,32 @@ export class StreamResampler {
     }
 
     const step = 1 / ratio
-    const out: number[] = []
     const lastIndex = frames - 1
-    const sampleAt = (index: number, channel: 0 | 1): number => {
-      if (index < 0) return channel === 0 ? this.prevLeft : this.prevRight
-      const clamped = Math.min(index, lastIndex)
-      return input[clamped * 2 + channel] ?? 0
-    }
+    // 直接写进 Int16Array：原来的 `number[] + push + Int16Array.from` 每次 pump
+    // 都要增长一个几千项的 JS 数组（60 次/秒），是音频路径上最大的一笔 GC 开销。
+    // +1 是浮点取整的保险位，最后按实际写入量截断。
+    const capacity = Math.max(1, Math.ceil((frames - this.position) / step) + 1)
+    const out = new Int16Array(capacity * 2)
+    let written = 0
 
     while (this.position < frames) {
       const index = Math.floor(this.position)
       const frac = this.position - index
-      const left = sampleAt(index, 0) * (1 - frac) + sampleAt(index + 1, 0) * frac
-      const right = sampleAt(index, 1) * (1 - frac) + sampleAt(index + 1, 1) * frac
-      out.push(Math.round(left), Math.round(right))
+      // index < 0 只可能出现在跨块的第一帧：用上一块最后一个样本插值
+      const leftBase = index < 0 ? this.prevLeft : (input[Math.min(index, lastIndex) * 2] ?? 0)
+      const leftNext = index + 1 < 0 ? this.prevLeft : (input[Math.min(index + 1, lastIndex) * 2] ?? 0)
+      const rightBase = index < 0 ? this.prevRight : (input[Math.min(index, lastIndex) * 2 + 1] ?? 0)
+      const rightNext = index + 1 < 0 ? this.prevRight : (input[Math.min(index + 1, lastIndex) * 2 + 1] ?? 0)
+      out[written * 2] = Math.round(leftBase * (1 - frac) + leftNext * frac)
+      out[written * 2 + 1] = Math.round(rightBase * (1 - frac) + rightNext * frac)
+      written += 1
       this.position += step
     }
 
     this.prevLeft = input[lastIndex * 2] ?? this.prevLeft
     this.prevRight = input[lastIndex * 2 + 1] ?? this.prevRight
     this.position -= frames
-    return Int16Array.from(out)
+    return written * 2 === out.length ? out : out.subarray(0, written * 2)
   }
 }
 

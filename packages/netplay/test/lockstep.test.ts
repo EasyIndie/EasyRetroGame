@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createSimulatedNetwork } from '../../testkit/src/simulated-network.ts'
+import { createSimulatedNetwork } from '@erg/testkit/simulated-network'
 import { LockstepEngine, MAX_INPUT_DELAY, type Slot, recommendInputDelay } from '../src/lockstep.ts'
 import { PROTOCOL_VERSION, decode, encode, type Message } from '@erg/protocol'
 import { applyTurbo, turboConfigFromHz } from '@erg/input'
@@ -392,5 +392,24 @@ describe('观战者（spectator）', () => {
     spectator.receiveInput({ frame: 0, slot: 0, samples: [[0, 0x80]] })
     spectator.receiveInput({ frame: 0, slot: 1, samples: [[0, 0x00]] })
     expect(spectator.tryAdvance()?.bits).toEqual([0x80, 0x00])
+  })
+})
+
+describe('lockstep · 恶意/异常输入包的防御', () => {
+  it('远超未来窗口的帧号不会被缓存（Map 不能无限增长）', () => {
+    const engine = new LockstepEngine({ localSlot: 0, players: 2, inputDelay: 2, send: () => {} })
+    const before = engine.bufferedFrames
+    const samples = Array.from({ length: 1_000 }, (_, index) => [1_000_000 + index, 0xff] as [number, number])
+    engine.receiveInput({ frame: 1_000_000, slot: 1, samples })
+    expect(engine.bufferedFrames).toBe(before)
+    expect(engine.statsSnapshot.stalePackets).toBeGreaterThan(0)
+  })
+
+  it('非法 slot / 非整数帧号被忽略，不会抛异常', () => {
+    const engine = new LockstepEngine({ localSlot: 0, players: 2, inputDelay: 2, send: () => {} })
+    const before = engine.bufferedFrames
+    expect(() => engine.receiveInput({ frame: 0, slot: 9 as unknown as 0, samples: [[0, 1]] })).not.toThrow()
+    expect(() => engine.receiveInput({ frame: 0, slot: 1, samples: [[1.5, 1]] })).not.toThrow()
+    expect(engine.bufferedFrames).toBe(before)
   })
 })

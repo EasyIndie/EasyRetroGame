@@ -383,12 +383,11 @@ export function decode(raw: string): Message {
 
 function assertTarget(value: unknown): asserts value is RoomTarget {
   if (!isObject(value)) throw new ProtocolError('target 必须是对象', 'shape')
-  if (!isString(value.romSha1)) throw new ProtocolError('target.romSha1 必须是字符串', 'shape')
-  for (const key of ['romName']) {
-    const field = value[key]
-    if (field !== undefined && !isString(field))
-      throw new ProtocolError(`target.${key} 必须是字符串`, 'shape')
-  }
+  if (!isString(value.romSha1) || value.romSha1.length === 0 || value.romSha1.length > 40)
+    throw new ProtocolError('target.romSha1 必须是 1..40 字符的字符串', 'shape')
+  const name = value['romName']
+  if (name !== undefined && (!isString(name) || name.length > 128))
+    throw new ProtocolError('target.romName 必须是 ≤128 字符的字符串', 'shape')
 }
 
 function requireString(value: Record<string, unknown>, key: string): void {
@@ -404,6 +403,19 @@ function assertPeer(value: unknown): asserts value is PeerSummary {
   for (const key of ['peerId', 'displayName', 'romSha1', 'coreId', 'coreBuildId']) {
     if (!isString(value[key])) throw new ProtocolError(`peer.${key} 必须是字符串`, 'shape')
   }
+  // 长度上限：这些字段会被广播给房间里的每个人，不能让一个 64KB 的昵称反复放大
+  const limits: Record<string, number> = {
+    peerId: 64,
+    displayName: 32,
+    romSha1: 40,
+    coreId: 32,
+    coreBuildId: 64,
+  }
+  for (const [key, limit] of Object.entries(limits)) {
+    if ((value[key] as string).length > limit)
+      throw new ProtocolError(`peer.${key} 超过 ${limit} 字符`, 'shape')
+  }
+  // 空字符串 = 受邀方还没有 ROM，正在等房主直传；非空时按 40 位指纹使用
 }
 
 /** 握手比较：返回 null 表示一致，否则返回拒绝原因。 */

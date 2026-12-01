@@ -17,8 +17,8 @@
  *   pnpm audio:sim --tune          # 网格搜索最佳参数
  *   pnpm audio:sim --json
  */
-import { planAudioTick, AUDIO_DEFAULTS } from '../../av/src/audio-plan.ts'
-import { percentile } from '../../telemetry/src/index.ts'
+import { planAudioTick, AUDIO_DEFAULTS } from '@erg/av/audio-plan'
+import { percentile } from '@erg/telemetry'
 
 const SAMPLE_RATE = 48_000
 const VIDEO_FPS = 60

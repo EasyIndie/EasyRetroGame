@@ -244,7 +244,9 @@ export function Lobby({
             <p className="note choice-hint">房间码不含 0 · O · 1 · I（避免念错），共 6 位字母数字。</p>
           </section>
 
-          <p className="note">双方必须使用同一份 ROM（只比对指纹，不传输内容）。</p>
+          <p className="note">
+            双方必须使用同一份 ROM：本机有就直接进大厅，没有可由房主在 P2P 上直传（不经服务器）。
+          </p>
           <div className="card-actions">
             <button type="button" className="btn-quiet" onClick={onBack}>
               返回
@@ -291,7 +293,7 @@ export function Lobby({
                 <code>https://192.168.x.x:4173</code>）再生成二维码。
               </span>
             ) : (
-              <span className="note">扫码后选自己的 ROM，双方指纹一致就能开局。</span>
+              <span className="note">扫码后进大厅；本机没有这份 ROM 时，点准备会自动从房主接收。</span>
             )}
           </div>
         </div>

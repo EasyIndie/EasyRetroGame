@@ -44,7 +44,7 @@ export function App() {
   const [players, setPlayers] = useState<PlayerCount>(() => loadPlayerCount())
   const [keyboardPort, setKeyboardPort] = useState<KeyboardPort>(() => loadKeyboardPort())
   const [turboHz, setTurboHz] = useState<number>(() => loadTurboHz())
-  // 一次解析全部 URL 参数（邀请码/指纹/文件名/内置游戏）—— 规则见 app/url-params.ts
+  // 一次解析全部 URL 参数（邀请码/指纹/文件名/观战）—— 规则见 app/url-params.ts
   const urlParams = useMemo(() => readUrlParams(globalThis.location?.search), [])
   const roomFromUrl = urlParams.room
   const expectedRomSha1 = urlParams.romSha1
@@ -290,7 +290,6 @@ export function App() {
           onTargetChange={adoptTarget}
           onPickRomFile={adoptFile}
           onRomReceived={(rom) => setHandoffRom({ ...rom })}
-          onRomUploaded={(meta, bytes) => setLoaded({ name: meta.name, sha1: meta.sha1, bytes })}
           {...(urlParams.spectate ? { spectator: true } : {})}
           onExit={() => {
             globalThis.history.replaceState(null, '', globalThis.location.pathname)

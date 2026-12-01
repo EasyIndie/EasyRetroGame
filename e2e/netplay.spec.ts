@@ -217,3 +217,82 @@ test.describe('netplay · P2P 失败自动降级', () => {
     await context.close()
   })
 })
+
+/**
+ * 真内核 + 真锁步（不是 mock）。
+ *
+ * 其余联机用例都用 `?core=mock` 图快；但“两端跑同一个 wasm、逐帧一致”才是产品的
+ * 核心承诺。这里用最小 NROM 跑两个标签页，断言帧号推进且 desync=0。
+ */
+test.describe('netplay · 真内核（广播传输）', () => {
+  test.skip(!enabled, '设置 ERG_NETPLAY=1 并启动信令服务后运行')
+
+  test('真 wasm 双标签：帧号同步推进，desync=0', async ({ browser }) => {
+    test.setTimeout(120_000)
+    const context = await browser.newContext()
+    const host = await context.newPage()
+    const guest = await context.newPage()
+    await host.goto('/?transport=broadcast')
+    const roomCode = await hostRoom(host)
+
+    await guest.goto(`/?room=${roomCode}&rom=${FIXTURE_SHA1}&transport=broadcast`)
+    await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 30_000 })
+    // 等受邀方的 ROM 身份通过 pick 上报到服务端，避免房主把它当成“没有 ROM”而发起直传
+    await expect(guest.getByTestId('lobby-game-match')).toContainText('一致')
+    await expect(guest.getByTestId('lobby-ready')).toHaveText('准备开始')
+
+    await host.getByTestId('lobby-ready').click()
+    await guest.getByTestId('lobby-ready').click()
+    await expect(host.getByTestId('netplay-sync')).toBeVisible({ timeout: 45_000 })
+    await expect(guest.getByTestId('netplay-sync')).toBeVisible({ timeout: 45_000 })
+
+    const frameOf = async (page: Page): Promise<number> => {
+      const text = await page.getByTestId('netplay-sync').innerText()
+      const match = text.match(/帧\s*(\d+)/)
+      return match ? Number(match[1]) : 0
+    }
+    await expect.poll(async () => frameOf(host), { timeout: 45_000 }).toBeGreaterThan(60)
+    await expect.poll(async () => frameOf(guest), { timeout: 45_000 }).toBeGreaterThan(60)
+    const [hostFrame, guestFrame] = await Promise.all([frameOf(host), frameOf(guest)])
+    expect(Math.abs(hostFrame - guestFrame)).toBeLessThanOrEqual(30)
+    await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
+    await expect(guest.getByTestId('netplay-sync')).toContainText('不同步 0')
+
+    await context.close()
+  })
+})
+
+/**
+ * 中继模式禁止 ROM 直传（G1）。
+ *
+ * 受邀方没有 ROM 且只能走中继时，启动应当**失败一次并说明原因**，
+ * 而不是无限重连（那会泄露传输/回调，表现为页面一直“正在连接…”）。
+ */
+test.describe('netplay · 中继禁止 ROM 直传', () => {
+  test.skip(!enabled, '设置 ERG_NETPLAY=1 并启动信令服务后运行')
+
+  test('没有 ROM + 只能中继：给出一次明确错误，不无限重试', async ({ browser }) => {
+    const hostContext = await browser.newContext()
+    const guestContext = await browser.newContext()
+    const host = await hostContext.newPage()
+    const guest = await guestContext.newPage()
+
+    await host.goto('/?core=mock&transport=relay')
+    const roomCode = await hostRoom(host)
+    // 受邀方本机没有 ROM（独立上下文），只能靠直传；但链路是中继 → 必须拒绝
+    await guest.goto(`/?core=mock&room=${roomCode}&transport=relay`)
+    await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 20_000 })
+
+    await host.getByTestId('lobby-ready').click()
+    await guest.getByTestId('lobby-ready').click()
+
+    await expect(guest.getByTestId('netplay-error')).toContainText('中继', { timeout: 20_000 })
+    await expect(host.getByTestId('netplay-error')).toContainText('中继', { timeout: 20_000 })
+    // 失败后停在错误态（有“重试”按钮），不是一直“正在连接…”或自动循环
+    await expect(guest.getByTestId('netplay-retry')).toBeVisible()
+    await expect(guest.getByTestId('netplay-retry')).toHaveCount(1)
+
+    await hostContext.close()
+    await guestContext.close()
+  })
+})

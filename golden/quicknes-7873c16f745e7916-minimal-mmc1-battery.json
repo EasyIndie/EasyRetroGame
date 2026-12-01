@@ -1,0 +1,27 @@
+{
+  "core": "quicknes",
+  "coreBuildId": "7873c16f745e7916",
+  "coreCommit": "26bb785c9deddb66a17717b21bb4e328f03ade32",
+  "emsdkVersion": "3.1.64",
+  "rom": {
+    "name": "minimal-mmc1-battery.nes",
+    "sha256": "e19c5da0e0a3e81e69614e4e09892d619071aaf99e23fb110ec5f4005568b7ff",
+    "bytes": 24592
+  },
+  "inputScript": "b-right-hold-15",
+  "result": {
+    "frames": 300,
+    "av": {
+      "width": 256,
+      "height": 224,
+      "fps": 60,
+      "sampleRate": 48000
+    },
+    "frameBufferHash": "e63a8abe30bec63d628e0a89c04a6a61a002499d1ad202835689b62b1c99295f",
+    "audioHash": "43c367e4c61c8c285115c8c545bb653d8d8dd5dce97c3a9fee38806354f006a5",
+    "audioBytes": 977804,
+    "stateHash": "9d37421f8f4e213288fbf638ca01d9f2caa4df51fbf8ee8f7c54408d937b2940",
+    "stateBytes": 12798,
+    "uniqueFrames": 54
+  }
+}

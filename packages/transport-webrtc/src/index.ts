@@ -98,6 +98,12 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
   let packetsReceived = 0
   let packetsLost = 0
   let closed = false
+  /**
+   * 断线后的发送上限：对端消失时 DataChannel 不会立刻抛错，send 全部落进 outbox。
+   * 不设上限的话每帧几十字节会一直累积（长局可到几十 MB），且永远等不到 flush。
+   * 超出后丢最旧的：输入包本身有冗余，丢旧比 OOM 好。
+   */
+  const MAX_OUTBOX = 600
 
   const setState = (next: WebRtcTransport['state']): void => {
     if (state === next) return
@@ -285,6 +291,7 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
           // 落到队列
         }
       }
+      if (outbox.length >= MAX_OUTBOX) outbox.shift()
       outbox.push(payload)
     },
 

@@ -131,14 +131,49 @@ test('@smoke 播放后可暂停与退出，暂停期间帧不再推进', async (
   await page.getByTestId('start').click()
   await expect(page.getByTestId('hud-status')).toHaveText('playing')
 
+  const frameOf = () =>
+    page.evaluate(() => (globalThis as never as { __ergInput?: { frame: number } }).__ergInput?.frame ?? 0)
+  await expect.poll(frameOf, { timeout: 5000 }).toBeGreaterThan(30)
+
   await page.getByTestId('pause').click()
   await expect(page.getByTestId('hud-status')).toHaveText('paused')
+  const pausedAt = await frameOf()
+  await page.waitForTimeout(600)
+  // 暂停必须真的停帧，而不只是把状态文字改成 paused
+  expect(await frameOf()).toBe(pausedAt)
+
   await page.getByTestId('resume').click()
   await expect(page.getByTestId('hud-status')).toHaveText('playing')
+  // 恢复后是正常速度（约 60fps），不是用 4x 追赶暂停期间的空档
+  await expect.poll(async () => (await frameOf()) - pausedAt, { timeout: 5000 }).toBeGreaterThan(5)
+  await page.waitForTimeout(1000)
+  const resumedDelta = (await frameOf()) - pausedAt
+  expect(resumedDelta).toBeLessThan(150)
 
   await page.getByTestId('exit').click()
   await expect(page.getByTestId('rom-dropzone')).toBeVisible()
   await expect(page.getByTestId('rom-list')).toContainText('minimal-nrom.nes')
+})
+
+test('@smoke 静音/恢复不会冻结或快进（音频时钟不能把帧号算回旧值）', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await uploadRomAndStart(page)
+  await page.getByTestId('start').click()
+  await expect(page.getByTestId('hud-status')).toHaveText('playing')
+
+  const frameOf = () =>
+    page.evaluate(() => (globalThis as never as { __ergInput?: { frame: number } }).__ergInput?.frame ?? 0)
+  await expect.poll(frameOf, { timeout: 5000 }).toBeGreaterThan(30)
+
+  const beforeMute = await frameOf()
+  await page.getByTestId('mute').click()
+  await page.waitForTimeout(1200)
+  await page.getByTestId('mute').click()
+  await page.waitForTimeout(800)
+  const delta = (await frameOf()) - beforeMute
+  // 静音期间照常推进，解除静音后不冻结（0）也不 4x 追赶（>200）
+  expect(delta).toBeGreaterThan(10)
+  expect(delta).toBeLessThan(220)
 })
 
 test('@smoke 按键说明面板可打开，含默认键位与手柄说明', async ({ page }) => {

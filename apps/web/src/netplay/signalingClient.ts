@@ -140,8 +140,6 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
         if (message.from) events.onRelay?.(message.from, message.payload)
         return
       case 'signal': {
-        ;(globalThis as unknown as { __sigLog?: string[] }).__sigLog ??= []
-        ;(globalThis as unknown as { __sigLog?: string[] }).__sigLog!.push(`recv:${message.data.kind}`)
         if (message.from) events.onSignal?.(message.from, message.data)
         return
       }
@@ -221,10 +219,6 @@ export function createSignalingClient(events: SignalingEvents, url = resolveSign
       }
     },
     sendSignal(to, payload) {
-      ;(globalThis as unknown as { __sigLog?: string[] }).__sigLog ??= []
-      ;(globalThis as unknown as { __sigLog?: string[] }).__sigLog!.push(
-        `send:${payload.kind}:${socket?.readyState === 1 ? 'open' : String(socket?.readyState)}`,
-      )
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(encode({ t: 'signal', v: PROTOCOL_VERSION, to, data: payload }))
       }

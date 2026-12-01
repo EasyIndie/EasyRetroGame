@@ -240,6 +240,9 @@ class WasmEmulator implements Emulator {
     mod.HEAPU32[(this.gameInfoPtr >> 2) + 2] = rom.byteLength
     mod.HEAPU32[(this.gameInfoPtr >> 2) + 3] = 0
     if (mod._retro_load_game(this.gameInfoPtr) !== 1) {
+      // 失败时不能把 wasm 内存留给下一次加载：调用方（usePlayer/NetplayView）拿到的
+      // 是抛出的异常，没有机会再 destroy() 这个实例。
+      this.releaseRomPointers()
       throw new EmulatorLoadError('retro_load_game 失败：mapper 不受支持或 ROM 损坏')
     }
     this.loaded = true
@@ -336,14 +339,23 @@ class WasmEmulator implements Emulator {
     this.module.HEAPU8.set(data, ptr)
   }
 
+  private releaseRomPointers(): void {
+    if (this.gameInfoPtr) this.module._free(this.gameInfoPtr)
+    if (this.romPtr) this.module._free(this.romPtr)
+    this.gameInfoPtr = 0
+    this.romPtr = 0
+  }
+
   destroy(): void {
     if (this.loaded) {
       this.module._retro_unload_game()
       this.module._retro_deinit()
       this.loaded = false
     }
-    if (this.gameInfoPtr) this.module._free(this.gameInfoPtr)
-    if (this.romPtr) this.module._free(this.romPtr)
+    this.releaseRomPointers()
+    // 核心选项字符串是小块 malloc：每个实例两次，但反复开关游戏不能累积
+    for (const pointer of this.optionStrings.values()) this.module._free(pointer)
+    this.optionStrings.clear()
     for (const ptr of this.callbacks) this.module.removeFunction?.(ptr)
     this.callbacks.length = 0
   }

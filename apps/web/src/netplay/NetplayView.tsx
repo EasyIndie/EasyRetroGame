@@ -54,8 +54,6 @@ export interface NetplayViewProps {
   onPickRomFile?(file: File, expectedSha1: string): Promise<string | null>
   /** 收到房主直传的 ROM（内存态：上层不要落盘） */
   onRomReceived?(rom: { name: string; sha1: string; bytes: Uint8Array }): void
-  /** 用户自己提供文件成功后，交给上层当作当前 ROM */
-  onRomUploaded?(meta: { name: string; sha1: string }, bytes: Uint8Array): void
   /** 以观众身份加入（只看不打：不占玩家位、不参与开局判定） */
   spectator?: boolean
   /** 设置面板是否打开（打开时要暂停接管按键，否则改键会被游戏吃掉） */
@@ -131,6 +129,18 @@ export function NetplayView(props: NetplayViewProps) {
   const [starting, setStarting] = useState(false)
   const [notice, setNotice] = useState<string | undefined>(undefined)
   /**
+   * 一次对局只尝试启动一次。
+   *
+   * 之前 `starting` 在 `startMatch` 的依赖里：失败后 setStarting(false) → 回调换新 →
+   * 自动启动 effect 再次满足条件 → 无退避地无限重连（中继 + 无 ROM 场景会瞬间打满日志/句柄）。
+   * 失败后由错误提示里的「重试」显式清除这个标记。
+   */
+  const startGuard = useRef(false)
+  /** 组件已卸载：异步的建链/加载必须停下来，否则会在卸载后重新挂上 rAF 和 session */
+  const cancelledRef = useRef(false)
+  /** 宽限到期只结束一次（避免每 500ms 重复 dispose） */
+  const endedRef = useRef(false)
+  /**
    * 对端掉线时间戳（宽限期起点）；null = 正常。
    *
    * 两个来源都要接：
@@ -146,6 +156,37 @@ export function NetplayView(props: NetplayViewProps) {
     const timer = setInterval(() => setNow(Date.now()), 500)
     return () => clearInterval(timer)
   }, [peerLostAt])
+
+  /** 掉线宽限：先暂停锁步（一方继续推进会 desync），再决定等回来还是结束 */
+  useEffect(() => {
+    const session = runtime.current.session
+    if (!session) return
+    session.setPaused(peerLostAt !== null)
+  }, [peerLostAt])
+
+  /** 宽限到期：真正结束对局，而不是只把状态文字改成「对局结束」 */
+  useEffect(() => {
+    if (peerLostAt === null || endedRef.current) return
+    if (now - peerLostAt < PEER_GRACE_MS) return
+    endedRef.current = true
+    const entry = runtime.current
+    if (entry.raf) cancelAnimationFrame(entry.raf)
+    entry.raf = undefined
+    entry.session?.dispose()
+    entry.session = undefined
+    entry.detachKeyboard?.()
+    entry.detachKeyboard = undefined
+    entry.keyboard = undefined
+    entry.renderer?.dispose()
+    entry.renderer = undefined
+    entry.emulator?.destroy()
+    entry.emulator = undefined
+    void entry.audio?.dispose()
+    entry.audio = undefined
+    entry.audioRing = undefined
+    setLive(null)
+    setError('对方已断开 · 对局结束（返回大厅后可以重开）')
+  }, [now, peerLostAt])
   /**
    * ROM 传输进度（自动进行，不需要用户操作）。
    *
@@ -212,9 +253,27 @@ export function NetplayView(props: NetplayViewProps) {
   }, [lobby.target, onTargetChange, props.rom, roomTargetSha1])
 
   const startMatch = useCallback(async () => {
-    if (!lobbyStart || !remotePeerId || starting) return
+    if (!lobbyStart || !remotePeerId || startGuard.current || runtime.current.session) return
+    // StrictMode 的“挂载→卸载→再挂载”会把 cancelledRef 置为 true；本次调用表示要重新开始
+    cancelledRef.current = false
+    startGuard.current = true
     setStarting(true)
     setError(undefined)
+    /** 失败/取消时回收已经建好的资源（否则每一次重试都会漏一条传输 + 一组回调） */
+    let transport: Transport | undefined
+    let emulator: Emulator | undefined
+    let renderer: Renderer | undefined
+    let player: AudioPlayer | undefined
+    const cleanupPartial = (): void => {
+      try {
+        transport?.close()
+      } catch {
+        // 已经关闭
+      }
+      renderer?.dispose()
+      emulator?.destroy()
+      void player?.dispose()
+    }
     try {
       /**
        * 传输拓扑（观战是**星形**：所有人都连房主）。
@@ -232,11 +291,11 @@ export function NetplayView(props: NetplayViewProps) {
       const params = new URLSearchParams(globalThis.location?.search ?? '')
       const mode = params.get('transport') ?? 'auto'
       const spectator = lobbyIsSpectator
-      /**
-       * 用对象而不是 let 变量：label 会在 `connectPair` 的闭包里被改，
-       * TS 的控制流分析会把 let 收窄成"没被改过"，后面比较就报不可能的类型错误。
-       */
+      /** 记录**每一条**链路的类型：只记最后一条会把「受邀方中继 + 观众 P2P」误判成 P2P */
+      const kinds: Array<'P2P' | '中继' | '本机'> = []
       const label = { value: 'P2P' as 'P2P' | '中继' | '本机' }
+      /** 传输断开状态只在 session 建立后才有意义（建链失败降级中继不应触发掉线宽限） */
+      const linkState = { active: false }
 
       const players = lobbyPeers.filter((item) => (lobbyRoles[item.peerId] ?? 'player') === 'player')
       const spectators = lobbyPeers.filter((item) => lobbyRoles[item.peerId] === 'spectator')
@@ -255,7 +314,7 @@ export function NetplayView(props: NetplayViewProps) {
 
       const connectPair = async (peerId: string): Promise<Transport> => {
         if (mode === 'relay') {
-          label.value = '中继'
+          kinds.push('中继')
           return createRelayTransport({ channel: lobbyRelayChannel(peerId), to: peerId })
         }
         // 构造与连接都要在 try 里：某些环境（浏览器策略、隐私插件、无 WebRTC 的内核）
@@ -271,9 +330,15 @@ export function NetplayView(props: NetplayViewProps) {
             onQuality: (quality) => {
               runtime.current.rttMs = quality.rttMs
             },
+            onStateChange: (state) => {
+              if (!linkState.active) return
+              if (state === 'connected') setSessionByeAt(null)
+              if (state === 'failed' || state === 'disconnected')
+                setSessionByeAt((previous) => previous ?? Date.now())
+            },
           })
           await p2p.connect()
-          label.value = 'P2P'
+          kinds.push('P2P')
           return p2p
         } catch (cause) {
           const diagnostic = p2p?.diagnostics
@@ -288,20 +353,28 @@ export function NetplayView(props: NetplayViewProps) {
             }已自动切换到中继模式。`,
           )
           label.value = '中继'
+          kinds.push('中继')
           return createRelayTransport({ channel: lobbyRelayChannel(peerId), to: peerId })
         }
       }
 
-      let transport: Transport
       if (mode === 'broadcast') {
         transport = createBroadcastTransport({ channel: lobbyRoomCode, selfId: lobbyPeerId })
-        label.value = '本机'
+        kinds.push('本机')
       } else {
         const connected: Array<{ id: string; transport: Transport }> = []
         for (const peer of targets)
           connected.push({ id: peer.peerId, transport: await connectPair(peer.peerId) })
         if (connected.length === 0) throw new Error('没找到对端（对方可能刚离开房间）')
         transport = connected.length === 1 ? connected[0]!.transport : createFanoutTransport(connected)
+      }
+      label.value = kinds.includes('中继') ? '中继' : (kinds[0] ?? 'P2P')
+      const link = transport
+
+      // 建链期间用户可能已经退出：不要继续加载内核/启动 rAF
+      if (cancelledRef.current) {
+        cleanupPartial()
+        return
       }
 
       // 观众也需要"玩家槽位"以决定哪个输入来自谁？不需要：观战端两个槽位都收。
@@ -321,7 +394,13 @@ export function NetplayView(props: NetplayViewProps) {
       )
       const mustTransfer = !rom || (lobbyIsHost && !lobbyIsSpectator && peerLacksRom)
       if (mustTransfer) {
-        if (label.value === '中继') {
+        /**
+         * 真正的 G1 判断看**传输本身**，不是看最后一条链路的 label：
+         * fanout 里只要有一个成员走中继，send() 就会把 ROM 块交给服务器转发。
+         */
+        const hasRelayMember =
+          link.kind === 'relay' || (link as Transport & { readonly hasRelay?: boolean }).hasRelay === true
+        if (hasRelayMember) {
           throw new Error(
             '当前只能走中继（P2P 没连上）：ROM 直传会经服务器转发，所以被禁用。请让对方自备同一份文件，或换网络再试。',
           )
@@ -329,14 +408,18 @@ export function NetplayView(props: NetplayViewProps) {
         if (!rom) {
           if (isSpectatorProp) throw new Error('观战需要本机已有同一份 ROM（直传只发给玩家）。')
           setTransfer({ phase: 'receiving', done: 0, total: 1 })
-          rom = await receiveRom(transport, {
+          rom = await receiveRom(link, {
             onProgress: (done, total) => setTransfer({ phase: 'receiving', done, total }),
           })
+          if (cancelledRef.current) {
+            cleanupPartial()
+            return
+          }
           onRomReceived?.(rom)
         } else {
           setTransfer({ phase: 'sending', done: 0, total: 1 })
           await sendRom(
-            transport,
+            link,
             { name: rom.name, sha1: rom.sha1, bytes: rom.bytes },
             { onProgress: (done, total) => setTransfer({ phase: 'sending', done, total }) },
           )
@@ -345,20 +428,24 @@ export function NetplayView(props: NetplayViewProps) {
       }
 
       const audioRing = new AudioRingBuffer(48_000)
-      const emulator = await loadEmulator({
+      emulator = await loadEmulator({
         coreId: props.coreId,
         onAudio: (chunk) => {
-          const player = runtime.current.audio
-          if (player) player.push(chunk)
+          const currentPlayer = runtime.current.audio
+          if (currentPlayer) currentPlayer.push(chunk)
           else audioRing.write(chunk)
         },
       })
+      if (cancelledRef.current) {
+        cleanupPartial()
+        return
+      }
       if (!rom) throw new Error('还没有 ROM：请让房主发送，或自己选一份文件')
       const av = emulator.loadRom(rom.bytes)
 
       const canvas = canvasRef.current
       if (!canvas) throw new Error('canvas 未就绪')
-      const renderer = createRenderer(canvas)
+      renderer = createRenderer(canvas)
 
       const keyboard = new KeyboardState(props.profile)
       // 观众不接管键盘：既不该让游戏响应按键，也避免和"关掉页面"等快捷键抢事件
@@ -380,14 +467,13 @@ export function NetplayView(props: NetplayViewProps) {
 
       const session = new NetplaySession({
         emulator,
-        transport,
+        transport: link,
         localSlot: (lobbySlot ?? 0) as 0 | 1,
         players: lobbyStart.players,
         coreBuildId: props.coreBuildId,
         inputDelay:
           // 观众不参与协商：直接采用服务端下发的延迟，保证和玩家同一节奏
           spectator ? lobbyStart.inputDelay : initialDelay,
-        transportKind: label.value === '中继' ? 'relay' : 'p2p',
         initialRttMs: label.value === '中继' ? relayRtt : 0,
         ...(spectator ? { role: 'spectator' as const } : {}),
         /**
@@ -396,7 +482,7 @@ export function NetplayView(props: NetplayViewProps) {
          * 直接用 transport.send：fanout 会发给所有成员，回声给受邀方本人无害
          * （玩家侧会忽略自己的 slot）；观众不在时它也只是一次多余的本地发送。
          */
-        ...(lobbyIsHost && !spectator ? { mirrorInput: (raw: string) => transport.send(raw) } : {}),
+        ...(lobbyIsHost && !spectator ? { mirrorInput: (raw: string) => link.send(raw) } : {}),
         readInput: () => {
           const [port0] = resolveInput({
             keyboard: keyboard.bits(),
@@ -410,10 +496,9 @@ export function NetplayView(props: NetplayViewProps) {
           return applyTurbo(port0, frame, turboRef.current)
         },
         onDesync: ({ frame }) => setError(`第 ${frame} 帧检测到不同步。请确认双方 ROM 与内核完全一致。`),
-        onRemoteBye: () => {
-          // 不立刻结束对局：先走 10 秒宽限（见 PEER_GRACE_MS），
-          // 网络抖动/切后台很常见，一次抖动就把人踢出去会让产品显得不稳。
-          setSessionByeAt(Date.now())
+        onRemoteBye: (reason) => {
+          // 主动离开不需要宽限；意外断开先等 10 秒（网络抖动/切后台很常见）。
+          setSessionByeAt((previous) => previous ?? (reason === 'left' ? 0 : Date.now()))
         },
       })
 
@@ -431,6 +516,7 @@ export function NetplayView(props: NetplayViewProps) {
         lastHudAt: 0,
         rttMs: 0,
       }
+      linkState.active = true
 
       const loop = (): void => {
         const entry = runtime.current
@@ -476,21 +562,24 @@ export function NetplayView(props: NetplayViewProps) {
           () => undefined,
         ),
         new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2000)),
-      ]).then((player) => {
+      ]).then((created) => {
         const entry = runtime.current
-        if (!player || !entry.session) {
-          void player?.dispose()
+        // 组件卸载 / 已结束 / 已换了一局：这个播放器不再属于任何会话
+        if (!created || cancelledRef.current || !entry.session) {
+          void created?.dispose()
           return
         }
         const backlog = entry.audioRing
         if (backlog) {
           const data = backlog.drain(backlog.level)
-          if (data.length > 0) player.push(data)
+          if (data.length > 0) created.push(data)
         }
-        entry.audio = player
+        entry.audio = created
+        player = created
       })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      cleanupPartial()
+      if (!cancelledRef.current) setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setStarting(false)
     }
@@ -514,11 +603,10 @@ export function NetplayView(props: NetplayViewProps) {
     onRomReceived,
     isSpectatorProp,
     remotePeerId,
-    starting,
   ])
 
   useEffect(() => {
-    if (lobby.start && remotePeerId && !runtime.current.session) void startMatch()
+    if (lobby.start && remotePeerId && !runtime.current.session && !startGuard.current) void startMatch()
   }, [lobby.start, remotePeerId, startMatch])
 
   // 改键、改连发频率都**不重开一局**：只更新运行时对象
@@ -538,6 +626,7 @@ export function NetplayView(props: NetplayViewProps) {
 
   useEffect(() => {
     return () => {
+      cancelledRef.current = true
       const entry = runtime.current
       if (entry.raf) cancelAnimationFrame(entry.raf)
       entry.detachKeyboard?.()
@@ -673,6 +762,19 @@ export function NetplayView(props: NetplayViewProps) {
       {error && (
         <p className="alert stage-note" data-testid="netplay-error">
           {error}
+          {!runtime.current.session && (
+            <button
+              type="button"
+              className="btn-quiet"
+              data-testid="netplay-retry"
+              onClick={() => {
+                startGuard.current = false
+                void startMatch()
+              }}
+            >
+              重试连接
+            </button>
+          )}
         </p>
       )}
     </div>

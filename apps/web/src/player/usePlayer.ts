@@ -12,7 +12,6 @@ import {
   createAudioPlayer,
   createRenderer,
   framesFromAudioClock,
-  initialFramesDone,
   isAudioClockTrustworthy,
   shouldUseAudioPacing,
 } from '@erg/av'
@@ -32,6 +31,7 @@ import {
 } from '@erg/input'
 import type { TouchState } from '@erg/input'
 import { loadEmulator } from './loadCore.ts'
+import { isDevMode } from '../dev/devmode.ts'
 import { createSramKeeper, type SramKeeper } from './sram.ts'
 import { HUD_INTERVAL_MS, emptyHud, p95, pushSample } from './hud-sample.ts'
 import type { HudSnapshot, PlayerStatus } from './types.ts'
@@ -51,21 +51,6 @@ export interface UsePlayerOptions {
   settingsOpen?: boolean
   /** 触屏输入（手机/平板）。不传则只能靠键盘/手柄 */
   touch?: TouchState
-  /** 联机会话（存在时由它驱动帧推进与输入） */
-  netplay?: {
-    pump(): boolean
-    paused: boolean
-    snapshot(): {
-      frame: number
-      inputDelay: number
-      waiting: boolean
-      stallRatio: number
-      desyncs: number
-      rttMs: number
-      fps: number
-    }
-    setPaused?(paused: boolean): void
-  }
 }
 
 /** 电池存档状态（UI 用来显示"存档已保存"，以及解释为什么没存档） */
@@ -114,11 +99,17 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     turboFrame: number
     /** 连发节奏（预计算，避免热路径分配） */
     turboOptions: { onFrames: number; offFrames: number }
-    /** 音频驱动的帧计数：已模拟帧数 & 每帧采样数 */
-    audioDrivenFrames: number
+    /**
+     * 单调的已模拟帧数。**不能**用音频统计当帧号：pause/resume 会改变音频计数，
+     * 一旦把目标帧号算回旧值，恢复时就会 4x 快进或冻结。
+     */
+    simulatedFrames: number
+    /** 进入音频节拍时的对齐偏移：target = floor(played/spf) + offset */
+    audioFrameOffset: number
+    /** 需要重新对齐音频时钟（启动/暂停恢复/静音切换后） */
+    audioAnchorDirty: boolean
     samplesPerFrame: number
     pacing: 'audio' | 'clock'
-    netplayStats?: { current: unknown }
     /** 音频时钟守卫：窗口累计的 played 增量与耗时（窗口太小会被上报锯齿骗到） */
     guardPlayedBase: number
     guardStartedAt: number
@@ -140,7 +131,9 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
   }>({
     stage: { emulate: [], render: [], audio: [] },
     turboFrame: 0,
-    audioDrivenFrames: 0,
+    simulatedFrames: 0,
+    audioFrameOffset: 0,
+    audioAnchorDirty: true,
     samplesPerFrame: 0,
     pacing: 'clock',
     turboOptions: turboConfigFromHz(options.turboHz),
@@ -161,6 +154,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     let disposed = false
     const state = runtime.current
 
+    let booted: Emulator | undefined
     const boot = async () => {
       try {
         const audioRing = new AudioRingBuffer(48_000)
@@ -173,6 +167,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
             else audioRing.write(chunk)
           },
         })
+        booted = emulator
         if (disposed) {
           emulator.destroy()
           return
@@ -218,6 +213,9 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         state.fpsCounter = { frames: 0, since: performance.now() }
         setStatus('ready')
       } catch (bootError) {
+        // 加载失败（坏 ROM / 内核异常）也要释放 wasm；否则反复重试会累积实例
+        booted?.destroy()
+        booted = undefined
         setError(bootError instanceof Error ? bootError.message : String(bootError))
         setStatus('error')
       }
@@ -243,7 +241,9 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       runtime.current = {
         stage: { emulate: [], render: [], audio: [] },
         turboFrame: 0,
-        audioDrivenFrames: 0,
+        simulatedFrames: 0,
+        audioFrameOffset: 0,
+        audioAnchorDirty: true,
         samplesPerFrame: 0,
         pacing: 'clock',
         turboOptions: turboConfigFromHz(options.turboHz),
@@ -258,7 +258,9 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         audioError: undefined,
         inputProbe,
       }
-      ;(globalThis as unknown as { __ergInput?: typeof inputProbe }).__ergInput = inputProbe
+      if (isDevMode()) {
+        ;(globalThis as unknown as { __ergInput?: typeof inputProbe }).__ergInput = inputProbe
+      }
     }
     // 注意：这里**不能**把 options.profile 放进依赖。
     // 否则在设置面板里改一个键位就会重建内核、重载 ROM —— 表现为"改键后必须重开游戏"。
@@ -351,34 +353,24 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       }
     }
     const wasAudioPacing = state.pacing === 'audio'
+    // 静音时 worklet 暂停、played 冻结；继续用音频节拍会冻结游戏，所以静音期间回落到墙钟
     const useAudioPacing =
       audio !== undefined &&
+      !state.muted &&
       clockTrusted &&
       shouldUseAudioPacing({
         contextState: audio.stats.contextState,
         samplesPerFrame: state.samplesPerFrame,
       })
     state.pacing = useAudioPacing ? 'audio' : 'clock'
-    if (useAudioPacing && !wasAudioPacing) {
-      // 从墙钟切到音频驱动：把历史积压一次性修剪回目标水位，之后靠节拍自动平衡
+    if (useAudioPacing && (state.audioAnchorDirty || !wasAudioPacing)) {
+      // 从墙钟/暂停/静音切回音频驱动：把"模拟帧"与"音频已播放帧"重新对齐，
+      // 之后靠节拍自动平衡。偏移量保证切换瞬间不追赶也不冻结。
       audio?.trimToTarget()
-      state.audioDrivenFrames = initialFramesDone(
-        audio?.stats.playedFrames ?? 0,
-        state.samplesPerFrame || 800,
-      )
-    }
-    const netplay = options.netplay
-    if (netplay) {
-      // 联机：帧推进完全由锁步引擎决定（输入齐备才推），渲染重绘最近一帧
-      const advanced = netplay.pump()
-      if (advanced && state.emulator && state.renderer) {
-        state.renderer.draw(state.emulator.lastFrame)
-      }
-      if (state.audio) state.audio.pump(advanced ? 1 : 0)
-      const snapshot = netplay.snapshot()
-      if (state.netplayStats) state.netplayStats.current = snapshot
-      state.raf = requestAnimationFrame(tick)
-      return
+      const samplesPerFrame = state.samplesPerFrame || 800
+      state.audioFrameOffset =
+        state.simulatedFrames - Math.floor((audio?.stats.playedFrames ?? 0) / samplesPerFrame)
+      state.audioAnchorDirty = false
     }
     if (audio && useAudioPacing) {
       // ── 音频驱动节拍（audio-driven pacing）──
@@ -389,13 +381,13 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       frames = framesFromAudioClock({
         playedFrames: audio.stats.playedFrames,
         samplesPerFrame: state.samplesPerFrame,
-        framesDone: state.audioDrivenFrames,
+        framesDone: state.simulatedFrames - state.audioFrameOffset,
       })
-      state.audioDrivenFrames += frames
+      state.simulatedFrames += frames
       state.clock.reset(now)
     } else {
       frames = state.clock.advance(now)
-      state.audioDrivenFrames += frames
+      state.simulatedFrames += frames
     }
     const frameStarted = performance.now()
 
@@ -434,10 +426,12 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
       const renderMs = performance.now() - renderStarted
 
       const audioStarted = performance.now()
-      if (state.audio) {
+      if (state.audio && !state.muted) {
         state.audio.pump(frames)
-        // 诊断钩子：HUD 之外的量化数据（e2e 与用户自查都可读）
-        ;(globalThis as unknown as { __ergAudio?: unknown }).__ergAudio = state.audio.stats
+        // 诊断钩子：HUD 之外的量化数据（只在开发者模式暴露，正式版不污染全局）
+        if (isDevMode()) {
+          ;(globalThis as unknown as { __ergAudio?: unknown }).__ergAudio = state.audio.stats
+        }
       } else state.audioRing?.clear()
       const audioMs = performance.now() - audioStarted
 
@@ -479,7 +473,6 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
         stageRenderMs: p95(state.stage.render),
         stageAudioMs: p95(state.stage.audio),
         ...(state.audioError ? { audioError: state.audioError } : {}),
-        inputDelayFrames: 0,
         scale: state.renderer.stats.scale,
         backend: state.renderer.stats.backend,
       })
@@ -521,12 +514,8 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
             return
           }
           runtime.current.audio = audio
-          // 关键：把帧计数**对齐到音频已播放量**，否则 behind = target - 0 会很大，
-          // 接下来每个 tick 都跑满 4 帧去"追赶" → 反而超产音频、队列上涨、触发丢弃。
-          runtime.current.audioDrivenFrames = initialFramesDone(
-            audio.stats.playedFrames,
-            runtime.current.samplesPerFrame || 800,
-          )
+          // 下一次 tick 重新对齐音频时钟（见 tick 里的 audioFrameOffset）
+          runtime.current.audioAnchorDirty = true
           // 把音频初始化期间积压的数据转交给播放器（否则永远只有"启动后的新数据"）
           const backlog =
             runtime.current.audioRing?.drain(runtime.current.audioRing.level) ?? new Int16Array(0)
@@ -556,6 +545,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     // 必须通知音频立刻停声，否则缓冲里剩余的音频会继续播完（"暂停了还在响"）
     state.audio?.pause()
     state.audio?.trimToTarget()
+    state.audioAnchorDirty = true
     state.turboFrame = 0
     // 暂停期间把音频时钟的守卫窗口作废，恢复后重新建立，避免用"暂停期间的空档"误判
     state.guardPlayedBase = -1
@@ -570,16 +560,9 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     if (state.running) return
     state.clock?.reset()
     state.running = true
+    state.audioAnchorDirty = true
     // 先让音频就绪并预填，再开始推进，避免"恢复瞬间帧已在跑而音频还没填满"
-    void state.audio?.resume().then(() => {
-      const audio = runtime.current.audio
-      if (audio) {
-        runtime.current.audioDrivenFrames = initialFramesDone(
-          audio.stats.playedFrames,
-          runtime.current.samplesPerFrame || 800,
-        )
-      }
-    })
+    void state.audio?.resume()
     runtime.current.clock?.reset(performance.now())
     setStatus('playing')
     state.raf = requestAnimationFrame(tick)
@@ -592,6 +575,7 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
   const setMuted = (next: boolean) => {
     runtime.current.muted = next
     setMutedState(next)
+    runtime.current.audioAnchorDirty = true
     if (next) runtime.current.audio?.pause()
     else void runtime.current.audio?.resume()
   }

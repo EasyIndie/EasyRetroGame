@@ -91,7 +91,18 @@ export function applyTurbo(bits: InputBits, frame: number, options: TurboOptions
     return (bits & ~(BIT.x | BIT.y)) >>> 0
   }
 
-  const { onFrames, offFrames } = resolveConfig(options)
+  // 热路径：两个字段都给出时不再走 resolveConfig（那会每次新建对象）。
+  // 只有外部传 pulseWidth/fps 的旧用法才需要解析。
+  let onFrames: number
+  let offFrames: number
+  if (options.onFrames !== undefined && options.offFrames !== undefined) {
+    onFrames = Math.max(1, Math.floor(options.onFrames))
+    offFrames = Math.max(1, Math.floor(options.offFrames))
+  } else {
+    const config = resolveConfig(options)
+    onFrames = config.onFrames
+    offFrames = config.offFrames
+  }
   const period = onFrames + offFrames
   const on = frame % period < onFrames
 

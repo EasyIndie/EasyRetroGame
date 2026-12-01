@@ -342,6 +342,10 @@ importers:
       '@erg/telemetry':
         specifier: workspace:*
         version: link:../telemetry
+    devDependencies:
+      '@erg/input':
+        specifier: workspace:*
+        version: link:../input
 
   packages/transport-broadcast:
     dependencies:

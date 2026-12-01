@@ -49,7 +49,6 @@ export function emptyHud(): HudSnapshot {
     stageEmulateMs: 0,
     stageRenderMs: 0,
     stageAudioMs: 0,
-    inputDelayFrames: 0,
     scale: 1,
     backend: '-',
   }

@@ -8,7 +8,7 @@
  *
  * MVP 形态：单进程 + 内存房间（无 Redis、无数据库），进程重启即清空。
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { Server as HttpServer } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import {
@@ -52,6 +52,8 @@ export interface Room {
   peers: Map<string, RoomPeer>
   state: RoomMessage['state']
   createdAt: number
+  /** 最后一次活动（任何信令/中继/准备/心跳都算）：TTL 必须按它算，否则长局会被误杀 */
+  lastActivityAt: number
   /** 对局是否已开始（开始后不再接受新玩家） */
   started: boolean
   /** 当前要玩的游戏（房主可以随时换，换完所有人重新准备） */
@@ -84,6 +86,8 @@ export interface ServerOptions {
 export interface SignalingServer {
   readonly port: number
   readonly rooms: Map<string, Room>
+  /** 手动执行一次房间回收（测试用；生产由内部定时器调用） */
+  sweep(): void
   close(): Promise<void>
 }
 
@@ -201,7 +205,9 @@ export function createSignalingServer(
     const now = Date.now()
     for (const [code, room] of rooms) {
       const idle = room.peers.size === 0
-      if (idle || now - room.createdAt > ttl) {
+      // 用 lastActivityAt 而不是 createdAt：一局超过 1 小时是正常的，
+      // 用创建时间回收会在对局中途把房间从表里删掉（中继/信令静默失效）。
+      if (idle || now - room.lastActivityAt > ttl) {
         rooms.delete(code)
         log('room.cleanup', { code })
       }
@@ -233,6 +239,7 @@ export function createSignalingServer(
         peers: new Map(),
         state: 'waiting',
         createdAt: Date.now(),
+        lastActivityAt: Date.now(),
         started: false,
         // 房主建房时就带着目标游戏：受邀方一进来就知道要玩什么（不再靠 URL 猜）
         target: message.target ?? { romSha1: message.peer.romSha1 },
@@ -247,6 +254,7 @@ export function createSignalingServer(
      * 用同一串输入跑到当前帧。中途进场需要"当前状态快照 + 帧号对齐"，
      * 那是 v0.2 的事；现在硬放进来只会看到一张永远不动的画面，比拒绝更糟。
      */
+    room.lastActivityAt = Date.now()
     if (room.started) {
       reject(socket, 'room', '对局已经开始：中途观战需要快照同步，暂不支持（等这一局结束再进）')
       return
@@ -321,6 +329,8 @@ export function createSignalingServer(
     if (!session) return
     const room = rooms.get(session.room)
     if (!room) return
+    // 开局后再改 ready 没有意义，只会重复下发 start
+    if (room.started) return
     const peer = room.peers.get(session.peerId)
     if (!peer) return
     if (peer.role !== 'player') return
@@ -448,6 +458,10 @@ export function createSignalingServer(
       }
 
       const session = sessions.get(socket)
+      if (session) {
+        const activeRoom = rooms.get(session.room)
+        if (activeRoom) activeRoom.lastActivityAt = now
+      }
       if (isBinary) {
         reject(socket, 'room', '本服务只接受 JSON 信令，不接受二进制数据')
         socket.close()
@@ -504,10 +518,12 @@ export function createSignalingServer(
           if (!session) return
           const room = rooms.get(session.room)
           if (!room) return
+          room.lastActivityAt = Date.now()
           const peer = room.peers.get(session.peerId)
           room.peers.delete(session.peerId)
           for (const other of room.peers.values()) send(other.socket, { ...message, peerId: session.peerId })
-          broadcastRoom(room)
+          if (room.peers.size === 0) rooms.delete(room.code)
+          else broadcastRoom(room)
           log('room.leave', { code: room.code, peerId: session.peerId, known: Boolean(peer) })
           return
         }
@@ -521,6 +537,7 @@ export function createSignalingServer(
       if (!session) return
       const room = rooms.get(session.room)
       if (!room) return
+      room.lastActivityAt = Date.now()
       room.peers.delete(session.peerId)
       sessions.delete(socket)
       for (const other of room.peers.values()) {
@@ -547,14 +564,14 @@ export function createSignalingServer(
 
   // 挂在现有服务器上：没有自己的 listening 事件，立刻可用
   if (options.attachTo) {
-    return Promise.resolve({ port: options.port, rooms, close })
+    return Promise.resolve({ port: options.port, rooms, sweep: cleanup, close })
   }
 
   return new Promise((resolve, rejectPromise) => {
     wss.once('listening', () => {
       const address = wss.address()
       const port = typeof address === 'object' && address ? address.port : options.port
-      resolve({ port, rooms, close })
+      resolve({ port, rooms, sweep: cleanup, close })
     })
     wss.once('error', rejectPromise)
   })
@@ -567,11 +584,6 @@ export function allocateRoomCode(rooms: Map<string, Room>, random: () => number 
     if (!rooms.has(code)) return code
   }
   return generateRoomCode(random)
-}
-
-/** 会话指纹：用于日志脱敏（不打印 peerId 原文） */
-export function fingerprint(value: string): string {
-  return createHash('sha256').update(value).digest('hex').slice(0, 8)
 }
 
 export const newPeerId = (): string => randomUUID()

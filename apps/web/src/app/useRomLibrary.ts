@@ -113,15 +113,22 @@ export function useRomLibrary(): RomLibrary {
     [refresh, store],
   )
 
-  return {
-    entries,
-    available: store !== null,
-    refresh,
-    put,
-    read,
-    removeMany,
-    find,
-    importFiles,
-    totals,
-  }
+  /**
+   * 返回值必须稳定：App 的 effect 依赖 `libraryStore`，每次渲染都造一个新对象会让
+   * “受邀方零点击进房”的查询、以及 onPick/onTargetChange 等回调每次渲染都重建。
+   */
+  return useMemo(
+    () => ({
+      entries,
+      available: store !== null,
+      refresh,
+      put,
+      read,
+      removeMany,
+      find,
+      importFiles,
+      totals,
+    }),
+    [entries, find, importFiles, put, read, refresh, removeMany, store, totals],
+  )
 }

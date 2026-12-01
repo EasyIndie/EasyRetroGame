@@ -10,7 +10,7 @@
  */
 import type { Emulator } from '@erg/emulator-core'
 import { sha256HexOf } from '@erg/hash'
-import { PROTOCOL_VERSION, type InputMessage, type SignalPayload, decode, encode } from '@erg/protocol'
+import { PROTOCOL_VERSION, type InputMessage, type Message, decode, encode } from '@erg/protocol'
 import type { Transport } from '@erg/protocol'
 import {
   LockstepEngine,
@@ -28,10 +28,6 @@ export interface NetplaySessionOptions {
   coreBuildId: string
   /** 每多少帧比较一次状态摘要 */
   hashInterval?: number
-  /** 是否为房主（房主负责决定输入延迟并广播） */
-  isHost?: boolean
-  /** 传输方式，用于初始延迟估计（中继多一跳） */
-  transportKind?: 'p2p' | 'relay' | 'broadcast'
   /** 启动时已知的 RTT（毫秒，来自信令层测量） */
   initialRttMs?: number
   /** 初始输入延迟（帧）；不传则用默认值 */
@@ -91,12 +87,10 @@ export class NetplaySession {
   private framesRun = 0
   private rttMs = 0
   private lastPingAt = 0
-  private readonly isHost: boolean
   private readonly role: 'player' | 'spectator'
   private readonly mirrorInput?: NetplaySessionOptions['mirrorInput']
   /** RTT 采样（取中位数抗抖动） */
   private readonly rttSamples: number[] = []
-  private lastDelayAdjustAt = 0
 
   constructor(options: NetplaySessionOptions) {
     this.emulator = options.emulator
@@ -106,7 +100,6 @@ export class NetplaySession {
     this.onRemoteBye = options.onRemoteBye
     // 观战者没有本地输入：给一个恒 0 的默认值，免得调用方到处判空
     this.readInput = options.readInput ?? (() => 0)
-    this.isHost = options.isHost ?? options.localSlot === 0
     this.role = options.role ?? 'player'
     this.mirrorInput = options.mirrorInput
     this.rttMs = options.initialRttMs ?? 0
@@ -130,11 +123,20 @@ export class NetplaySession {
           slot: packet.slot,
           samples: packet.samples,
         }
-        this.transport.send(encode(message))
+        this.sendMessage(message)
       },
     })
 
     this.transport.onMessage((raw) => this.handleMessage(raw))
+  }
+
+  /** 通道可能在掉线宽限/离开时已经关闭：发送失败不应把异常抛进渲染循环 */
+  private sendMessage(message: Message): void {
+    try {
+      this.transport.send(encode(message))
+    } catch {
+      // 传输已关闭：锁步会自然卡住，由 UI 的宽限/错误状态处理
+    }
   }
 
   private handleMessage(raw: string): void {
@@ -154,7 +156,12 @@ export class NetplaySession {
         return
       case 'hash': {
         this.hashesReceived += 1
+        // 只保留最近 64 帧：对端持续发新帧号时 Map 不能无限增长（恶意/异常包会吃光内存）
         this.remoteHashes.set(message.frame, message.hash)
+        if (this.remoteHashes.size > 64) {
+          const oldest = this.remoteHashes.keys().next().value
+          if (oldest !== undefined) this.remoteHashes.delete(oldest)
+        }
         this.compareHash(message.frame)
         return
       }
@@ -170,7 +177,7 @@ export class NetplaySession {
       }
       case 'ping':
         // 必须回 pong：早期版本没回，RTT 永远是 0，输入延迟也就无从自适应
-        this.transport.send(encode({ t: 'pong', v: PROTOCOL_VERSION, id: message.id, at: message.at }))
+        this.sendMessage({ t: 'pong', v: PROTOCOL_VERSION, id: message.id, at: message.at })
         return
       case 'delay':
         // 只在"该帧还没有被任何一方采样/消费"时才接受切换；否则忽略（宁可不改，也不能分叉）
@@ -200,21 +207,19 @@ export class NetplaySession {
       return
     }
     this.paused = paused
-    this.transport.send(
-      encode({
-        t: paused ? 'pause' : 'resume',
-        v: PROTOCOL_VERSION,
-        peerId: 'local',
-        frame: this.engine.frame,
-      }),
-    )
+    this.sendMessage({
+      t: paused ? 'pause' : 'resume',
+      v: PROTOCOL_VERSION,
+      peerId: 'local',
+      frame: this.engine.frame,
+    })
   }
 
   get isPaused(): boolean {
     return this.paused
   }
 
-  /** 状态摘要：帧缓冲 + 音频 + 存档的复合哈希（用于 desync 检测） */
+  /** 状态摘要：帧缓冲 + 机器状态（不含音频；音频由 golden 门禁单独验证） */
   computeStateHash(): string {
     // 用可移植的同步 SHA-256（不能引 node:crypto：本包会被前端打包）
     return sha256HexOf(this.emulator.copyFrame(), this.emulator.serialize())
@@ -234,11 +239,11 @@ export class NetplaySession {
     this.localHashes.set(frame, hash)
     // 只保留最近若干帧的摘要，避免内存增长
     if (this.localHashes.size > 64) {
-      const oldest = Math.min(...this.localHashes.keys())
-      this.localHashes.delete(oldest)
+      const oldest = this.localHashes.keys().next().value
+      if (oldest !== undefined) this.localHashes.delete(oldest)
     }
     this.hashesSent += 1
-    this.transport.send(encode({ t: 'hash', v: PROTOCOL_VERSION, frame, hash }))
+    this.sendMessage({ t: 'hash', v: PROTOCOL_VERSION, frame, hash })
     this.compareHash(frame)
   }
 
@@ -287,23 +292,19 @@ export class NetplaySession {
     const now = Date.now()
     if (now - this.lastPingAt >= 1000) {
       this.lastPingAt = now
-      this.transport.send(encode({ t: 'ping', v: PROTOCOL_VERSION, id: 1, at: now }))
+      this.sendMessage({ t: 'ping', v: PROTOCOL_VERSION, id: 1, at: now })
     }
 
     // 输入延迟在开局时确定，**中途不改**。
     // 原因：改变延迟会改变"下一帧输入排到哪一帧"，两侧若不在同一帧切换就会 desync
     // （真机实测第 1979 帧开始连续不同步，根因之一就是这个）。
     // RTT 仍然实时测量并展示；自适应留到 v0.2 用"同帧号协调切换"实现。
-    void this.lastDelayAdjustAt
   }
 
   private pushTick(simulated: boolean): void {
     this.recentTicks.push(simulated)
     if (this.recentTicks.length > 240) this.recentTicks.shift()
   }
-
-  /** 处理来自信令层的对端信令（WebRTC 需要）；loopback 实现里为空 */
-  handleSignal?(payload: SignalPayload): void
 
   snapshot(): NetplaySnapshot {
     const stats = this.engine.statsSnapshot

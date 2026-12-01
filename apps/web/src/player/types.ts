@@ -35,7 +35,6 @@ export interface HudSnapshot {
   stageEmulateMs: number
   stageRenderMs: number
   stageAudioMs: number
-  inputDelayFrames: number
   scale: number
   backend: string
 }

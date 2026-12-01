@@ -33,24 +33,11 @@ libretro 标准符号，并在运行期把两个内核选项设为
 内核上游本身基于 QuickNES（by Shay Green / blargg）与 FCEUmm 等社区工作，
 其历史声明见上游仓库的 `LICENSE` 与源码文件头。
 
----
-
-## 2. 内置免费游戏（可再分发，随包分发）
-
-| 游戏                       | 许可 | 来源                                                    | 文件                                     |
-| -------------------------- | ---- | ------------------------------------------------------- | ---------------------------------------- |
-| 8-Bit Table Tennis         | MIT  | <https://github.com/mike42/8bit-table-tennis>（`v1.0`） | `apps/web/public/games/table-tennis.nes` |
-| Double Action Blaster Guys | Zlib | <https://github.com/NovaSquirrel/DABG>（`5ecc60b`）     | `apps/web/public/games/dabg.nes`         |
-
-许可全文随文件放在 `apps/web/public/games/licenses/`。目录元数据（许可、指纹、字节数）
-在 `apps/web/src/games/catalog.ts`，由单测校验，改文件必须同时改目录。
-
-选择标准（见 `docs/games.md`）：许可为 MIT / Zlib / CC0 / Unlicense / WTFPL，**不收 GPL 游戏**，
-且必须支持双人。
+内置免费游戏已于 v0.2 全部下架（见 ADR 0004），仓库不再随包分发任何 ROM。
 
 ---
 
-## 3. 前端与服务端依赖
+## 2. 前端与服务端依赖
 
 | 组件              | 版本   | 许可                         | 用途                              |
 | ----------------- | ------ | ---------------------------- | --------------------------------- |
@@ -64,14 +51,14 @@ libretro 标准符号，并在运行期把两个内核选项设为
 
 ---
 
-## 4. 测试资产（随仓库分发，但不进产物）
+## 3. 测试资产（随仓库分发，但不进产物）
 
 - `fixtures/open/minimal-nrom.nes`：由本仓库脚本生成（`scripts/make-test-rom.mjs`），无第三方版权。
 - `golden/*.json`：本仓库跑出来的确定性哈希，不含任何 ROM 内容。
 
 ---
 
-## 5. 不包含什么
+## 4. 不包含什么
 
 - **不含任何商业 ROM**，也不含其哈希库；服务端**没有接收 ROM 的能力**（门禁 `rom-egress` 守着）。
 - 不含模拟器 UI 的第三方皮肤/字体（图标全部为手写内联 SVG）。

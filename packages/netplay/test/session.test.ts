@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createMockEmulator, type Emulator } from '@erg/emulator-core'
 import { buildTestRom } from '@erg/emulator-core/tools/test-rom'
-import { createLoopbackPair } from '../../transport-loopback/src/index.ts'
+import { createLoopbackPair } from '@erg/transport-loopback'
 import { NetplaySession, describeSession } from '../src/session.ts'
 import type { NetplaySnapshot } from '../src/session.ts'
 

@@ -13,7 +13,7 @@ import { expect, test } from '@playwright/test'
  *   2. 帧号持续增长（内核没卡死）；
  *   3. 缩放与后端信息正常（WebGL2 或 Canvas2D 后备都算通过）。
  */
-test('@smoke 真内核：内置游戏用 QuickNES 跑起来并持续出帧', async ({ page }) => {
+test('@smoke 真内核：fixture ROM 用 QuickNES 跑起来并持续出帧', async ({ page }) => {
   await page.goto('/') // 不带 ?core=mock → 真内核
   await page.getByTestId('rom-list').waitFor()
 
@@ -29,7 +29,7 @@ test('@smoke 真内核：内置游戏用 QuickNES 跑起来并持续出帧', asy
   await page.getByTestId('start').click()
   await expect(page.getByTestId('hud-status')).toHaveText('playing', { timeout: 30_000 })
 
-  // 1) 画面有内容：DABG 的标题画面是浅蓝底 + 大图，非黑像素应占多数
+  // 1) 画面有内容（测试 ROM 每帧重写调色板，非黑像素应占多数）
   await expect
     .poll(
       async () => {

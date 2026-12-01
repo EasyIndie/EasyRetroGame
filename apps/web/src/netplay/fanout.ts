@@ -21,8 +21,8 @@ export interface FanoutMember {
 export interface FanoutTransport extends Transport {
   /** 当前成员数（观众进来/退出会变） */
   readonly memberCount: number
-  /** 中途加成员（观众可能在开局之后才进来） */
-  add(member: FanoutMember): void
+  /** 是否有成员经中继（ROM 传输必须为 false，见 rom-handoff.ts） */
+  readonly hasRelay: boolean
 }
 
 export function createFanoutTransport(members: FanoutMember[]): FanoutTransport {
@@ -44,6 +44,9 @@ export function createFanoutTransport(members: FanoutMember[]): FanoutTransport 
     get memberCount() {
       return list.length
     },
+    get hasRelay() {
+      return list.some((member) => member.transport.kind === 'relay')
+    },
     send(raw) {
       for (const member of list) member.transport.send(raw)
     },
@@ -52,11 +55,6 @@ export function createFanoutTransport(members: FanoutMember[]): FanoutTransport 
       return () => {
         handlers.delete(handler)
       }
-    },
-    add(member) {
-      if (list.some((item) => item.id === member.id)) return
-      list.push(member)
-      attach(member)
     },
     close() {
       for (const off of offs) off()

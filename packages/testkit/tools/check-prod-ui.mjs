@@ -70,6 +70,23 @@ try {
     viewport: { width: 1280, height: 900 },
     ignoreHTTPSErrors: true,
   })
+
+  // 缓存门禁：现代浏览器都带 Accept-Encoding: gzip，304 必须同时接受「-gz」etag。
+  // 之前只比对未压缩 etag，线上浏览器永远拿不到 304（每次重新传 108KB）。
+  const first = await page.request.get(`${base}/`, { headers: { 'accept-encoding': 'gzip' } })
+  const gzipEtag = first.headers()['etag'] ?? ''
+  const second = await page.request.get(`${base}/`, {
+    headers: { 'accept-encoding': 'gzip', 'if-none-match': gzipEtag },
+  })
+  record('gzip 响应带 ETag', gzipEtag.length > 0, gzipEtag)
+  record('gzip 的 If-None-Match 返回 304', second.status() === 304, String(second.status()))
+  const plain = await page.request.get(`${base}/`, { headers: { 'accept-encoding': 'identity' } })
+  const plainEtag = plain.headers()['etag'] ?? ''
+  const plainCached = await page.request.get(`${base}/`, {
+    headers: { 'accept-encoding': 'identity', 'if-none-match': plainEtag },
+  })
+  record('未压缩的 If-None-Match 返回 304', plainCached.status() === 304, String(plainCached.status()))
+
   await page.goto(`${base}/?core=mock`)
   await page.waitForTimeout(600)
 
@@ -126,11 +143,6 @@ try {
     process.kill(-preview.pid, 'SIGTERM')
   } catch {
     // 预览进程可能已经退出
-  }
-  try {
-    execFileSync('pkill', ['-f', 'apps/server/src/main.ts'], { stdio: 'ignore' })
-  } catch {
-    // 没有匹配进程
   }
 }
 

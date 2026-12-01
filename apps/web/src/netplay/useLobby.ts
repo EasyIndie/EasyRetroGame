@@ -102,7 +102,6 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   const ensureClient = useCallback(() => {
     if (clientRef.current) return clientRef.current
     const client = createSignalingClient({
-      onOpen: () => setState((previous) => (previous.phase === 'connecting' ? previous : { ...previous })),
       // 状态推导全在纯函数里（见 lobby-state.ts）：这里只负责转发最新 ROM 信息
       onRoom: (room: RoomMessage) => setState((previous) => applyRoom(previous, room, optionsRef.current)),
       onStart: (start) => setState((previous) => applyStart(previous, start)),
@@ -166,13 +165,17 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   const reportedRomRef = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!state.peerId || !state.roomCode) return
+    // 对局已开始：服务端会拒绝 pick，继续发只会在客户端留下一次假故障
+    if (state.start) return
+    // 还没有 ROM（等房主直传）：hello 已经声明了空指纹，不必再发一条空的 pick
+    if (!options.romSha1) return
     if (reportedRomRef.current === options.romSha1) return
     reportedRomRef.current = options.romSha1
     clientRef.current?.pick({
       romSha1: options.romSha1,
       ...(options.romName ? { romName: options.romName } : {}),
     })
-  }, [options.romName, options.romSha1, state.peerId, state.roomCode])
+  }, [options.romName, options.romSha1, state.peerId, state.roomCode, state.start])
 
   const leave = useCallback(() => {
     clientRef.current?.leave()
@@ -212,9 +215,10 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   // 每次挂载都新建客户端并加入，旧客户端在清理时已 leave，服务端只会看到一条有效连接。
   useEffect(() => {
     const code = options.initialRoom
-    if (!code || code.length !== 6) return
+    // 对局开始后 ROM 身份变化会重建 joinRoom；此时重新 hello 只会收到“对局已开始”的拒绝
+    if (!code || code.length !== 6 || state.start) return
     joinRoom(code)
-  }, [joinRoom, options.initialRoom])
+  }, [joinRoom, options.initialRoom, state.start])
 
   // 注意：清理时必须把引用置空。React StrictMode 会"挂载→卸载→再挂载"，
   // 若只 leave() 不清引用，第二次挂载会拿到已关闭的客户端 → 之后所有 join 都发不出去

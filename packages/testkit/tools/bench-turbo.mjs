@@ -13,8 +13,9 @@
  *
  * 用法：pnpm bench:turbo
  */
-import { applyTurbo, turboConfigFromHz } from '../../input/src/turbo.ts'
-import { encodeButtons } from '../../input/src/profile.ts'
+import { applyTurbo, turboConfigFromHz } from '@erg/input'
+
+import { encodeButtons } from '@erg/input'
 
 const ITERATIONS = 1_000_000
 const TIME_BUDGET_MS = 400

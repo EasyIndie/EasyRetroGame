@@ -7,20 +7,17 @@
 ```
 apps/web            Vite + React 前端（唯一用户入口）
 apps/server         信令/房间服务（永不接触 ROM、画面、输入流）
-packages/protocol   跨端协议真源（zod schema、版本号）
+packages/protocol   跨端协议真源（手写校验、版本号）
 packages/emulator-core  libretro core 的 wasm 封装（帧步进/输入/存档/帧缓冲）
 packages/av         帧调度、渲染、音频参数基线
 packages/input      手柄位编码（RetroArch 位序，不可改）
-packages/rom        iNES 解析、mapper 白名单、本地存储（不出设备）
+packages/rom        iNES 解析、mapper 白名单、本机 IndexedDB（服务端零接触）
 packages/netplay    延迟锁步引擎、会话层、desync 检测
-packages/protocol   消息定义 + 校验（版本化；改动需人类审批）
 packages/hash       可移植同步 SHA-256（前端禁止引 node:crypto）
-packages/transport-webrtc / transport-broadcast  传输实现（同一 Transport 接口）
-packages/transport-webrtc / transport-loopback  传输实现（可互换）
-packages/gamedb     游戏配置知识库（不含 ROM 内容与哈希）
+packages/transport-webrtc / transport-broadcast / transport-loopback  传输实现（同一 Transport 接口）
 packages/testkit    headless 运行器、输入脚本、网络仿真（禁止进生产 bundle）
 packages/telemetry  性能埋点与百分位算法
-fixtures/           开源测试 ROM（入库）· fixtures/private/ 私有 ROM（gitignore）
+fixtures/           脚本生成的开源测试 ROM（不入库）· fixtures/private/ 私有 ROM（gitignore）
 golden/             确定性黄金哈希（人类审批才能改）
 docs/adr/           决策记录（改架构前必须新增或修改）
 tasks/NNN-*.md      单个任务规格：目标 · 非目标 · 验收命令 · 风险
@@ -31,8 +28,9 @@ scripts/verify.mjs  校验编排；scripts/verify.steps.mjs 是步骤真源
 
 ```bash
 pnpm install     # 首次
-# 14 个步骤全绿（format / worklet-sync / lint / typecheck / unit+覆盖率 / cores /
-# determinism / turbo-perf / audio-sim / e2e-smoke / e2e-heavy / prod-ui / perf-budget / rom-egress）
+# 15 个步骤全绿（format / worklet-sync / lint / typecheck / unit+覆盖率 / cores /
+# determinism / turbo-perf / audio-sim / e2e-smoke / e2e-netplay / e2e-heavy /
+# prod-ui / perf-budget / rom-egress）
 pnpm verify
 pnpm verify --strict   # pending 也算失败（当前已无 pending，等价于 verify）
 ERG_VERIFY_CI=1 pnpm verify   # CI 子集：跳过 e2e / perf-budget / prod-ui（runner 无 GPU）
@@ -97,5 +95,6 @@ pnpm fixtures:build      # 生成无版权争议的测试 ROM（不入库）
 
 ## 8. 当前阶段
 
-MVP（允许一把梭哈）：主干开发，3 个里程碑 `M1 单人可玩` → `M2 联机可玩` → `M3 可验收`。
-进度见 `docs/log/2026-11-m1.md`。v0.1.0 之后转入规范流程（issue → task → failing test → PR → 门禁 → 5 分钟人工验收）。
+v0.2：已发布 v0.1（M1/M2/M3 结项），当前重点是「房主 → 受邀方 ROM 直传」与合集管理。
+进度与限制见 `CHANGELOG.md`；过程记录见 `docs/log/`。新功能仍按
+issue → task → failing test → PR → 门禁 → 5 分钟人工验收 推进。

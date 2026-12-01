@@ -1,7 +1,7 @@
 /**
  * Gamepad API 映射（纯逻辑）。热插拔由浏览器事件驱动，这里只做"读一帧"。
  */
-import { type InputBits, type JoypadButton, encodeButtons } from './profile.ts'
+import { JOYPAD_BUTTONS, type InputBits, type JoypadButton } from './profile.ts'
 
 export interface GamepadButtonLike {
   pressed: boolean
@@ -38,6 +38,17 @@ export const STANDARD_GAMEPAD_MAP: Readonly<Record<number, JoypadButton>> = {
 
 export const AXIS_DEADZONE = 0.5
 
+/** 按钮 → 位（预计算，避免热路径上每次查 JOYPAD_BUTTONS.indexOf） */
+const BUTTON_BIT = Object.fromEntries(JOYPAD_BUTTONS.map((button, index) => [button, 1 << index])) as Record<
+  JoypadButton,
+  number
+>
+
+/** 默认映射的 [按钮索引, NES 按钮] 预计算，避免每帧 Object.entries */
+const STANDARD_ENTRIES: ReadonlyArray<readonly [number, JoypadButton]> = Object.entries(
+  STANDARD_GAMEPAD_MAP,
+).map(([index, button]) => [Number(index), button] as const)
+
 function axisPressed(value: number | undefined): -1 | 0 | 1 {
   if (value === undefined) return 0
   if (value <= -AXIS_DEADZONE) return -1
@@ -50,20 +61,24 @@ export function gamepadBits(
   pad: GamepadLike,
   map: Readonly<Record<number, JoypadButton>> = STANDARD_GAMEPAD_MAP,
 ): InputBits {
-  const pressed: JoypadButton[] = []
-  for (const [index, button] of Object.entries(map)) {
-    const state = pad.buttons[Number(index)]
-    if (state && (state.pressed || state.value >= 0.5)) pressed.push(button)
+  const entries =
+    map === STANDARD_GAMEPAD_MAP
+      ? STANDARD_ENTRIES
+      : Object.entries(map).map(([index, button]) => [Number(index), button] as const)
+  let bits = 0
+  for (const [index, button] of entries) {
+    const state = pad.buttons[index]
+    if (state && (state.pressed || state.value >= 0.5)) bits |= BUTTON_BIT[button]
   }
 
   const horizontal = axisPressed(pad.axes[0])
   const vertical = axisPressed(pad.axes[1])
-  if (horizontal === -1) pressed.push('left')
-  if (horizontal === 1) pressed.push('right')
-  if (vertical === -1) pressed.push('up')
-  if (vertical === 1) pressed.push('down')
+  if (horizontal === -1) bits |= BUTTON_BIT.left
+  if (horizontal === 1) bits |= BUTTON_BIT.right
+  if (vertical === -1) bits |= BUTTON_BIT.up
+  if (vertical === 1) bits |= BUTTON_BIT.down
 
-  return encodeButtons(pressed)
+  return bits >>> 0
 }
 
 /**
@@ -72,7 +87,14 @@ export function gamepadBits(
  * 且必须在每帧重新读取（Gamepad 对象是快照，不是活引用）。
  */
 export function pollGamepads(getGamepads: () => ArrayLike<GamepadLike | null>): [InputBits, InputBits] {
-  const pads = Array.from(getGamepads()).filter((pad): pad is GamepadLike => Boolean(pad?.connected))
+  const source = getGamepads()
+  // 没有手柄是桌面端的常态：先数一遍，别为 0 个手柄分配/排序数组
+  const pads: GamepadLike[] = []
+  for (let index = 0; index < source.length; index += 1) {
+    const pad = source[index]
+    if (pad?.connected) pads.push(pad)
+  }
+  if (pads.length === 0) return [0, 0]
   pads.sort((left, right) => left.index - right.index)
-  return [pads[0] ? gamepadBits(pads[0]) : 0, pads[1] ? gamepadBits(pads[1]) : 0]
+  return [gamepadBits(pads[0]!), pads[1] ? gamepadBits(pads[1]) : 0]
 }

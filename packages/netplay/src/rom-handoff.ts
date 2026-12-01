@@ -3,9 +3,10 @@
  *
  * 这是全项目唯一允许"ROM 字节离开设备"的路径，所以边界写在这里并且**只在这里**：
  *
- *  1. 只跑在客户端之间（WebRTC DataChannel / 本机广播）。中继模式由调用方拒绝，
- *     因为中继是经我们的服务器转发（ADR 0003 G1）。
- *  2. 发送方必须先显式同意（`createRomSender` 只在用户勾选后才会被调用）。
+ *  1. 只跑在客户端之间（WebRTC DataChannel / 本机广播）。中继模式由**本模块**直接拒绝，
+ *     因为中继是经我们的服务器转发（ADR 0003 G1）。调用方的 UI 判断只是提前告知，
+ *     真正的护栏在这里，防止未来重构绕开 UI 把 ROM 塞进中继。
+ *  2. 发送方同意由 UI 的「准备并发送 ROM」按钮表达（ADR 0003 第六次修订）。
  *  3. 接收方完成校验后才把字节交出去；**不落盘**（不碰 IndexedDB）。
  *  4. 收完立刻算 SHA-1，与房间目标不符就丢弃并报错（G5）。
  *
@@ -16,6 +17,32 @@ import type { Transport } from '@erg/protocol'
 
 /** 16KB/块：DataChannel 单条建议 ≤16KB，避免 SCTP 分片抖动；320KB 的 ROM ≈ 20 块 */
 export const ROM_CHUNK_BYTES = 16 * 1024
+
+/** 与 @erg/rom 的导入上限保持一致（4MB）；接收端不能相信对端声明的任意大小 */
+export const MAX_ROM_BYTES = 4 * 1024 * 1024
+
+/**
+ * ROM 传输的唯一硬护栏（G1）。
+ *
+ * - relay：字节会经服务器转发，直接拒绝；
+ * - fanout：房主同时连玩家 + 观众时会出现，只要**任一**成员是 relay 就不允许，
+ *   否则 send() 会把块发给那条中继连接（这是比“当前链路”更严格的判断）。
+ */
+export function assertRomSafeTransport(transport: Transport): void {
+  const hasRelay =
+    transport.kind === 'relay' || (transport as Transport & { readonly hasRelay?: boolean }).hasRelay === true
+  if (hasRelay) {
+    throw new Error('ROM 直传不能走中继（那会让服务器转发 ROM 字节）')
+  }
+}
+
+function isValidOffer(offer: { sha1: string; name: string; bytes: number; chunks: number }): boolean {
+  if (!/^[0-9a-f]{40}$/.test(offer.sha1)) return false
+  if (offer.name.length === 0 || offer.name.length > 128) return false
+  if (!Number.isInteger(offer.bytes) || offer.bytes <= 16 || offer.bytes > MAX_ROM_BYTES) return false
+  const expected = Math.ceil(offer.bytes / ROM_CHUNK_BYTES)
+  return Number.isInteger(offer.chunks) && offer.chunks === expected
+}
 
 export interface RomPayload {
   name: string
@@ -71,6 +98,7 @@ const fromBase64 = (text: string): Uint8Array => {
 /** 发送端：等对方 accept 后按块推送 */
 export function createRomSender(options: RomSenderOptions): RomHandoff {
   const { transport, rom } = options
+  assertRomSafeTransport(transport)
   const chunks = Math.max(1, Math.ceil(rom.bytes.byteLength / ROM_CHUNK_BYTES))
   let sent = 0
   let started = false
@@ -99,25 +127,30 @@ export function createRomSender(options: RomSenderOptions): RomHandoff {
     if (started) return
     started = true
     clearInterval(retry)
-    for (let index = 0; index < chunks; index += 1) {
-      if (disposed) return
-      const slice = rom.bytes.subarray(index * ROM_CHUNK_BYTES, (index + 1) * ROM_CHUNK_BYTES)
-      try {
-        transport.send(
-          encode({
-            t: 'rom-chunk',
-            v: PROTOCOL_VERSION,
-            index,
-            data: toBase64(slice),
-          }),
-        )
-        sent += 1
-        options.onProgress?.(sent, chunks)
-      } catch (cause) {
-        options.onError?.(cause instanceof Error ? cause.message : String(cause))
-        return
+    // 大 ROM（4MB ≈ 250 块）不能在一次同步循环里全部塞进 DataChannel 缓冲：
+    // 每 8 块让出一次事件循环，让网络层有机会真正发送/触发 bufferedAmountLow。
+    void (async () => {
+      for (let index = 0; index < chunks; index += 1) {
+        if (disposed) return
+        const slice = rom.bytes.subarray(index * ROM_CHUNK_BYTES, (index + 1) * ROM_CHUNK_BYTES)
+        try {
+          transport.send(
+            encode({
+              t: 'rom-chunk',
+              v: PROTOCOL_VERSION,
+              index,
+              data: toBase64(slice),
+            }),
+          )
+          sent += 1
+          options.onProgress?.(sent, chunks)
+        } catch (cause) {
+          options.onError?.(cause instanceof Error ? cause.message : String(cause))
+          return
+        }
+        if (index % 8 === 7) await new Promise((resolve) => setTimeout(resolve, 0))
       }
-    }
+    })()
   })
 
   // 先报意图（只带元信息，不带内容）
@@ -167,6 +200,7 @@ export function createRomSender(options: RomSenderOptions): RomHandoff {
 /** 接收端：收齐 → 拼字节 → 校验 SHA-1 → 交出（内存态） */
 export function createRomReceiver(options: RomReceiverOptions): RomHandoff {
   const { transport } = options
+  assertRomSafeTransport(transport)
   let offer: { sha1: string; name: string; bytes: number; chunks: number } | null = null
   const parts = new Map<number, Uint8Array>()
   let done = false
@@ -182,12 +216,17 @@ export function createRomReceiver(options: RomReceiverOptions): RomHandoff {
     }
 
     if (message.t === 'rom-offer') {
-      offer = {
+      const candidate = {
         sha1: message.romSha1,
         name: message.name,
         bytes: message.bytes,
         chunks: message.chunks,
       }
+      if (!isValidOffer(candidate)) {
+        options.onError?.('对方发来的文件信息不合法，已拒绝接收')
+        return
+      }
+      offer = candidate
       const reply = (accept: boolean, reason?: 'declined' | 'already-have'): void => {
         transport.send(
           encode({
@@ -216,13 +255,20 @@ export function createRomReceiver(options: RomReceiverOptions): RomHandoff {
     }
 
     if (message.t !== 'rom-chunk' || !offer) return
+    if (!Number.isInteger(message.index) || message.index < 0 || message.index >= offer.chunks) return
     if (parts.has(message.index)) return
+    let part: Uint8Array
     try {
-      parts.set(message.index, fromBase64(message.data))
+      part = fromBase64(message.data)
     } catch {
       options.onError?.('收到的数据块损坏')
       return
     }
+    if (part.byteLength > ROM_CHUNK_BYTES) {
+      options.onError?.('收到的数据块过大，已拒绝')
+      return
+    }
+    parts.set(message.index, part)
     options.onProgress?.(parts.size, offer.chunks)
     if (parts.size < offer.chunks || done) return
 
@@ -288,6 +334,11 @@ export interface ReceiveRomOptions {
  */
 export function receiveRom(transport: Transport, options: ReceiveRomOptions = {}): Promise<RomPayload> {
   const timeoutMs = options.timeoutMs ?? ROM_HANDOFF_TIMEOUT_MS
+  try {
+    assertRomSafeTransport(transport)
+  } catch (cause) {
+    return Promise.reject(cause)
+  }
   return new Promise<RomPayload>((resolve, reject) => {
     let settled = false
     const finish = (fn: () => void): void => {
@@ -331,6 +382,11 @@ export interface SendRomOptions {
  */
 export function sendRom(transport: Transport, rom: RomPayload, options: SendRomOptions = {}): Promise<void> {
   const timeoutMs = options.timeoutMs ?? ROM_HANDOFF_TIMEOUT_MS
+  try {
+    assertRomSafeTransport(transport)
+  } catch (cause) {
+    return Promise.reject(cause)
+  }
   return new Promise<void>((resolve, reject) => {
     let settled = false
     const finish = (fn: () => void): void => {

@@ -119,6 +119,41 @@ function readFileBuffer(path: string): Buffer {
   return readFileSync(path)
 }
 
+interface CachedAsset {
+  mtimeMs: number
+  size: number
+  body: Buffer
+  etag: string
+  gzip?: Buffer
+  gzipEtag?: string
+}
+
+/**
+ * 静态产物缓存。
+ *
+ * 之前的实现每次请求都 `readFileSync + sha1 + gzipSync`：单进程里这是同步阻塞，
+ * 一次 377KB 的 JS 压缩就能把所有 WebSocket 转发卡住。产物是构建期固定的，
+ * 按 (mtime, size) 缓存即可，发版重建后自动失效。
+ */
+const assetCache = new Map<string, CachedAsset>()
+
+function loadAsset(filePath: string, compressible: boolean): CachedAsset {
+  const stats = statSync(filePath)
+  const cached = assetCache.get(filePath)
+  if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) return cached
+  const body = readFileSync(filePath)
+  const etag = `"${createHash('sha1').update(body).digest('base64').slice(0, 20)}"`
+  const entry: CachedAsset = { mtimeMs: stats.mtimeMs, size: stats.size, body, etag }
+  // 压缩只在第一次被请求时做一次（wasm/nes 不压缩，compressible=false 时直接跳过）
+  if (compressible) {
+    const gzip = gzipSync(body, { level: 6 })
+    entry.gzip = gzip
+    entry.gzipEtag = `${etag.slice(0, -1)}-gz"`
+  }
+  assetCache.set(filePath, entry)
+  return entry
+}
+
 if (signalOnly) {
   const signalingOnly = await createSignalingServer({
     port,
@@ -181,14 +216,21 @@ async function startUnified(): Promise<void> {
 
     const ext = extname(filePath)
     const immutable = pathname.startsWith('/assets/')
-    const body = readFileSync(filePath)
-    const etag = `"${createHash('sha1').update(body).digest('base64').slice(0, 20)}"`
+    const compressible = COMPRESSIBLE.has(ext)
+    let asset: CachedAsset
+    try {
+      asset = loadAsset(filePath, compressible)
+    } catch {
+      return send404()
+    }
+    const accepts = String(request.headers['accept-encoding'] ?? '')
+    const useGzip = compressible && asset.gzip !== undefined && /\bgzip\b/.test(accepts)
 
     const headers: Record<string, string> = {
       'content-type': MIME[ext] ?? 'application/octet-stream',
       // 带 hash 的产物可以长缓存；入口页必须每次校验（配合下面的 ETag → 304）
       'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
-      etag,
+      etag: useGzip ? (asset.gzipEtag ?? asset.etag) : asset.etag,
       // 内核是 wasm，跨源隔离能省掉 SharedArrayBuffer 的兼容麻烦
       'cross-origin-opener-policy': 'same-origin',
       'cross-origin-embedder-policy': 'require-corp',
@@ -196,29 +238,23 @@ async function startUnified(): Promise<void> {
       // 不乱猜类型：/games/*.nes 之类必须是下载/字节流，不能被执行成脚本
       'x-content-type-options': 'nosniff',
     }
+    if (asset.gzip) headers['vary'] = 'accept-encoding'
 
-    // 二次访问直接 304：比"每次都传 338KB JS"省得多，也不会像长缓存那样发版后卡住旧代码
-    if (request.headers['if-none-match'] === etag) {
+    /**
+     * 二次访问直接 304。
+     *
+     * 必须同时接受「未压缩」与「-gz」两种 etag：浏览器发的是它上次收到的那个，
+     * 只比 `etag` 会让所有现代浏览器（都带 Accept-Encoding: gzip）永远拿不到 304。
+     */
+    const ifNoneMatch = request.headers['if-none-match']
+    if (ifNoneMatch && (ifNoneMatch === asset.etag || ifNoneMatch === asset.gzipEtag)) {
       response.writeHead(304, headers)
       response.end()
       return
     }
 
-    /**
-     * 预压缩：产物是固定的，启动时不值得为几十个文件各建一个 worker。
-     * 文本类（js/css/html/json/svg/nes 清单）压缩比通常 3~4 倍；
-     * wasm/nes 本身已压缩过，跳过以免白烧 CPU。
-     */
-    const compressible = COMPRESSIBLE.has(ext) && body.byteLength > 1024
-    const accepts = String(request.headers['accept-encoding'] ?? '')
-    const useGzip = compressible && /\bgzip\b/.test(accepts)
-    if (useGzip) {
-      headers['content-encoding'] = 'gzip'
-      headers['vary'] = 'accept-encoding'
-      // 让缓存键区分压缩与未压缩版本
-      headers['etag'] = `${etag.slice(0, -1)}-gz"`
-    }
-    const payload = useGzip ? gzipSync(body, { level: 6 }) : body
+    const payload = useGzip ? (asset.gzip ?? asset.body) : asset.body
+    if (useGzip) headers['content-encoding'] = 'gzip'
     headers['content-length'] = String(payload.byteLength)
     response.writeHead(200, headers)
     response.end(payload)
