@@ -238,6 +238,7 @@ export type PeerMessage =
   | RomOfferMessage
   | RomAcceptMessage
   | RomChunkMessage
+  | RomCompleteMessage
   | InputMessage
   | HashMessage
   | DelayMessage
@@ -361,6 +362,9 @@ export function decode(raw: string): Message {
     case 'rom-accept':
       if (typeof parsed.accept !== 'boolean') throw new ProtocolError('accept 必须是布尔值', 'shape')
       return parsed as unknown as RomAcceptMessage
+    case 'rom-complete':
+      if (typeof parsed.ok !== 'boolean') throw new ProtocolError('ok 必须是布尔值', 'shape')
+      return parsed as unknown as RomCompleteMessage
     case 'rom-chunk':
       requireNumber(parsed, 'index')
       requireString(parsed, 'data')
@@ -445,6 +449,17 @@ export interface RomAcceptMessage {
   v: number
   accept: boolean
   reason?: 'declined' | 'already-have'
+}
+
+/**
+ * 接收方校验通过后回一条：发送方据此知道可以开始对局了。
+ *
+ * 没有这条消息，房主无法判断"对方到底收完没有"，只能在开赛前盲等。
+ */
+export interface RomCompleteMessage {
+  t: 'rom-complete'
+  v: number
+  ok: boolean
 }
 
 export interface RomChunkMessage {

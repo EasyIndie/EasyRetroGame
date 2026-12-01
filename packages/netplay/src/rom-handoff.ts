@@ -269,3 +269,102 @@ async function sha1Hex(bytes: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-1', bytes as unknown as ArrayBuffer)
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
+
+/** 传输超时：局域网几秒足够；跨网 P2P 320KB 也就几百毫秒，给足余量即可 */
+export const ROM_HANDOFF_TIMEOUT_MS = 30_000
+
+export interface ReceiveRomOptions {
+  hasRom?(sha1: string): boolean
+  timeoutMs?: number
+  onProgress?(done: number, total: number): void
+}
+
+/**
+ * 在**已建好的**传输上收一份 ROM，收齐校验后 resolve。
+ *
+ * 为什么不用 UI 手动点：P2P 建链必须两端几乎同时构造（房主发 offer、受邀方等 offer），
+ * 让用户分别点"发送/接收"必然错开——第一条 offer 早就在没人监听时飞过去了。
+ * 所以改由"双方点准备 → 服务端下发 start → 两端同时建链 → 自动传输"。
+ */
+export function receiveRom(transport: Transport, options: ReceiveRomOptions = {}): Promise<RomPayload> {
+  const timeoutMs = options.timeoutMs ?? ROM_HANDOFF_TIMEOUT_MS
+  return new Promise<RomPayload>((resolve, reject) => {
+    let settled = false
+    const finish = (fn: () => void): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      handoff.dispose()
+      fn()
+    }
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error('等待对方发送 ROM 超时（P2P 未建链或对方未响应）')))
+    }, timeoutMs)
+
+    const handoff = createRomReceiver({
+      transport,
+      hasRom: options.hasRom ?? (() => false),
+      onProgress: options.onProgress ?? (() => {}),
+      onReceived: (rom) => {
+        // 回一条"我收到了"，房主据此继续开局
+        try {
+          transport.send(encode({ t: 'rom-complete', v: PROTOCOL_VERSION, ok: true }))
+        } catch {
+          // 通道可能已关闭；不影响本地开局
+        }
+        finish(() => resolve(rom))
+      },
+      onError: (message) => finish(() => reject(new Error(message))),
+    })
+  })
+}
+
+export interface SendRomOptions {
+  timeoutMs?: number
+  onProgress?(sent: number, total: number): void
+}
+
+/**
+ * 在**已建好的**传输上把 ROM 推给对方，等对方回 `rom-complete` 才 resolve。
+ *
+ * 对方本机已有同一份时会回 already-have，这里当作"无需发送"直接放行。
+ */
+export function sendRom(transport: Transport, rom: RomPayload, options: SendRomOptions = {}): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? ROM_HANDOFF_TIMEOUT_MS
+  return new Promise<void>((resolve, reject) => {
+    let settled = false
+    const finish = (fn: () => void): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      off()
+      sender.dispose()
+      fn()
+    }
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error('对方没有回应 ROM 传输（可能网络受限，或对方没在等）')))
+    }, timeoutMs)
+
+    const off = transport.onMessage((raw) => {
+      let message
+      try {
+        message = decode(raw)
+      } catch {
+        return
+      }
+      if (message.t === 'rom-complete') finish(() => resolve())
+    })
+
+    const sender = createRomSender({
+      transport,
+      rom,
+      onProgress: options.onProgress ?? (() => {}),
+      onSettled: (result) => {
+        // 对方已有：不需要传
+        if (result === 'already-have') finish(() => resolve())
+        if (result === 'declined') finish(() => reject(new Error('对方拒绝接收 ROM')))
+      },
+      onError: (message) => finish(() => reject(new Error(message))),
+    })
+  })
+}

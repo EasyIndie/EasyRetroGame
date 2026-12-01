@@ -24,8 +24,8 @@ const enabled = process.env.ERG_NETPLAY === '1'
  * BroadcastChannel 只在**同一存储分区**内可见，所以这里用同一个 context 的两个标签页，
  * 并在房主建房后删掉 IndexedDB —— 模拟"受邀方是一台全新设备"。
  */
-test('@smoke ROM 直传：房主显式同意后传过去，受邀方不用准备文件就能开局（本机广播）', async ({ browser }) => {
-  // 两个页面 + 删 IndexedDB + 传输：并行跑套件时要留足时间
+test('@smoke ROM 直传：点准备就自动传过去，受邀方不用准备文件就能开局（本机广播）', async ({ browser }) => {
+  // 两个页面 + 删索引 + 传输：并行跑套件时要留足时间
   test.setTimeout(180_000)
   const context = await browser.newContext()
   const host = await context.newPage()
@@ -63,7 +63,6 @@ test('@smoke ROM 直传：房主显式同意后传过去，受邀方不用准备
           }
         }
         request.onerror = () => resolve()
-        request.onblocked = () => resolve()
       }),
     FIXTURE_SHA1,
   )
@@ -73,16 +72,15 @@ test('@smoke ROM 直传：房主显式同意后传过去，受邀方不用准备
   await guest.getByTestId('join-request-rom').click()
   await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
 
-  // 未勾选同意时按钮禁用（G3：必须显式同意，不做诱导）
-  const send = host.getByTestId('handoff-send')
-  await expect(send).toBeVisible({ timeout: 20000 })
-  await expect(send).toBeDisabled()
-  await host.getByTestId('handoff-consent').check()
-  await expect(send).toBeEnabled()
-  await send.click()
+  // 按钮文案就是"知情动作"：一次点击同时准备 + 授权传输，不再有额外的勾选步骤
+  await expect(host.getByTestId('lobby-ready')).toHaveText('准备并发送 ROM')
+  await expect(guest.getByTestId('lobby-ready')).toHaveText('准备并接收 ROM')
 
-  await guest.getByTestId('handoff-receive').click()
-  await expect(guest.getByTestId('handoff-done')).toBeVisible({ timeout: 30000 })
+  // 双方点准备 → 服务端下发 start → 两端同时建链 → **自动**传 ROM → 直接开局
+  await host.getByTestId('lobby-ready').click()
+  await guest.getByTestId('lobby-ready').click()
+  await expect(guest.getByTestId('netplay-view')).toBeVisible({ timeout: 30000 })
+  await expect(host.getByTestId('netplay-view')).toBeVisible({ timeout: 30000 })
 
   // G4：接收方只在内存里 —— 库内不应出现这份指纹
   const stored = await guest.evaluate(
@@ -101,12 +99,6 @@ test('@smoke ROM 直传：房主显式同意后传过去，受邀方不用准备
     FIXTURE_SHA1,
   )
   expect(stored).toBe(false)
-
-  // 收到之后流程与普通联机完全一致
-  await host.getByTestId('lobby-ready').click()
-  await guest.getByTestId('lobby-ready').click()
-  await expect(host.getByTestId('netplay-view')).toBeVisible({ timeout: 30000 })
-  await expect(guest.getByTestId('netplay-view')).toBeVisible({ timeout: 30000 })
 })
 
 test.describe('ROM 直传（真 P2P，需要信令）', () => {
@@ -132,16 +124,12 @@ test.describe('ROM 直传（真 P2P，需要信令）', () => {
     await guest.getByTestId('join-request-rom').click()
     await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
 
-    // 房主看到发送入口：**未勾选同意时按钮是禁用的**（G3）
-    const send = host.getByTestId('handoff-send')
-    await expect(send).toBeVisible({ timeout: 20000 })
-    await expect(send).toBeDisabled()
-    await host.getByTestId('handoff-consent').check()
-    await expect(send).toBeEnabled()
-    await send.click()
-
-    await guest.getByTestId('handoff-receive').click()
-    await expect(guest.getByTestId('handoff-done')).toBeVisible({ timeout: 40000 })
+    // 双方点准备 → 自动建链 + 自动传输（不再需要"发送/接收"两个手动按钮）
+    await expect(host.getByTestId('lobby-ready')).toHaveText('准备并发送 ROM', { timeout: 20000 })
+    await expect(guest.getByTestId('lobby-ready')).toHaveText('准备并接收 ROM', { timeout: 20000 })
+    await host.getByTestId('lobby-ready').click()
+    await guest.getByTestId('lobby-ready').click()
+    await expect(guest.getByTestId('netplay-view')).toBeVisible({ timeout: 40000 })
 
     // G4：接收方只在内存里 —— 库内不应出现这份指纹
     const stored = await guest.evaluate(
@@ -161,10 +149,6 @@ test.describe('ROM 直传（真 P2P，需要信令）', () => {
     )
     expect(stored).toBe(false)
 
-    // 收到之后流程与普通联机完全一致
-    await host.getByTestId('lobby-ready').click()
-    await guest.getByTestId('lobby-ready').click()
-    await expect(host.getByTestId('netplay-view')).toBeVisible({ timeout: 30000 })
-    await expect(guest.getByTestId('netplay-view')).toBeVisible({ timeout: 30000 })
+    await expect(host.getByTestId('netplay-view')).toBeVisible({ timeout: 40000 })
   })
 })

@@ -6,15 +6,11 @@ import { QrCode } from '../ui/QrCode.tsx'
 import type { LobbyState } from './useLobby.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 
-/** ROM 直传的 UI 状态（护栏都在这里体现：显式同意、进度、失败原因） */
-export type HandoffState =
+/** ROM 自动传输的进度（开局时自动进行，不需要用户操作） */
+export type TransferState =
   | { phase: 'idle' }
-  | { phase: 'connecting' }
-  | { phase: 'waiting' }
   | { phase: 'sending'; done: number; total: number }
   | { phase: 'receiving'; done: number; total: number }
-  | { phase: 'done' }
-  | { phase: 'error'; message: string }
 
 export interface LobbyProps {
   /** 本次要联机的 ROM 名称（让用户确认"我邀请的是哪个游戏"） */
@@ -34,9 +30,8 @@ export interface LobbyProps {
   onPickTarget?(target: RoomTarget): void
   /** 本机没有房主要求的 ROM：让用户选文件 */
   onPickFile?(file: File): void
-  /** ROM 直传状态与发起入口（sender = 房主发，receiver = 受邀方收） */
-  handoff?: HandoffState
-  onStartHandoff?(role: 'sender' | 'receiver'): void
+  /** ROM 自动传输进度（点准备后自动进行） */
+  transfer?: TransferState
   onBack(): void
 }
 
@@ -49,12 +44,9 @@ export function Lobby({
   library = [],
   onPickTarget,
   onPickFile,
-  handoff = { phase: 'idle' },
-  onStartHandoff,
+  transfer = { phase: 'idle' },
 }: LobbyProps) {
   const [copied, setCopied] = useState(false)
-  /** 发送 ROM 的显式同意（默认关闭、不做诱导 —— G3） */
-  const [romConsent, setRomConsent] = useState(false)
   const [codeInput, setCodeInput] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
 
@@ -341,9 +333,30 @@ export function Lobby({
                 ? `房间要的是《${targetName}》，你本机正在跑的不是这一份。换成同一份 ROM 才能开局。`
                 : `这局要玩《${targetName}》，你本机还没有这份 ROM。让房主发给你，或者自己选文件。`}
             </p>
-            {onPickFile && (
+          </div>
+        )}
+
+        {/*
+          ROM 自动传输（ADR 0003 第五次决议）：
+          不再需要用户点"发送/接收" —— 双方点准备后，服务端下发 start，两端同时建链并自动传输。
+          这里只负责说明"会发生什么"和显示进度。
+        */}
+        {handoffNeeded && (
+          <section className="lobby-mismatch" data-testid="lobby-handoff">
+            <p className="note">
+              {lobby.isHost
+                ? '对方本机还没有这份 ROM：点「准备开始」时会自动发给他（两机直传，不经服务器）。'
+                : '本机还没有这份 ROM：点「准备开始」时会自动从房主那里接收（两机直传，不经服务器）。'}
+            </p>
+            {transfer.phase !== 'idle' && (
+              <p className="hint" data-testid="transfer-progress">
+                {transfer.phase === 'sending' ? '正在发送 ROM' : '正在接收 ROM'} {transfer.done}/
+                {transfer.total} 块
+              </p>
+            )}
+            {onPickFile && !lobby.isHost && (
               <label className="btn-ghost btn-file">
-                选择 ROM 文件
+                也可以自己选文件
                 <input
                   type="file"
                   accept=".nes,application/octet-stream"
@@ -354,87 +367,6 @@ export function Lobby({
                   }}
                 />
               </label>
-            )}
-          </div>
-        )}
-
-        {/*
-          ROM 直传（ADR 0003 第五次决议）：
-          房主必须**显式勾选**"我有权分享"才会出现发送按钮；受邀方自己点"接收"。
-          只走 P2P —— 中继会让服务器碰到 ROM 字节，所以失败就明说。
-        */}
-        {(handoffNeeded || handoff.phase !== 'idle') && onStartHandoff && (
-          <section className="lobby-mismatch" data-testid="lobby-handoff">
-            <p className="note">
-              {lobby.isHost
-                ? '对方本机还没有这份 ROM。可以直接把文件发过去（两台设备直传，不经服务器）。'
-                : '本机没有这份 ROM：让房主发过来，或者自己选文件。'}
-            </p>
-            {/*
-              ROM 直传（ADR 0003 第五次决议）：
-              房主要**显式勾选**"我有权分享"才会出现发送按钮；受邀方自己点"接收"。
-              只走 P2P —— 中继会让服务器碰到 ROM 字节，所以失败就明说。
-            */}
-            {handoff.phase === 'idle' && onStartHandoff && (
-              <div className="handoff" data-testid="handoff-idle">
-                {lobby.isHost ? (
-                  <>
-                    <label className="handoff-consent">
-                      <input
-                        type="checkbox"
-                        checked={romConsent}
-                        onChange={(event) => setRomConsent(event.target.checked)}
-                        data-testid="handoff-consent"
-                      />
-                      我有权把这份 ROM 分享给对方（两台设备直传，不经服务器）
-                    </label>
-                    <button
-                      type="button"
-                      className="btn-play"
-                      disabled={!romConsent}
-                      onClick={() => onStartHandoff('sender')}
-                      data-testid="handoff-send"
-                    >
-                      把 ROM 发给对方
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-play"
-                    onClick={() => onStartHandoff('receiver')}
-                    data-testid="handoff-receive"
-                  >
-                    接收房主发来的 ROM
-                  </button>
-                )}
-              </div>
-            )}
-
-            {handoff.phase === 'connecting' && (
-              <p className="note" data-testid="handoff-status">
-                正在建立直连（不经服务器）…
-              </p>
-            )}
-            {handoff.phase === 'waiting' && (
-              <p className="note" data-testid="handoff-status">
-                已发出请求，等对方接受…
-              </p>
-            )}
-            {(handoff.phase === 'sending' || handoff.phase === 'receiving') && (
-              <p className="note" data-testid="handoff-status">
-                {handoff.phase === 'sending' ? '正在发送' : '正在接收'} {handoff.done}/{handoff.total} 块
-              </p>
-            )}
-            {handoff.phase === 'done' && (
-              <p className="hint" data-testid="handoff-done">
-                ROM 已就位（只存在内存里，退出即丢）。双方准备好就能开局。
-              </p>
-            )}
-            {handoff.phase === 'error' && (
-              <p className="warn" data-testid="handoff-error">
-                {handoff.message}
-              </p>
             )}
           </section>
         )}
@@ -529,7 +461,13 @@ export function Lobby({
               onClick={() => lobby.setReady(!lobby.selfReady)}
               data-testid="lobby-ready"
             >
-              {lobby.selfReady ? '取消准备' : '准备开始'}
+              {lobby.selfReady
+                ? '取消准备'
+                : handoffNeeded && playerPeers.length >= 2
+                  ? lobby.isHost
+                    ? '准备并发送 ROM'
+                    : '准备并接收 ROM'
+                  : '准备开始'}
             </button>
           )}
           <button type="button" className="btn-quiet" onClick={lobby.leave} data-testid="lobby-leave">
