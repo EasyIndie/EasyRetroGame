@@ -37,6 +37,12 @@
   `autoFilledFrames`、`FanoutTransport.add`、`usePlayer` 的 netplay 分支、`inputDelayFrames`。
 - `wasm.ts` 释放 core option 字符串，`loadRom` 失败回收指针；加载失败时销毁实例。
 
+### NAS 部署
+
+- `main.ts` 支持 `ERG_HTTP=1`（反向代理）与 `ERG_HOST`，新增 `/healthz`；
+- 自签证书 SAN 覆盖所有局域网 IPv4 + 主机名 + `ERG_TLS_SAN`；
+- 新增 `docs/deploy-nas.md`、systemd/env 模板与 `pnpm deploy:nas`。
+
 ### 文档 / 配置
 
 - README / AGENTS / THIRD_PARTY_NOTICES / milestone / Lobby 文案与当前 v0.2 行为一致。

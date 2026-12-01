@@ -71,6 +71,14 @@ try {
     ignoreHTTPSErrors: true,
   })
 
+  const health = await page.request.get(`${base}/healthz`)
+  const healthBody = await health.json().catch(() => ({}))
+  record(
+    '健康检查 /healthz 正常',
+    health.status() === 200 && healthBody.ok === true,
+    JSON.stringify(healthBody),
+  )
+
   // 缓存门禁：现代浏览器都带 Accept-Encoding: gzip，304 必须同时接受「-gz」etag。
   // 之前只比对未压缩 etag，线上浏览器永远拿不到 304（每次重新传 108KB）。
   const first = await page.request.get(`${base}/`, { headers: { 'accept-encoding': 'gzip' } })

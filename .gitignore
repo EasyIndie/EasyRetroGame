@@ -40,3 +40,6 @@ blob-report/
 
 # 本机自签证书缓存（pnpm serve 自动生成）
 .erg/
+
+# --- NAS 发布目录（本地生成，不入库）---
+release/

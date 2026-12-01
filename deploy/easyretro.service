@@ -1,0 +1,38 @@
+# EasyRetroGame · systemd 单元模板（NAS / 小型 Linux 服务器）
+#
+# 安装：
+#   sudo cp deploy/easyretro.service /etc/systemd/system/easyretro.service
+#   sudo cp deploy/easyretro.env.example /etc/easyretro.env
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now easyretro
+#
+# 说明：
+#   - 推荐由 NAS 的 HTTPS 反向代理负责证书，本服务监听回环 HTTP（ERG_HTTP=1）。
+#   - 如果直接对外提供 HTTPS，去掉 ERG_HTTP，并确保服务用户能写 .erg/（自签证书）。
+#   - 仓库路径 / 用户 / Node 路径按实际修改。
+
+[Unit]
+Description=EasyRetroGame (static site + WebSocket signaling)
+Documentation=https://github.com/EasyIndie/EasyRetroGame
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=easyretro
+Group=easyretro
+WorkingDirectory=/opt/easyretro
+EnvironmentFile=/etc/easyretro.env
+# 用绝对路径：systemd 的 PATH 不一定包含 nvm / corepack shim
+ExecStart=/usr/local/bin/node apps/server/src/main.ts
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=10
+
+# 最小权限：DSM 的 systemd 219 不支持 ProtectSystem/ReadWritePaths，这里只用兼容项
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

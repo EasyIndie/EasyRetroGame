@@ -20,6 +20,8 @@ packages/telemetry  性能埋点与百分位算法
 fixtures/           脚本生成的开源测试 ROM（不入库）· fixtures/private/ 私有 ROM（gitignore）
 golden/             确定性黄金哈希（人类审批才能改）
 docs/adr/           决策记录（改架构前必须新增或修改）
+docs/deploy-nas.md  NAS 内网部署（反向代理 / systemd / TLS）
+deploy/             easyretro.service · 环境变量模板
 tasks/NNN-*.md      单个任务规格：目标 · 非目标 · 验收命令 · 风险
 scripts/verify.mjs  校验编排；scripts/verify.steps.mjs 是步骤真源
 ```

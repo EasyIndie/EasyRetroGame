@@ -9,6 +9,15 @@
 **这一版把"联机要先有 ROM"这件事彻底拿掉了**：受邀方打开链接就在大厅里，双方点准备，
 房主的 ROM 直接传到对方设备上，然后开打。
 
+### NAS 内网部署支持（2026-12）
+
+- 新增 `ERG_HTTP=1`（反向代理模式，NAS 负责 HTTPS/WSS，本服务只监听回环 HTTP）、
+  `ERG_HOST` 绑定地址、`/healthz` 健康检查；
+- 自签证书 SAN 自动包含所有局域网 IPv4、主机名与 `ERG_TLS_SAN`；
+- 新增 `docs/deploy-nas.md`、`deploy/easyretro.service`、`deploy/easyretro.env.example`、
+  `pnpm deploy:nas`（从开发机拉取/构建/重启）；
+- 反向代理只需转发 `/` 与 `/signal`（WebSocket），推荐 Synology/QNAP 反向代理或 nginx。
+
 ### 代码审查后续（2026-12）
 
 - **ROM 直传的 G1 护栏移到模块边界**：中继、以及含中继成员的 fanout 一律拒绝；

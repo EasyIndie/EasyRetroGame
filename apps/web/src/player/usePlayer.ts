@@ -149,6 +149,15 @@ export function usePlayer(options: UsePlayerOptions): UsePlayerResult {
     inputProbe: { frame: 0, raw: [0, 0], applied: [0, 0] },
   })
 
+  // 开发者模式下的输入探针：生产构建不会执行 StrictMode 的清理阶段，
+  // 之前只在 cleanup 里挂 __ergInput，导致“正式版 + 开发者模式”读不到任何帧号。
+  useEffect(() => {
+    if (isDevMode()) {
+      ;(globalThis as unknown as { __ergInput?: (typeof runtime.current)['inputProbe'] }).__ergInput =
+        runtime.current.inputProbe
+    }
+  }, [])
+
   // 初始化内核与渲染器（异步），失败时把原因展示给用户
   useEffect(() => {
     let disposed = false

@@ -18,9 +18,11 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
-import { createServer } from 'node:https'
-import { networkInterfaces } from 'node:os'
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import { hostname, networkInterfaces } from 'node:os'
 import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
 import { gzipSync } from 'node:zlib'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,6 +41,13 @@ const CERT_DIR = join(ROOT, '.erg')
  */
 const signalOnly = process.env.ERG_SIGNAL_ONLY === '1'
 const port = Number(process.env.ERG_PORT ?? (signalOnly ? 8787 : 4173))
+/**
+ * NAS 部署常见形态：NAS 自带 HTTPS 反向代理（Synology/QNAP/nginx）负责证书，
+ * 本进程只监听回环 HTTP。页面仍是 HTTPS，Web Crypto / AudioWorklet 的安全上下文成立。
+ */
+const httpMode = process.env.ERG_HTTP === '1'
+const bindHost = process.env.ERG_HOST ?? '0.0.0.0'
+const startedAt = Date.now()
 
 /** 静态资源类型表（够用即可：不引入 mime 依赖） */
 const MIME: Record<string, string> = {
@@ -59,13 +68,33 @@ const MIME: Record<string, string> = {
 /** 值得 gzip 的类型（wasm/nes 已是压缩格式，再压基本无收益） */
 const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg', '.txt', '.map'])
 
-function lanAddress(): string {
+function lanAddresses(): string[] {
+  const addresses = new Set<string>()
   for (const list of Object.values(networkInterfaces())) {
     for (const item of list ?? []) {
-      if (item.family === 'IPv4' && !item.internal) return item.address
+      if (item.family === 'IPv4' && !item.internal) addresses.add(item.address)
     }
   }
-  return '127.0.0.1'
+  return [...addresses]
+}
+
+function lanAddress(): string {
+  return lanAddresses()[0] ?? '127.0.0.1'
+}
+
+/** 自签证书 SAN：所有局域网 IPv4 + 主机名 + ERG_TLS_SAN（逗号分隔的域名/IP） */
+function certificateAltNames(): string[] {
+  const names = new Set(['DNS:localhost', 'IP:127.0.0.1'])
+  const host = hostname()
+  if (host) names.add(`DNS:${host}`)
+  for (const address of lanAddresses()) names.add(`IP:${address}`)
+  for (const raw of (process.env.ERG_TLS_SAN ?? '').split(',')) {
+    const value = raw.trim()
+    if (!value) continue
+    if (/^(DNS|IP):/i.test(value)) names.add(value)
+    else names.add(isIP(value) ? `IP:${value}` : `DNS:${value}`)
+  }
+  return [...names]
 }
 
 /**
@@ -83,7 +112,6 @@ function ensureCert(): { cert: Buffer; key: Buffer } {
   const keyPath = join(CERT_DIR, 'key.pem')
   if (!existsSync(certPath) || !existsSync(keyPath)) {
     mkdirSync(CERT_DIR, { recursive: true })
-    const ip = lanAddress()
     try {
       execFileSync(
         'openssl',
@@ -102,7 +130,7 @@ function ensureCert(): { cert: Buffer; key: Buffer } {
           '-subj',
           '/CN=EasyRetroGame',
           '-addext',
-          `subjectAltName=DNS:localhost,IP:127.0.0.1,IP:${ip}`,
+          `subjectAltName=${certificateAltNames().join(',')}`,
         ],
         { stdio: 'ignore' },
       )
@@ -157,13 +185,13 @@ function loadAsset(filePath: string, compressible: boolean): CachedAsset {
 if (signalOnly) {
   const signalingOnly = await createSignalingServer({
     port,
-    host: '0.0.0.0',
+    host: bindHost,
     onLog: (event, detail) => {
       if (event === 'socket.error') return
       console.info(`[signal] ${event}`, detail ?? '')
     },
   })
-  console.info(`[signal] 只起信令：ws://127.0.0.1:${signalingOnly.port}（开发时页面用 pnpm dev）`)
+  console.info(`[signal] 只起信令：ws://${bindHost}:${signalingOnly.port}（开发时页面用 pnpm dev）`)
   const stop = async (): Promise<void> => {
     await signalingOnly.close()
     process.exit(0)
@@ -182,9 +210,7 @@ async function startUnified(): Promise<void> {
     process.exit(1)
   }
 
-  const tls = ensureCert()
-
-  const server = createServer({ cert: tls.cert, key: tls.key }, (request, response) => {
+  const requestHandler = (request: IncomingMessage, response: ServerResponse): void => {
     const send404 = () => {
       response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
       response.end('Not Found')
@@ -198,6 +224,22 @@ async function startUnified(): Promise<void> {
     } catch {
       response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
       response.end('Bad Request')
+      return
+    }
+
+    // 健康检查：给 NAS 反向代理 / systemd / 监控用（不参与 SPA 回退）
+    if (pathname === '/healthz') {
+      response.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      })
+      response.end(
+        JSON.stringify({
+          ok: true,
+          mode: httpMode ? 'http' : 'https',
+          uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+        }),
+      )
       return
     }
 
@@ -258,7 +300,12 @@ async function startUnified(): Promise<void> {
     headers['content-length'] = String(payload.byteLength)
     response.writeHead(200, headers)
     response.end(payload)
-  })
+  }
+
+  const tls = httpMode ? undefined : ensureCert()
+  const server = tls
+    ? createHttpsServer({ cert: tls.cert, key: tls.key }, requestHandler)
+    : createHttpServer(requestHandler)
 
   const signaling = await createSignalingServer({
     port,
@@ -272,15 +319,22 @@ async function startUnified(): Promise<void> {
 
   await new Promise<void>((done, fail) => {
     server.once('error', fail)
-    server.listen(port, '0.0.0.0', () => done())
+    server.listen(port, bindHost, () => done())
   })
 
-  const ip = lanAddress()
+  const scheme = httpMode ? 'http' : 'https'
+  const wsScheme = httpMode ? 'ws' : 'wss'
   console.info('')
-  console.info(`  EasyRetroGame 已启动（单进程：页面 + 信令）`)
-  console.info(`  本机：   https://localhost:${port}/`)
-  console.info(`  局域网： https://${ip}:${port}/`)
-  console.info(`  信令：   wss://${ip}:${port}/signal`)
+  console.info(`  EasyRetroGame 已启动（单进程：页面 + 信令，监听 ${bindHost}:${port}）`)
+  if (httpMode) {
+    console.info(`  HTTP 上游： ${scheme}://127.0.0.1:${port}/`)
+    console.info('  反向代理模式：请让 NAS 的 HTTPS/WSS 反向代理转发到这个端口（/ 与 /signal）')
+  } else {
+    console.info(`  本机：   ${scheme}://localhost:${port}/`)
+    for (const ip of lanAddresses()) console.info(`  局域网： ${scheme}://${ip}:${port}/`)
+    console.info(`  信令：   ${wsScheme}://${lanAddress()}:${port}/signal`)
+  }
+  console.info(`  健康检查：${scheme}://127.0.0.1:${port}/healthz`)
   console.info('')
 
   let stopping = false

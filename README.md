@@ -66,6 +66,7 @@ pnpm verify     # 单命令全量校验（15 步：含确定性、法务出站�
 | [CHANGELOG.md](./CHANGELOG.md)                     | 每个版本能做什么/不能做什么              |
 | [docs/milestone-v0.1.md](./docs/milestone-v0.1.md) | v0.1 的终点定义、结项清单、backlog       |
 | [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) | 第三方许可（运行时依赖与内核 GPL-2.0）   |
+| [docs/deploy-nas.md](./docs/deploy-nas.md)         | 部署到 NAS：Node 服务、反向代理、自启动  |
 | [docs/env.md](./docs/env.md)                       | 环境基线、两条硬约束（无容器、无虚拟化） |
 | [docs/adr/](./docs/adr/)                           | 架构决策记录                             |
 | [docs/ui.md](./docs/ui.md)                         | 界面与交互约定                           |
