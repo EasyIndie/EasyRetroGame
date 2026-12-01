@@ -59,7 +59,12 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
     await expect.poll(async () => frameOf(host), { timeout: 25000 }).toBeGreaterThan(120)
     await expect.poll(async () => frameOf(guest), { timeout: 25000 }).toBeGreaterThan(120)
     const [hostFrame, guestFrame] = await Promise.all([frameOf(host), frameOf(guest)])
-    expect(Math.abs(hostFrame - guestFrame)).toBeLessThanOrEqual(12)
+    /**
+     * 两端帧号不该差太远 —— 真正的 desync 会差出几百帧，这里用 30 帧（0.5 秒）做粗筛。
+     * 别设成个位数：CI runner 只有 2 核，两个上下文抢 CPU 时帧号本来就会抖 15 帧左右，
+     * 卡太紧只会让人觉得"联机坏了"，而实际上链路完全正常。
+     */
+    expect(Math.abs(hostFrame - guestFrame)).toBeLessThanOrEqual(30)
     await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
     await expect(guest.getByTestId('netplay-sync')).toContainText('不同步 0')
 
@@ -103,7 +108,12 @@ test.describe('netplay · 双实例 WebRTC', () => {
     await expect.poll(async () => frameOf(host), { timeout: 30000 }).toBeGreaterThan(60)
     await expect.poll(async () => frameOf(guest), { timeout: 30000 }).toBeGreaterThan(60)
     const [hostFrame, guestFrame] = await Promise.all([frameOf(host), frameOf(guest)])
-    expect(Math.abs(hostFrame - guestFrame)).toBeLessThanOrEqual(12)
+    /**
+     * 两端帧号不该差太远 —— 真正的 desync 会差出几百帧，这里用 30 帧（0.5 秒）做粗筛。
+     * 别设成个位数：CI runner 只有 2 核，两个上下文抢 CPU 时帧号本来就会抖 15 帧左右，
+     * 卡太紧只会让人觉得"联机坏了"，而实际上链路完全正常。
+     */
+    expect(Math.abs(hostFrame - guestFrame)).toBeLessThanOrEqual(30)
 
     // 不允许出现 desync
     await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
