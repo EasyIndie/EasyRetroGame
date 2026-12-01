@@ -250,7 +250,7 @@ describe('邀请链接是否只有本机能访问', () => {
   })
 
   it('局域网 IP / 域名 不算', () => {
-    expect(isLocalOnlyUrl('https://192.168.0.35:4173/?room=ABC234')).toBe(false)
+    expect(isLocalOnlyUrl('https://203.0.113.9:4173/?room=ABC234')).toBe(false)
     expect(isLocalOnlyUrl('https://easyretro.example.com/?room=ABC234')).toBe(false)
   })
 

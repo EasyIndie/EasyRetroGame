@@ -10,7 +10,7 @@
 
 ```bash
 corepack enable pnpm
-pnpm install
+pnpm install    # 装依赖，并自动生成 fixtures/ 下的测试 ROM（不入库）
 pnpm serve      # 构建 + 启动唯一服务：https://<本机IP>:4173
 pnpm verify     # 单命令全量校验（23 步：含确定性、法务出站、性能预算门禁）
 ```
@@ -70,8 +70,19 @@ pnpm verify     # 单命令全量校验（23 步：含确定性、法务出站�
 终点的定义、收尾清单与 v0.2 backlog 都在 [docs/milestone-v0.1.md](./docs/milestone-v0.1.md)。
 M1/M2 的过程记录保留在 [docs/log/](./docs/log/)。
 
-## 版权
+## 许可
 
-本项目**不提供、不分发任何游戏本体**。你需要自行准备合法持有的 ROM。
-本项目分发的模拟器内核为开源软件（QuickNES，GPL-2.0），许可与源码声明见
-[THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+- 本项目代码以 **GPL-2.0** 发布，全文见 [LICENSE](./LICENSE)。
+  选择它的直接理由：项目随包分发 **QuickNES**（libretro core，GPL-2.0），
+  用同一许可最省事，也不会在"这是不是一个可再分发的整体"上留模糊地带。
+- 第三方组件、内核上游提交与构建参数见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+
+## 版权（游戏本体）
+
+本项目**不提供、不分发、不托管任何游戏本体**：
+
+- 你需要自行准备合法持有的 ROM；仓库里没有任何 `.nes` 文件（CI 守卫强制）。
+- 联机时 ROM 只在**两台用户设备之间**直传（WebRTC），我们的服务器永不接收、不存储、不转发；
+  接收方只在内存里持有，退出即丢。
+- 该能力的存在与边界（以及为什么中继模式下禁用）记录在
+  [ADR 0003](./docs/adr/0003-rom-legal-boundary.md) 的第五次决议里。
