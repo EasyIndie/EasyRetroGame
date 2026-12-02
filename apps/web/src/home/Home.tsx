@@ -284,6 +284,16 @@ export function Home(props: HomeProps) {
         </h1>
       </section>
 
+      <section className="home-swap" data-testid="own-rom">
+        <span className="home-swap-label">{hasLibrary ? '添加 ROM' : '想玩自己的 ROM？'}</span>
+        {!hasLibrary && (
+          <p className="note">
+            拖入你自己的 .nes 文件即可，也可以和朋友联机 —— 文件只在本机解析，<strong>永不上传</strong>。
+          </p>
+        )}
+        {dropzone}
+      </section>
+
       <section className="rom-list" data-testid="rom-list" ref={listRef}>
         <div className="rom-list-head">
           <h2>游戏</h2>
@@ -586,27 +596,29 @@ export function Home(props: HomeProps) {
 
         {pageCount > 1 && (
           <nav className="rom-pagination" aria-label="ROM 列表分页" data-testid="rom-pagination">
-            <button
-              type="button"
-              className="btn-quiet"
-              disabled={currentPage === 0}
-              onClick={() => goToPage(currentPage - 1)}
-              data-testid="rom-prev-page"
-            >
-              上一页
-            </button>
-            <span className="rom-page" data-testid="rom-page">
-              第 {currentPage + 1} / {pageCount} 页
+            <span className="rom-page-nav">
+              <button
+                type="button"
+                className="btn-quiet"
+                disabled={currentPage === 0}
+                onClick={() => goToPage(currentPage - 1)}
+                data-testid="rom-prev-page"
+              >
+                上一页
+              </button>
+              <span className="rom-page" data-testid="rom-page">
+                第 {currentPage + 1} / {pageCount} 页
+              </span>
+              <button
+                type="button"
+                className="btn-quiet"
+                disabled={currentPage >= pageCount - 1}
+                onClick={() => goToPage(currentPage + 1)}
+                data-testid="rom-next-page"
+              >
+                下一页
+              </button>
             </span>
-            <button
-              type="button"
-              className="btn-quiet"
-              disabled={currentPage >= pageCount - 1}
-              onClick={() => goToPage(currentPage + 1)}
-              data-testid="rom-next-page"
-            >
-              下一页
-            </button>
             {/* 大合集可能有几百页；只靠"下一页"翻不动，给一个直接跳页的入口 */}
             <label className="rom-page-jump">
               跳至
@@ -629,16 +641,6 @@ export function Home(props: HomeProps) {
             </label>
           </nav>
         )}
-      </section>
-
-      <section className="home-swap" data-testid="own-rom">
-        <span className="home-swap-label">{hasLibrary ? '添加 ROM' : '想玩自己的 ROM？'}</span>
-        {!hasLibrary && (
-          <p className="note">
-            拖入你自己的 .nes 文件即可，也可以和朋友联机 —— 文件只在本机解析，<strong>永不上传</strong>。
-          </p>
-        )}
-        {dropzone}
       </section>
 
       {props.busy && <p className="hint">处理中…</p>}
