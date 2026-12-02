@@ -303,7 +303,8 @@ export function Home(props: HomeProps) {
                 setConfirmingDelete(false)
                 setConfirmingRow(null)
               }}
-              placeholder="搜索：名称 / #指纹 / m23 / 可玩"
+              placeholder="搜索游戏名、Mapper 或指纹…"
+              title="支持游戏名；Mapper 可写 m23；指纹可写 #abc123"
               aria-label="搜索本机 ROM"
               data-testid="rom-search-input"
             />

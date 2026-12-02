@@ -42,11 +42,14 @@
   --keycap-ink: #f4f7ff;
   --brand-1: #23324a;
   --brand-2: #171f2c;
-  --cta-warm-1: #ffb455;
-  --cta-warm-2: #e8890c;
-  --cta-go-1: #34b364;
-  --cta-go-2: #168a45;
-  --cta-ink: #0b1a10;
+  /* 全站唯一的主行动色：品牌绿。按钮、链接、选中态都从这里取色，
+     不要再为某一个入口单独引入第二套 CTA 色。 */
+  --cta-primary-1: #34b364;
+  --cta-primary-2: #168a45;
+  --cta-primary-glow: rgb(52 179 100 / 95%);
+  --cta-primary-border: rgb(255 255 255 / 16%);
+  --cta-primary-ink: #fff;
+  --cta-primary-text-shadow: 0 1px 1px rgb(0 0 0 / 22%);
   --screen-bg: #000;
   --danger-text: #ffb3b3;
   --warn-text: #f7cd6d;
@@ -1569,21 +1572,14 @@ button,
 
 .btn-play,
 .btn-go {
-  border: 1px solid rgb(255 255 255 / 16%);
+  border: 1px solid var(--cta-primary-border);
   /* 白字 + 饱和底：浅色底配深字在按钮尺寸下对比不足，看起来像"被高亮的键"而不是按钮 */
-  color: #fff;
-  text-shadow: 0 1px 1px rgb(0 0 0 / 22%);
+  color: var(--cta-primary-ink);
+  text-shadow: var(--cta-primary-text-shadow);
   box-shadow:
-    0 6px 16px -10px rgb(255 168 45 / 95%),
+    0 6px 16px -10px var(--cta-primary-glow),
     inset 0 1px 0 rgb(255 255 255 / 28%);
-  background: linear-gradient(180deg, var(--cta-warm-1), var(--cta-warm-2));
-}
-
-.btn-go {
-  box-shadow:
-    0 6px 16px -10px rgb(52 179 100 / 95%),
-    inset 0 1px 0 rgb(255 255 255 / 26%);
-  background: linear-gradient(180deg, var(--cta-go-1), var(--cta-go-2));
+  background: linear-gradient(180deg, var(--cta-primary-1), var(--cta-primary-2));
 }
 
 .btn-ghost {
@@ -1600,14 +1596,10 @@ button,
 .btn-play:hover:not(:disabled),
 .btn-go:hover:not(:disabled) {
   /* 必须显式重申背景色：`button:hover:not(:disabled)` 的特异性更高（0,2,1 vs 0,2,0），
-     否则鼠标一移到主按钮上，绿/橙渐变会被通用 hover 的灰色背景盖掉，
+     否则鼠标一移到主按钮上，品牌绿渐变会被通用 hover 的灰色背景盖掉，
      白字就变成"看不见的白底白字"（截图里"继续"按钮就是这样）。 */
   filter: brightness(1.06);
-  background: linear-gradient(180deg, var(--cta-warm-1), var(--cta-warm-2));
-}
-
-.btn-go:hover:not(:disabled) {
-  background: linear-gradient(180deg, var(--cta-go-1), var(--cta-go-2));
+  background: linear-gradient(180deg, var(--cta-primary-1), var(--cta-primary-2));
 }
 
 .btn-ghost:hover:not(:disabled),
@@ -2408,10 +2400,10 @@ input[type='file'] {
   --keycap-ink: #ffffff;
   --brand-1: #e6f6ec;
   --brand-2: #d3eede;
-  --cta-warm-1: #f59e0b;
-  --cta-warm-2: #d97706;
-  --cta-go-1: #17a34a;
-  --cta-go-2: #0f7a37;
+  --cta-primary-1: #17a34a;
+  --cta-primary-2: #0f7a37;
+  --cta-primary-glow: rgb(21 128 61 / 55%);
+  --cta-primary-border: rgb(255 255 255 / 22%);
   --screen-bg: #000;
   --danger-text: #b42318;
   --warn-text: #92400e;
