@@ -599,7 +599,7 @@ export function Home(props: HomeProps) {
             <span className="rom-page-nav">
               <button
                 type="button"
-                className="btn-quiet"
+                className="rom-page-btn"
                 disabled={currentPage === 0}
                 onClick={() => goToPage(currentPage - 1)}
                 data-testid="rom-prev-page"
@@ -611,7 +611,7 @@ export function Home(props: HomeProps) {
               </span>
               <button
                 type="button"
-                className="btn-quiet"
+                className="rom-page-btn"
                 disabled={currentPage >= pageCount - 1}
                 onClick={() => goToPage(currentPage + 1)}
                 data-testid="rom-next-page"
@@ -619,6 +619,7 @@ export function Home(props: HomeProps) {
                 下一页
               </button>
             </span>
+            <span className="rom-page-sep" aria-hidden="true" />
             {/* 大合集可能有几百页；只靠"下一页"翻不动，给一个直接跳页的入口 */}
             <label className="rom-page-jump">
               跳至
