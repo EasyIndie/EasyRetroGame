@@ -1825,28 +1825,41 @@ input[type='file'] {
   gap: 8px;
 }
 
-/* 合集检索条：搜索 + 排序 + 筛选 + 占用 */
+/* 合集检索条：搜索 + 排序 + 筛选 + 占用。
+   整条工具栏是一块表面，里面的输入框/下拉/筛选不再各自画边框，
+   否则边框套边框，看起来像三个控件被塞进另一个控件里。 */
 .rom-search {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex-wrap: wrap;
-  padding: 8px 10px;
+  padding: 4px;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--bg-elev);
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.rom-search:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
 }
 
 .rom-search input[type='search'] {
-  flex: 1 1 200px;
+  flex: 1 1 220px;
   min-width: 0;
-  padding: 7px 10px;
-  border: 1px solid var(--border-strong);
+  padding: 8px 10px;
+  border: 0;
   border-radius: var(--r-sm);
-  background: var(--panel);
+  background: transparent;
   color: var(--fg);
   font: inherit;
   font-size: 13px;
+}
+
+.rom-search input[type='search']:focus {
+  outline: none;
 }
 
 .rom-sort {
@@ -1859,21 +1872,31 @@ input[type='file'] {
 .rom-sort select {
   appearance: none;
   -webkit-appearance: none;
-  min-width: 118px;
-  padding: 7px 32px 7px 10px;
-  border: 1px solid var(--border-strong);
+  /* 宽度跟随最长选项（最近添加），不额外留一段空白；min-width 防止切换选项时跳宽 */
+  width: auto;
+  min-width: 90px;
+  padding: 8px 30px 8px 10px;
+  border: 0;
   border-radius: var(--r-sm);
-  background: var(--panel);
+  background: transparent;
   color: var(--fg);
   font: inherit;
   font-size: 12.5px;
+}
+
+.rom-sort select:hover {
+  background: rgb(255 255 255 / 4%);
+}
+
+.rom-sort select:focus-visible {
+  outline: none;
 }
 
 .rom-sort::after {
   content: '';
   position: absolute;
   top: 50%;
-  right: 13px;
+  right: 12px;
   width: 6px;
   height: 6px;
   border-right: 1.5px solid var(--muted);
@@ -1882,35 +1905,43 @@ input[type='file'] {
   pointer-events: none;
 }
 
-.rom-sort select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .rom-filters {
   display: flex;
-  gap: 4px;
+  gap: 2px;
 }
 
 .chip-filter {
-  padding: 6px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.chip-filter:hover {
+  background: rgb(255 255 255 / 5%);
+  color: var(--fg);
 }
 
 .chip-filter.is-on {
-  border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
+.chip-filter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .rom-usage {
   margin-left: auto;
+  padding: 0 6px;
   color: var(--muted);
   font-size: 11.5px;
   white-space: nowrap;
