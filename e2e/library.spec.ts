@@ -66,3 +66,41 @@ test('@smoke 批量导入 + 搜索 + 筛选：合集里也能立刻找到要玩�
   await page.locator('li[data-testid^="rom-"] [data-testid^="play-"]').first().click()
   await expect(page.getByTestId('player')).toBeVisible()
 })
+
+test('@smoke 大库分页：列表不会一次铺开所有 ROM', async ({ page }) => {
+  // 25 份足够跨过当前 10 行/页的分页边界；每份改一个 PRG 字节，避免指纹重复。
+  const many = Array.from({ length: 25 }, (_, index) => {
+    const bytes = new Uint8Array(PLAIN)
+    bytes[16 + (index % 4096)] = index + 1
+    return {
+      name: `paged-${String(index).padStart(2, '0')}.nes`,
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(bytes),
+    }
+  })
+
+  await page.goto('/?core=mock')
+  await page.setInputFiles('[data-testid=rom-input]', many)
+  await expect(page.getByTestId('import-summary')).toContainText('新增 25')
+  await expect(page.getByTestId('rom-count')).toHaveText('25')
+
+  const rows = page.locator('li[data-testid^="rom-"]')
+  await expect(page.getByTestId('rom-page')).toHaveText('第 1 / 3 页')
+  await expect(rows).toHaveCount(10)
+
+  // 大库可能有几百页：可以直接跳页，不必一页页点
+  await page.getByTestId('rom-page-input').fill('3')
+  await page.getByTestId('rom-page-input').press('Enter')
+  await expect(page.getByTestId('rom-page')).toHaveText('第 3 / 3 页')
+  await expect(rows).toHaveCount(5)
+  await expect(page.getByTestId('rom-next-page')).toBeDisabled()
+
+  await page.getByTestId('rom-prev-page').click()
+  await expect(page.getByTestId('rom-page')).toHaveText('第 2 / 3 页')
+  await expect(rows).toHaveCount(10)
+
+  // 搜索会回到第一页；只有一个结果时不再显示分页器
+  await page.getByTestId('rom-search-input').fill('paged-24')
+  await expect(page.getByTestId('rom-page')).toHaveCount(0)
+  await expect(rows).toHaveCount(1)
+})

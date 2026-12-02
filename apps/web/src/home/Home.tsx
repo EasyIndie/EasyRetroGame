@@ -8,12 +8,13 @@ import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { IconFilePlus, IconLogo, IconTrash } from '../ui/icons.tsx'
 
 /**
- * 列表一次渲染多少行。
+ * 列表一页渲染多少行。
  *
- * 合集常有上千份，一次性挂 1000 个 <li> 会明显掉帧；200 行在现代浏览器里
- * 滚动完全够用，再配合"显示更多"分页，DOM 规模就可控了。
+ * 合集常有上千份，一次性挂 1000 个 <li> 会明显掉帧；分页比"一直追加"
+ * 更适合大库：DOM 有上限，页面也不会被几百行撑成一条长走廊。
+ * 10 行在常见桌面/手机视口里都能让"下一页"留在首屏附近；找具体游戏用搜索。
  */
-const PAGE_SIZE = 200
+const PAGE_SIZE = 10
 
 export interface HomeProps {
   library: StoredRomMeta[]
@@ -59,6 +60,7 @@ export function Home(props: HomeProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const folderInputRef = useRef<HTMLInputElement | null>(null)
   const importAbortRef = useRef<AbortController | null>(null)
+  const listRef = useRef<HTMLElement | null>(null)
   const hasLibrary = props.library.length > 0
 
   /**
@@ -70,7 +72,7 @@ export function Home(props: HomeProps) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<RomFilter>('all')
   const [sort, setSort] = useState<RomSort>('recent')
-  const [limit, setLimit] = useState(PAGE_SIZE)
+  const [page, setPage] = useState(0)
   const [importing, setImporting] = useState<{ done: number; total: number; current: string } | null>(null)
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null)
   const deferredQuery = useDeferredValue(query)
@@ -85,8 +87,9 @@ export function Home(props: HomeProps) {
       }),
     [deferredQuery, filter, props.expectedSha1, props.library, sort],
   )
-  const visible = filtered.slice(0, limit)
-  const remaining = filtered.length - visible.length
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount - 1)
+  const visible = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE)
   const searching = deferredQuery.trim().length > 0 || filter !== 'all'
   const totalCount = props.library.length
   const matchedCount = filtered.length
@@ -110,6 +113,7 @@ export function Home(props: HomeProps) {
         controller.signal,
       )
       setImportSummary(summary)
+      setPage(0)
     } finally {
       importAbortRef.current = null
       setImporting(null)
@@ -137,6 +141,12 @@ export function Home(props: HomeProps) {
   const selectedMetas = props.library.filter((meta) => selected.has(meta.sha1))
 
   /** 第一次点击只进入确认态，第二次才真正删除；换一行会重置确认。 */
+  const goToPage = (next: number) => {
+    if (!Number.isInteger(next)) return
+    setPage(Math.max(0, Math.min(next, pageCount - 1)))
+    listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   const removeRow = (meta: StoredRomMeta) => {
     if (confirmingRow !== meta.sha1) {
       setConfirmingRow(meta.sha1)
@@ -274,7 +284,7 @@ export function Home(props: HomeProps) {
         </h1>
       </section>
 
-      <section className="rom-list" data-testid="rom-list">
+      <section className="rom-list" data-testid="rom-list" ref={listRef}>
         <div className="rom-list-head">
           <h2>游戏</h2>
           <span className="count" data-testid="rom-count">
@@ -306,7 +316,7 @@ export function Home(props: HomeProps) {
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value)
-                setLimit(PAGE_SIZE)
+                setPage(0)
                 setConfirmingDelete(false)
                 setConfirmingRow(null)
               }}
@@ -320,7 +330,7 @@ export function Home(props: HomeProps) {
                 value={sort}
                 onChange={(event) => {
                   setSort(event.target.value as RomSort)
-                  setLimit(PAGE_SIZE)
+                  setPage(0)
                   setConfirmingRow(null)
                 }}
                 aria-label="排序"
@@ -346,7 +356,7 @@ export function Home(props: HomeProps) {
                   aria-pressed={filter === value}
                   onClick={() => {
                     setFilter(value)
-                    setLimit(PAGE_SIZE)
+                    setPage(0)
                     setConfirmingRow(null)
                   }}
                   data-testid={`rom-filter-${value}`}
@@ -574,17 +584,50 @@ export function Home(props: HomeProps) {
           )}
         </ul>
 
-        {remaining > 0 && (
-          <div className="rom-more">
+        {pageCount > 1 && (
+          <nav className="rom-pagination" aria-label="ROM 列表分页" data-testid="rom-pagination">
             <button
               type="button"
               className="btn-quiet"
-              onClick={() => setLimit((current) => current + PAGE_SIZE)}
-              data-testid="rom-show-more"
+              disabled={currentPage === 0}
+              onClick={() => goToPage(currentPage - 1)}
+              data-testid="rom-prev-page"
             >
-              显示更多（还有 {remaining} 份）
+              上一页
             </button>
-          </div>
+            <span className="rom-page" data-testid="rom-page">
+              第 {currentPage + 1} / {pageCount} 页
+            </span>
+            <button
+              type="button"
+              className="btn-quiet"
+              disabled={currentPage >= pageCount - 1}
+              onClick={() => goToPage(currentPage + 1)}
+              data-testid="rom-next-page"
+            >
+              下一页
+            </button>
+            {/* 大合集可能有几百页；只靠"下一页"翻不动，给一个直接跳页的入口 */}
+            <label className="rom-page-jump">
+              跳至
+              <input
+                key={`${currentPage}-${pageCount}`}
+                type="number"
+                min={1}
+                max={pageCount}
+                defaultValue={currentPage + 1}
+                aria-label={`跳转到页码，共 ${pageCount} 页`}
+                data-testid="rom-page-input"
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return
+                  event.preventDefault()
+                  goToPage(Number(event.currentTarget.value) - 1)
+                }}
+                onBlur={(event) => goToPage(Number(event.currentTarget.value) - 1)}
+              />
+              页
+            </label>
+          </nav>
         )}
       </section>
 
