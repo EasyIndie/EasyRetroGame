@@ -375,7 +375,7 @@ export function App() {
         onRemoveMany={(metas) => {
           void libraryStore.removeMany(metas.map((meta) => meta.sha1))
         }}
-        onImport={(files, onProgress) => libraryStore.importFiles(files, onProgress)}
+        onImport={(files, onProgress, signal) => libraryStore.importFiles(files, onProgress, signal)}
         libraryTotals={libraryStore.totals}
         onOpenSettings={() => setSettingsOpen(true)}
       />

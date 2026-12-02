@@ -22,10 +22,11 @@ export interface RomLibrary {
   removeMany(sha1s: readonly string[]): Promise<void>
   /** 按指纹找条目（受邀方零点击进房用） */
   find(sha1: string): Promise<StoredRomMeta | null>
-  /** 批量导入（合集场景）：按指纹去重，返回分类汇总 */
+  /** 批量导入（合集场景）：按指纹去重，返回分类汇总；signal 可中途停止 */
   importFiles(
     files: readonly File[],
     onProgress?: (done: number, total: number, current: string) => void,
+    signal?: AbortSignal,
   ): Promise<ImportSummary>
   /** 库的条数与占用（元数据求和，不读字节） */
   totals: { count: number; bytes: number }
@@ -44,8 +45,13 @@ export function useRomLibrary(): RomLibrary {
 
   const refresh = useCallback(async () => {
     if (!store) return
-    setEntries(await store.list())
-    setTotals(await store.totals())
+    // 元数据里已经有 bytes（文件大小）字段，不必再为 totals 读一遍整张表
+    const next = await store.list()
+    setEntries(next)
+    setTotals({
+      count: next.length,
+      bytes: next.reduce((sum, entry) => sum + entry.bytes, 0),
+    })
   }, [store])
 
   useEffect(() => {
@@ -88,7 +94,11 @@ export function useRomLibrary(): RomLibrary {
   )
 
   const importFiles = useCallback(
-    async (files: readonly File[], onProgress?: (done: number, total: number, current: string) => void) => {
+    async (
+      files: readonly File[],
+      onProgress?: (done: number, total: number, current: string) => void,
+      signal?: AbortSignal,
+    ) => {
       const romFiles = pickRomFiles(files)
       const existing = store ? await store.list() : []
       const knownHashes = new Set(existing.map((meta) => meta.sha1))
@@ -100,12 +110,19 @@ export function useRomLibrary(): RomLibrary {
           knownNames,
           save: async (meta, data) => {
             if (!store) throw new Error('当前浏览器无法保存 ROM（隐私模式？）：这次导入不会被记住')
-            await store.put(meta, data)
+            // data 来自 file.arrayBuffer()，本批次内不会再被改写；省掉一次 256KB 级复制
+            await store.put(meta, data, { copyData: false })
             knownHashes.add(meta.sha1)
             knownNames.add(meta.name)
           },
         },
-        { ...(onProgress ? { onProgress } : {}) },
+        {
+          ...(onProgress ? { onProgress } : {}),
+          ...(signal ? { signal } : {}),
+          // 2000 份文件不必每份都 setState 一次，也不需要每个文件都 setTimeout 让出
+          yieldEvery: 8,
+          progressEvery: 8,
+        },
       )
       await refresh()
       return summary

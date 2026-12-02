@@ -32,6 +32,7 @@ export interface HomeProps {
   onImport(
     files: readonly File[],
     onProgress?: (done: number, total: number, current: string) => void,
+    signal?: AbortSignal,
   ): Promise<ImportSummary | null>
   /** 库的条数与占用（合集场景下用户最关心"我导了多少、占了多少"） */
   libraryTotals?: { count: number; bytes: number }
@@ -57,6 +58,7 @@ export function Home(props: HomeProps) {
   const [confirmingRow, setConfirmingRow] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const folderInputRef = useRef<HTMLInputElement | null>(null)
+  const importAbortRef = useRef<AbortController | null>(null)
   const hasLibrary = props.library.length > 0
 
   /**
@@ -98,13 +100,18 @@ export function Home(props: HomeProps) {
       return
     }
     setImportSummary(null)
+    const controller = new AbortController()
+    importAbortRef.current = controller
     setImporting({ done: 0, total: romFiles.length, current: '' })
     try {
-      const summary = await props.onImport(romFiles, (done, total, current) =>
-        setImporting({ done, total, current }),
+      const summary = await props.onImport(
+        romFiles,
+        (done, total, current) => setImporting({ done, total, current }),
+        controller.signal,
       )
       setImportSummary(summary)
     } finally {
+      importAbortRef.current = null
       setImporting(null)
     }
   }
@@ -357,15 +364,28 @@ export function Home(props: HomeProps) {
         )}
 
         {importing && (
-          <p className="hint" data-testid="import-progress">
-            正在导入 {importing.done}/{importing.total}
-            {importing.current ? ` · ${importing.current}` : ''}
-          </p>
+          <div className="hint import-progress" data-testid="import-progress">
+            <span>
+              正在导入 {importing.done}/{importing.total}
+              {importing.current ? ` · ${importing.current}` : ''}
+            </span>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => importAbortRef.current?.abort()}
+              data-testid="import-cancel"
+            >
+              停止导入
+            </button>
+          </div>
         )}
 
         {importSummary && (
           <div className="import-summary" data-testid="import-summary">
-            <strong>导入完成：{describeImport(importSummary)}</strong>
+            <strong>
+              {importSummary.aborted ? '导入已停止' : '导入完成'}：{describeImport(importSummary)}
+            </strong>
+            {importSummary.aborted && <span className="note">已处理的文件保留，剩余的没有读取。</span>}
             {importSummary.sameName.length > 0 && (
               <span className="note">
                 有 {importSummary.sameName.length} 个文件名重复但内容不同，已都保留。

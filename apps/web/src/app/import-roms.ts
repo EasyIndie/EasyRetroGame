@@ -18,7 +18,8 @@ export interface ImportedRom {
   name: string
   bytes: number
   header: RomHeader
-  data: Uint8Array
+  // 注意：不要在这里带 ROM 字节。批量导入 2000 份时，summary 会被 Home 一直放在
+  // state 里展示，带 data 等于把整个合集再复制进 JS 堆，导入完成后也不会释放。
 }
 
 export interface ImportSummary {
@@ -32,6 +33,8 @@ export interface ImportSummary {
   failed: Array<{ name: string; error: string }>
   /** 名字与库里已有条目相同、但指纹不同：保留，但要提醒用户可能下重了 */
   sameName: string[]
+  /** 用户中途停止（已处理完的文件仍然保留） */
+  aborted?: boolean
 }
 
 export interface ImportDeps {
@@ -48,6 +51,8 @@ export interface ImportOptions {
   signal?: AbortSignal
   /** 每处理多少个文件让出一次事件循环（默认 1：让进度条真的能动） */
   yieldEvery?: number
+  /** 每处理多少个文件回调一次进度（默认 1；大合集可调到 8~16，少做无意义的 React 渲染） */
+  progressEvery?: number
 }
 
 const emptySummary = (): ImportSummary => ({
@@ -75,10 +80,14 @@ export async function importRomFiles(
   const summary = emptySummary()
   const seen = new Set<string>()
   const total = files.length
+  const progressEvery = Math.max(1, options.progressEvery ?? 1)
 
   for (const [index, file] of files.entries()) {
-    if (options.signal?.aborted) break
-    options.onProgress?.(index, total, file.name)
+    if (options.signal?.aborted) {
+      summary.aborted = true
+      break
+    }
+    if (index % progressEvery === 0) options.onProgress?.(index, total, file.name)
 
     if (file.size > MAX_ROM_BYTES) {
       summary.unsupported.push({
@@ -157,7 +166,6 @@ export async function importRomFiles(
         name: file.name,
         bytes: bytes.byteLength,
         header: validation.header,
-        data: bytes,
       })
       if (sameName) summary.sameName.push(file.name)
     } catch (cause) {
@@ -170,7 +178,10 @@ export async function importRomFiles(
     if ((options.yieldEvery ?? 1) > 0 && index % (options.yieldEvery ?? 1) === 0) await yieldToUi()
   }
 
-  options.onProgress?.(total, total, '')
+  // 停止发生在最后一份文件的读取/写入过程中时，循环已结束，这里补上状态
+  if (options.signal?.aborted) summary.aborted = true
+  // 被停止时不要把进度条推到 total/total：那会让用户以为整批都处理完了
+  if (!summary.aborted) options.onProgress?.(total, total, '')
   return summary
 }
 

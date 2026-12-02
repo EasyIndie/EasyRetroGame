@@ -42,6 +42,8 @@ describe('批量导入', () => {
     expect(summary.added.map((item) => item.name)).toEqual(['a.nes', 'b.nes'])
     expect(summary.duplicates.map((item) => item.name)).toEqual(['a-copy.nes'])
     expect(saved).toHaveLength(2)
+    // 汇总只保留元数据：2000 份合集导入后，Home 的 state 不能继续背着整个库的字节
+    expect(summary.added[0]).not.toHaveProperty('data')
   })
 
   it('库里已有的指纹直接跳过（不重复占用空间）', async () => {
@@ -116,6 +118,28 @@ describe('批量导入', () => {
     expect(progress.at(-1)).toBe(2)
   })
 
+  it('大合集可以降低进度回调频率，但仍以 total 收尾', async () => {
+    const { deps: d } = deps()
+    const progress: number[] = []
+    await importRomFiles(
+      [
+        romFile('a.nes', plainRom),
+        romFile('b.nes', batteryRom),
+        romFile('c.nes', plainRom),
+        romFile('d.nes', new Uint8Array(0)),
+      ],
+      d,
+      {
+        onProgress: (done) => progress.push(done),
+        yieldEvery: 0,
+        progressEvery: 2,
+      },
+    )
+    expect(progress[0]).toBe(0)
+    expect(progress.at(-1)).toBe(4)
+    expect(progress.length).toBeLessThan(4)
+  })
+
   it('可取消：已处理的保留，剩下的不再读', async () => {
     const { deps: d, saved } = deps()
     const controller = new AbortController()
@@ -132,6 +156,7 @@ describe('批量导入', () => {
     )
     expect(saved.length).toBeLessThan(3)
     expect(summary.added.length).toBe(saved.length)
+    expect(summary.aborted).toBe(true)
   })
 })
 
