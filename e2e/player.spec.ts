@@ -463,12 +463,40 @@ test('@smoke 主题可在亮/暗之间切换并持久化，游戏画面始终保
 })
 
 /**
- * 删除是破坏性操作，现在收进「管理」模式的批量操作：
- *   - 内置游戏那一行没有勾选框（删不掉，也不该删）；
- *   - 单行不再挂「移除」按钮，避免和「立即游玩」并排误点；
+ * 单条删除：正常模式下每行末尾有一颗垃圾桶按钮，第一次点击进入确认态，
+ * 第二次才真正删除。这样既能单删，也不必为了删一份先进管理模式。
+ */
+test('@smoke 单条删除本机 ROM 需要二次确认', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await uploadRomAndStart(page)
+  await page.getByTestId('exit').click()
+
+  const list = page.getByTestId('rom-list')
+  await page.setInputFiles('[data-testid=rom-input]', SECOND_ROM)
+  await expect(page.getByTestId('rom-ready')).toBeVisible()
+  await page.getByTestId('ready-back').click()
+
+  const rows = list.locator('li[data-testid^="rom-"]')
+  await expect(rows).toHaveCount(2)
+  const first = rows.first()
+  const name = (await first.locator('.rom-info strong').innerText()).trim()
+  const remove = first.locator('[data-testid^="remove-"]')
+
+  await remove.click()
+  await expect(remove).toHaveText('确认删除')
+  await expect(rows).toHaveCount(2)
+
+  await remove.click()
+  await expect(list).not.toContainText(name)
+  await expect(rows).toHaveCount(1)
+})
+
+/**
+ * 管理模式的多选删除：
+ *   - 行里仍保留复选框作为状态指示，但**整行**都是热区；
  *   - 删除需要第二次点击确认（不弹窗）。
  */
-test('@smoke 管理模式可多选删除本机 ROM', async ({ page }) => {
+test('@smoke 管理模式可整行多选删除本机 ROM', async ({ page }) => {
   await page.goto('/?core=mock')
   await uploadRomAndStart(page)
   await expect(page.getByTestId('player')).toBeVisible()
@@ -482,14 +510,24 @@ test('@smoke 管理模式可多选删除本机 ROM', async ({ page }) => {
   await expect(page.getByTestId('rom-ready')).toBeVisible()
   await page.getByTestId('ready-back').click()
 
-  // 平时每行只有两颗按钮：立即游玩 / 邀请联机（不再有第三颗「移除」）
-  await expect(list.locator('li[data-testid^="rom-"]').first().locator('.rom-actions button')).toHaveCount(2)
+  // 正常模式：立即游玩 / 邀请联机 / 单条删除
+  await expect(list.locator('li[data-testid^="rom-"]').first().locator('.rom-actions button')).toHaveCount(3)
 
-  // 进入管理：只有「我的」行有勾选框
+  // 进入管理：每行有复选框，但点整行任意位置都能切换选中
   await page.getByTestId('manage-roms').click()
   await expect(page.getByTestId('select-bar')).toBeVisible()
   await expect(list.locator('.rom-check')).toHaveCount(2)
   await expect(page.getByTestId('selected-count')).toHaveText('已选 0 / 2')
+
+  const rows = list.locator('li[data-testid^="rom-"]')
+  await rows.first().click({ position: { x: 4, y: 4 } })
+  await expect(page.getByTestId('selected-count')).toHaveText('已选 1 / 2')
+  await expect(rows.first().locator('.rom-check')).toBeChecked()
+
+  // 再点一次同一行取消（热区也覆盖信息区，不只是复选框）
+  await rows.first().locator('.rom-info').click()
+  await expect(page.getByTestId('selected-count')).toHaveText('已选 0 / 2')
+  await expect(rows.first().locator('.rom-check')).not.toBeChecked()
 
   await page.getByTestId('select-all').click()
   await expect(page.getByTestId('selected-count')).toHaveText('已选 2 / 2')

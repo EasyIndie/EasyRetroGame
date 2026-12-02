@@ -5,7 +5,7 @@ import { type RomFilter, type RomSort, queryRoms, romStatus } from '../app/rom-q
 import { useDevMode } from '../dev/useDevMode.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
-import { IconFilePlus, IconLogo } from '../ui/icons.tsx'
+import { IconFilePlus, IconLogo, IconTrash } from '../ui/icons.tsx'
 
 /**
  * 列表一次渲染多少行。
@@ -42,8 +42,8 @@ export interface HomeProps {
  * 首页：只有一份游戏列表 + 一个拖拽区。
  *
  * 列表只有用户自己的 ROM（内置游戏已于 v0.2 下架），靠标签区分（可玩 / 不支持 / 邀请所需）。
- * 删除改成**管理模式的批量操作**：每行不再挂一个「移除」按钮 ——
- * 破坏性操作不该和「立即游玩」并排，且第三颗按钮会把按钮列撑得不齐。
+ * 删除有两条路径：正常模式每行末尾的图标按钮删单份（二次点击确认），
+ * 「管理」模式勾选多份后批量删除。管理时整行都是选择热区，不必瞄准小复选框。
  */
 export function Home(props: HomeProps) {
   const dev = useDevMode()
@@ -51,8 +51,10 @@ export function Home(props: HomeProps) {
   /** 管理模式：勾选行 → 批量删除 */
   const [managing, setManaging] = useState(false)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
-  /** 二次点击确认（不弹窗：不打断键盘操作，也不会遮住列表让人忘了选了什么） */
+  /** 批量删除的二次点击确认（不弹窗：不打断键盘操作，也不会遮住列表） */
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  /** 单条删除的二次点击确认：记录当前等待确认的指纹 */
+  const [confirmingRow, setConfirmingRow] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const folderInputRef = useRef<HTMLInputElement | null>(null)
   const hasLibrary = props.library.length > 0
@@ -111,10 +113,12 @@ export function Home(props: HomeProps) {
     setManaging(false)
     setSelected(new Set())
     setConfirmingDelete(false)
+    setConfirmingRow(null)
   }
 
   const toggleSelected = (sha1: string) => {
     setConfirmingDelete(false)
+    setConfirmingRow(null)
     setSelected((current) => {
       const next = new Set(current)
       if (next.has(sha1)) next.delete(sha1)
@@ -124,6 +128,16 @@ export function Home(props: HomeProps) {
   }
 
   const selectedMetas = props.library.filter((meta) => selected.has(meta.sha1))
+
+  /** 第一次点击只进入确认态，第二次才真正删除；换一行会重置确认。 */
+  const removeRow = (meta: StoredRomMeta) => {
+    if (confirmingRow !== meta.sha1) {
+      setConfirmingRow(meta.sha1)
+      return
+    }
+    setConfirmingRow(null)
+    props.onRemoveMany([meta])
+  }
 
   const dropzone = (
     <div
@@ -263,7 +277,14 @@ export function Home(props: HomeProps) {
             <button
               type="button"
               className={`btn-quiet manage-toggle${managing ? ' is-on' : ''}`}
-              onClick={() => (managing ? exitManaging() : setManaging(true))}
+              onClick={() => {
+                if (managing) {
+                  exitManaging()
+                  return
+                }
+                setConfirmingRow(null)
+                setManaging(true)
+              }}
               data-testid="manage-roms"
             >
               {managing ? '完成' : '管理'}
@@ -280,24 +301,28 @@ export function Home(props: HomeProps) {
                 setQuery(event.target.value)
                 setLimit(PAGE_SIZE)
                 setConfirmingDelete(false)
+                setConfirmingRow(null)
               }}
               placeholder="搜索：名称 / #指纹 / m23 / 可玩"
               aria-label="搜索本机 ROM"
               data-testid="rom-search-input"
             />
-            <select
-              value={sort}
-              onChange={(event) => {
-                setSort(event.target.value as RomSort)
-                setLimit(PAGE_SIZE)
-              }}
-              aria-label="排序"
-              data-testid="rom-sort"
-            >
-              <option value="recent">最近添加</option>
-              <option value="name">名称</option>
-              <option value="size">大小</option>
-            </select>
+            <span className="rom-sort">
+              <select
+                value={sort}
+                onChange={(event) => {
+                  setSort(event.target.value as RomSort)
+                  setLimit(PAGE_SIZE)
+                  setConfirmingRow(null)
+                }}
+                aria-label="排序"
+                data-testid="rom-sort"
+              >
+                <option value="recent">最近添加</option>
+                <option value="name">名称</option>
+                <option value="size">大小</option>
+              </select>
+            </span>
             <div className="rom-filters" role="group" aria-label="筛选">
               {(
                 [
@@ -314,6 +339,7 @@ export function Home(props: HomeProps) {
                   onClick={() => {
                     setFilter(value)
                     setLimit(PAGE_SIZE)
+                    setConfirmingRow(null)
                   }}
                   data-testid={`rom-filter-${value}`}
                 >
@@ -409,16 +435,38 @@ export function Home(props: HomeProps) {
           </div>
         )}
 
-        <ul>
+        <ul role={managing ? 'listbox' : undefined} aria-multiselectable={managing || undefined}>
           {visible.map((meta, index) => {
             const needed = meta.sha1 === props.expectedSha1
             const short = meta.sha1.slice(0, 8)
             const isSelected = selected.has(meta.sha1)
             return (
               <li
-                className={`rom-row${needed ? ' needed' : ''}${isSelected ? ' is-selected' : ''}`}
+                className={`rom-row${needed ? ' needed' : ''}${isSelected ? ' is-selected' : ''}${managing ? ' is-managing' : ''}`}
                 key={meta.sha1}
                 data-testid={`rom-${short}`}
+                role={managing ? 'option' : undefined}
+                aria-selected={managing ? isSelected : undefined}
+                tabIndex={managing ? 0 : undefined}
+                onClick={
+                  managing
+                    ? (event) => {
+                        // 复选框自己会触发 onChange；不要因为冒泡再切回来
+                        if ((event.target as HTMLElement).closest('input')) return
+                        toggleSelected(meta.sha1)
+                      }
+                    : undefined
+                }
+                onKeyDown={
+                  managing
+                    ? (event) => {
+                        if (event.target !== event.currentTarget) return
+                        if (event.key !== 'Enter' && event.key !== ' ') return
+                        event.preventDefault()
+                        toggleSelected(meta.sha1)
+                      }
+                    : undefined
+                }
               >
                 {managing && (
                   <input
@@ -455,7 +503,10 @@ export function Home(props: HomeProps) {
                       // 跑不了的直接禁用：点了再报错等于让用户白点一次
                       disabled={romStatus(meta) !== 'playable'}
                       title={meta.problem ?? undefined}
-                      onClick={() => props.onPlay(meta)}
+                      onClick={() => {
+                        setConfirmingRow(null)
+                        props.onPlay(meta)
+                      }}
                       data-testid={`play-${short}`}
                     >
                       立即游玩
@@ -465,11 +516,24 @@ export function Home(props: HomeProps) {
                       className="btn-ghost"
                       disabled={romStatus(meta) !== 'playable'}
                       title={meta.problem ?? undefined}
-                      onClick={() => props.onNetplay(meta)}
+                      onClick={() => {
+                        setConfirmingRow(null)
+                        props.onNetplay(meta)
+                      }}
                       // 第一条同时作为"用自己的 ROM 联机"的稳定入口（快捷流程依赖它）
                       data-testid={index === 0 ? 'landing-netplay' : `netplay-${short}`}
                     >
                       邀请联机
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-ghost rom-delete${confirmingRow === meta.sha1 ? ' is-confirming' : ''}`}
+                      title={confirmingRow === meta.sha1 ? '再点一次确认删除' : '删除这一份'}
+                      aria-label={confirmingRow === meta.sha1 ? `确认删除 ${meta.name}` : `删除 ${meta.name}`}
+                      onClick={() => removeRow(meta)}
+                      data-testid={`remove-${short}`}
+                    >
+                      {confirmingRow === meta.sha1 ? '确认删除' : <IconTrash size={15} />}
                     </button>
                   </span>
                 )}

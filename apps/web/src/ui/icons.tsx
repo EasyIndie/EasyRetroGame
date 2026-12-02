@@ -92,6 +92,18 @@ export function IconReset(props: IconProps) {
   )
 }
 
+/** 删除（垃圾桶） */
+export function IconTrash(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4.5 7h15" />
+      <path d="M9.5 7V5.5A1.5 1.5 0 0 1 11 4h2a1.5 1.5 0 0 1 1.5 1.5V7" />
+      <path d="M6.5 7l.8 12.1A2 2 0 0 0 9.3 21h5.4a2 2 0 0 0 2-1.9L17.5 7" />
+      <path d="M10 11v6M14 11v6" />
+    </svg>
+  )
+}
+
 /** 关闭 / 退出 */
 export function IconClose(props: IconProps) {
   return (
