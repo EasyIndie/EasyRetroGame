@@ -115,6 +115,34 @@ describe('netplay session · loopback', () => {
     sessionB.dispose()
   })
 
+  it('收到未来帧的 delay 后，双方协商的延迟在该帧生效', () => {
+    const { sessionA, sessionB } = createPair()
+    const frame = sessionA.engine.frame + 20
+    sessionA['transport'].send(JSON.stringify({ t: 'delay', v: 2, frame, inputDelay: 5 }))
+    for (let index = 0; index < 80; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    expect(sessionB.snapshot().inputDelay).toBe(5)
+    // A 没有收到自己的 delay，仍使用原值；真实房主会同时给自己挂 pendingDelay
+    expect(sessionA.snapshot().inputDelay).toBe(3)
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
+  it('过期或降低延迟的 delay 消息会被忽略', () => {
+    const { sessionA, sessionB } = createPair()
+    sessionA['transport'].send(JSON.stringify({ t: 'delay', v: 2, frame: 0, inputDelay: 2 }))
+    sessionA['transport'].send(JSON.stringify({ t: 'delay', v: 2, frame: 500, inputDelay: 2 }))
+    for (let index = 0; index < 20; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    expect(sessionB.snapshot().inputDelay).toBe(3)
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
   it('非法消息被忽略而不是崩溃', () => {
     const { sessionA, sessionB } = createPair()
     // 直接向 A 的传输层灌垃圾

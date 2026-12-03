@@ -44,6 +44,8 @@ export interface WebRtcTransportOptions {
 export interface WebRtcTransport extends Transport {
   readonly kind: typeof TRANSPORT_KIND
   readonly state: 'connecting' | 'connected' | 'disconnected' | 'failed'
+  /** DataChannel 发送缓冲积压（ROM 分块背压用） */
+  readonly bufferedAmount: number
   /** 建立连接（host 发起 offer，guest 等待） */
   connect(): Promise<void>
   /** 断开 */
@@ -298,6 +300,10 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
     onMessage(handler) {
       handlers.add(handler)
       return () => handlers.delete(handler)
+    },
+
+    get bufferedAmount() {
+      return channel?.bufferedAmount ?? 0
     },
 
     get diagnostics() {

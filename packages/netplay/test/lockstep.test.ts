@@ -245,6 +245,31 @@ describe('lockstep · 输入不可覆写（desync 防护）', () => {
     }
   })
 
+  it('运行中提高延迟会补齐额外未来帧，并拒绝降低延迟', () => {
+    const sent: Packet[] = []
+    const engine = new LockstepEngine({ localSlot: 0, players: 1, inputDelay: 2, send: (p) => sent.push(p) })
+    engine.sampleLocalInput(0b0001) // 采样帧 2
+    expect(engine.tryAdvance()?.frame).toBe(0)
+    engine.sampleLocalInput(0b0010) // 采样帧 3
+    const before = sent.length
+
+    expect(engine.applyInputDelay(4)).toBe(true)
+    expect(engine.inputDelay).toBe(4)
+    // 帧 4 是新增的窗口，必须随包发出去，否则对端永远缺这一帧
+    const extra = sent
+      .slice(before)
+      .flatMap((packet) => packet.samples)
+      .find(([frame]) => frame === 4)
+    expect(extra?.[1]).toBe(0b0010)
+    expect(engine.applyInputDelay(2)).toBe(false)
+
+    // 提高延迟后继续逐帧推进，不应出现"ownInputs 缺帧"的永久卡死
+    for (let index = 0; index < 30; index += 1) {
+      engine.sampleLocalInput(0)
+      expect(engine.tryAdvance()).not.toBeNull()
+    }
+  })
+
   it('等待对端期间不产生"补位分叉"：输入缺失时宁可等待', () => {
     const engine = new LockstepEngine({ localSlot: 0, players: 2, inputDelay: 2, send: () => {} })
     // 不给对端任何输入 → 应等待，而不是用 currentBits 补位推进

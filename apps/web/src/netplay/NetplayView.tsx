@@ -554,6 +554,7 @@ export function NetplayView(props: NetplayViewProps) {
         coreBuildId: props.coreBuildId,
         inputDelay: negotiatedDelay,
         initialRttMs: label.value === '中继' ? lobbyRttMs * 2 : 0,
+        ...(lobbyIsHost && !spectator ? { adjustInputDelay: true } : {}),
         ...(spectator ? { role: 'spectator' as const } : {}),
         /**
          * 房主把受邀方的输入转发给观众（星形拓扑的唯一代价）。

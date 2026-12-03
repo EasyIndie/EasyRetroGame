@@ -326,11 +326,43 @@ export class LockstepEngine {
   }
 
   /**
+   * 运行中提高输入延迟（只增不减）。
+   *
+   * 增加延迟意味着"同一帧的输入要更早排进去"：这里把 nextSampleFrame 到
+   * `nextFrame + newDelay` 之间缺的帧用当前输入一次性补齐并发出，避免下一 tick
+   * 出现"某帧永远没被采样"的缺口。降低延迟无法撤回已经发出的未来输入，故不支持。
+   *
+   * 调用方必须在双方约定的同一帧调用（NetplaySession 的 pendingDelay 负责）。
+   */
+  applyInputDelay(delay: number): boolean {
+    if (this.spectator) return false
+    const next = Math.max(MIN_INPUT_DELAY, Math.min(MAX_INPUT_DELAY, Math.round(delay)))
+    if (next <= this.inputDelay) return false
+
+    const target = this.nextFrame + next
+    const samples: Array<[number, number]> = []
+    while (this.nextSampleFrame < target) {
+      const frame = this.nextSampleFrame
+      this.ownInputs.set(frame, this.currentBits)
+      samples.push([frame, this.currentBits])
+      this.nextSampleFrame += 1
+    }
+
+    this.inputDelay = next
+    this.stats.inputDelay = next
+    this.stats.oneWayFrames = Math.ceil(next / 2)
+    if (samples.length > 0) {
+      this.sendFn({ frame: samples[samples.length - 1]![0], slot: this.localSlot, samples })
+    }
+    return true
+  }
+
+  /**
    * 运行时调整延迟。
    *
-   * ⚠️ MVP 禁用：改变延迟会改变"下一帧输入排到哪一帧"，两侧若不在同一帧切换，
+   * ⚠️ 不要直接调用：改变延迟会改变"下一帧输入排到哪一帧"，两侧若不在同一帧切换，
    * 就会出现"某帧没有输入/输入被改写"→ desync（真机实测过）。
-   * 需要自适应时，必须走"双方在同一帧号切换"的协调协议（v0.2）。
+   * 运行中自适应请走 `applyInputDelay` + NetplaySession 的同帧协调。
    */
   setInputDelay(delay: number): void {
     const clamped = Math.max(MIN_INPUT_DELAY, Math.min(MAX_INPUT_DELAY, Math.round(delay)))

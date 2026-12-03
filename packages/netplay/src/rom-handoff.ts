@@ -18,6 +18,9 @@ import type { Transport } from '@erg/protocol'
 /** 16KB/块：DataChannel 单条建议 ≤16KB，避免 SCTP 分片抖动；320KB 的 ROM ≈ 20 块 */
 export const ROM_CHUNK_BYTES = 16 * 1024
 
+/** 发送端最多允许 DataChannel 积压这么多字节，超过就等它排空（避免 4MB ROM 一次性塞满缓冲） */
+export const ROM_SEND_BUFFER_LIMIT = 256 * 1024
+
 /** 与 @erg/rom 的导入上限保持一致（4MB）；接收端不能相信对端声明的任意大小 */
 export const MAX_ROM_BYTES = 4 * 1024 * 1024
 
@@ -104,6 +107,14 @@ export function createRomSender(options: RomSenderOptions): RomHandoff {
   let started = false
   let disposed = false
 
+  const bufferedAmount = (): number =>
+    (transport as Transport & { readonly bufferedAmount?: number }).bufferedAmount ?? 0
+  const waitForDrain = async (): Promise<void> => {
+    while (!disposed && bufferedAmount() > ROM_SEND_BUFFER_LIMIT) {
+      await new Promise((resolve) => setTimeout(resolve, 16))
+    }
+  }
+
   const off = transport.onMessage((raw) => {
     if (disposed) return
     let message
@@ -131,6 +142,8 @@ export function createRomSender(options: RomSenderOptions): RomHandoff {
     // 每 8 块让出一次事件循环，让网络层有机会真正发送/触发 bufferedAmountLow。
     void (async () => {
       for (let index = 0; index < chunks; index += 1) {
+        if (disposed) return
+        await waitForDrain()
         if (disposed) return
         const slice = rom.bytes.subarray(index * ROM_CHUNK_BYTES, (index + 1) * ROM_CHUNK_BYTES)
         try {

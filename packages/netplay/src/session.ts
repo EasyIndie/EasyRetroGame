@@ -32,6 +32,11 @@ export interface NetplaySessionOptions {
   initialRttMs?: number
   /** 初始输入延迟（帧）；不传则用默认值 */
   inputDelay?: number
+  /**
+   * 是否允许运行中自适应提高输入延迟（只增不减）。
+   * 只应由房主开启；其它端通过 delay 消息跟随。
+   */
+  adjustInputDelay?: boolean
   /** 本地采样输入（返回当前按键位掩码）。观战者可以不传。 */
   readInput?(): number
   /**
@@ -89,8 +94,12 @@ export class NetplaySession {
   private lastPingAt = 0
   private readonly role: 'player' | 'spectator'
   private readonly mirrorInput?: NetplaySessionOptions['mirrorInput']
+  private readonly adjustInputDelay: boolean
   /** RTT 采样（取中位数抗抖动） */
   private readonly rttSamples: number[] = []
+  /** 双方约定在未来某个帧号同时提高延迟 */
+  private pendingDelay: { frame: number; inputDelay: number } | null = null
+  private lastDelayIncreaseAt = 0
 
   constructor(options: NetplaySessionOptions) {
     this.emulator = options.emulator
@@ -102,6 +111,7 @@ export class NetplaySession {
     this.readInput = options.readInput ?? (() => 0)
     this.role = options.role ?? 'player'
     this.mirrorInput = options.mirrorInput
+    this.adjustInputDelay = options.adjustInputDelay === true
     this.rttMs = options.initialRttMs ?? 0
 
     // 初始延迟：优先用调用方给的值（已按实测 RTT/传输方式算过），否则按保守值起步
@@ -191,9 +201,17 @@ export class NetplaySession {
         this.sendMessage({ t: 'pong', v: PROTOCOL_VERSION, id: message.id, at: message.at })
         return
       case 'delay':
-        // 只在"该帧还没有被任何一方采样/消费"时才接受切换；否则忽略（宁可不改，也不能分叉）
-        if (this.engine.canChangeDelayAt(message.frame)) {
-          this.engine.setInputDelay(message.inputDelay)
+        // 只接受"未来帧"上的提高延迟；已过期或降低延迟一律忽略（宁可不改，也不能分叉）
+        if (
+          Number.isInteger(message.frame) &&
+          message.frame > this.engine.frame &&
+          Number.isInteger(message.inputDelay) &&
+          message.inputDelay > this.engine.inputDelay
+        ) {
+          this.pendingDelay = {
+            frame: message.frame,
+            inputDelay: Math.min(MAX_INPUT_DELAY, message.inputDelay),
+          }
         }
         return
       case 'pause':
@@ -270,6 +288,7 @@ export class NetplaySession {
 
   pump(): boolean {
     if (this.disposed || this.paused) return false
+    this.applyPendingDelay()
 
     // 观战者不采样输入（引擎也忽略），但仍然要推进 —— 它要显示和玩家同一帧的画面
     if (this.role === 'player') this.engine.sampleLocalInput(this.readInput())
@@ -293,6 +312,36 @@ export class NetplaySession {
     return true
   }
 
+  private applyPendingDelay(): void {
+    const pending = this.pendingDelay
+    if (!pending || this.engine.frame < pending.frame) return
+    this.pendingDelay = null
+    this.engine.applyInputDelay(pending.inputDelay)
+  }
+
+  /**
+   * 房主自适应：只涨不降。
+   *
+   * 触发条件刻意保守：必须有足够的滑动窗口、明显卡顿、且 RTT 不是局域网级别。
+   * 延迟改动提前 120 帧（约 2 秒）广播，让对端在同一个未来帧切换。
+   */
+  private maybeIncreaseDelay(): void {
+    if (!this.adjustInputDelay || this.pendingDelay) return
+    if (this.engine.inputDelay >= MAX_INPUT_DELAY) return
+    if (this.recentTicks.length < 120) return
+    if (Date.now() - this.lastDelayIncreaseAt < 8000) return
+    if (this.rttMs < 30) return
+    const stalls = this.recentTicks.filter((simulated) => !simulated).length / this.recentTicks.length
+    if (stalls <= 0.15) return
+
+    const next = Math.min(MAX_INPUT_DELAY, this.engine.inputDelay + 1)
+    if (next <= this.engine.inputDelay) return
+    const frame = this.engine.frame + 120
+    this.lastDelayIncreaseAt = Date.now()
+    this.pendingDelay = { frame, inputDelay: next }
+    this.sendMessage({ t: 'delay', v: PROTOCOL_VERSION, frame, inputDelay: next })
+  }
+
   /**
    * 周期性：测 RTT + 按 RTT 调整输入延迟（仅房主决定，双方同帧生效）。
    *
@@ -306,10 +355,8 @@ export class NetplaySession {
       this.sendMessage({ t: 'ping', v: PROTOCOL_VERSION, id: 1, at: now })
     }
 
-    // 输入延迟在开局时确定，**中途不改**。
-    // 原因：改变延迟会改变"下一帧输入排到哪一帧"，两侧若不在同一帧切换就会 desync
-    // （真机实测第 1979 帧开始连续不同步，根因之一就是这个）。
-    // RTT 仍然实时测量并展示；自适应留到 v0.2 用"同帧号协调切换"实现。
+    // 运行中只做"提高延迟"的自适应：降低需要撤回已发出的输入，无法安全完成。
+    this.maybeIncreaseDelay()
   }
 
   private pushTick(simulated: boolean): void {
