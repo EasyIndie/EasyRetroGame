@@ -42,7 +42,7 @@ export async function hostRoom(page: Page): Promise<string> {
  *
  * 现在打开邀请链接就**直接进大厅**（不需要先过一屏选文件）：
  * 没有 ROM 时大厅里点准备会自动从房主那里接收；
- * 这条辅助函数用于"我要自己带文件"的用例 —— 在大厅里就地选文件。
+ * 这条辅助函数用于需要受邀方本机已持有测试 ROM 的用例。
  */
 export async function joinRoomWithFixtureRom(page: Page, url: string): Promise<void> {
   // 受邀方已经不再提供"自己选文件"入口：先在首页把测试 ROM 放进本机库，

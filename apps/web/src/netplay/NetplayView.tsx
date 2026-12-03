@@ -156,26 +156,13 @@ export function NetplayView(props: NetplayViewProps) {
    *   - 传输层（session 的 bye）：对局中数据通道先断的情况。
    */
   const [sessionByeAt, setSessionByeAt] = useState<number | null>(null)
+  /** 传输层明确收到 reason:left：这不是网络抖动，不能进入重连宽限 */
+  const [sessionPeerLeft, setSessionPeerLeft] = useState(false)
   const peerLostAt = lobby.peerLostAt ?? sessionByeAt
-  /** 宽限倒计时用的"现在"：每 500ms 走一格（只在掉线时才转） */
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (peerLostAt === null) return
-    const timer = setInterval(() => setNow(Date.now()), 500)
-    return () => clearInterval(timer)
-  }, [peerLostAt])
-
-  /** 掉线宽限：先暂停锁步（一方继续推进会 desync），再决定等回来还是结束 */
-  useEffect(() => {
-    const session = runtime.current.session
-    if (!session) return
-    session.setPaused(peerLostAt !== null)
-  }, [peerLostAt])
-
-  /** 宽限到期：真正结束对局，而不是只把状态文字改成「对局结束」 */
-  useEffect(() => {
-    if (peerLostAt === null || endedRef.current) return
-    if (now - peerLostAt < PEER_GRACE_MS) return
+  const peerLeft = lobby.peerLeft || sessionPeerLeft
+  /** 结束对局并释放所有运行时资源（离开与断线到期共用） */
+  const endMatch = useCallback((message: string): void => {
+    if (endedRef.current) return
     endedRef.current = true
     const entry = runtime.current
     if (entry.raf) cancelAnimationFrame(entry.raf)
@@ -193,8 +180,36 @@ export function NetplayView(props: NetplayViewProps) {
     entry.audio = undefined
     entry.audioRing = undefined
     setLive(null)
-    setError('对方已断开 · 对局结束（返回大厅后可以重开）')
-  }, [now, peerLostAt])
+    setError(message)
+  }, [])
+
+  /** 宽限倒计时用的"现在"：每 500ms 走一格（只在掉线时才转） */
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (peerLostAt === null || peerLeft) return
+    const timer = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(timer)
+  }, [peerLeft, peerLostAt])
+
+  /** 掉线/主动离开都先暂停锁步（一方继续推进会 desync） */
+  useEffect(() => {
+    const session = runtime.current.session
+    if (!session) return
+    session.setPaused(peerLeft || peerLostAt !== null)
+  }, [peerLeft, peerLostAt])
+
+  /** 主动离开没有“等 10 秒重连”的意义：立即结束并给出不同文案 */
+  useEffect(() => {
+    if (!peerLeft) return
+    endMatch('对方已离开对局 · 本局结束')
+  }, [endMatch, peerLeft])
+
+  /** 宽限到期：真正结束对局，而不是只把状态文字改成「对局结束」 */
+  useEffect(() => {
+    if (peerLeft || peerLostAt === null) return
+    if (now - peerLostAt < PEER_GRACE_MS) return
+    endMatch('对方已断开 · 对局结束（返回大厅后可以重开）')
+  }, [endMatch, now, peerLeft, peerLostAt])
   /**
    * ROM 传输进度（自动进行，不需要用户操作）。
    *
@@ -582,8 +597,9 @@ export function NetplayView(props: NetplayViewProps) {
         },
         onDesync: ({ frame }) => setError(`第 ${frame} 帧检测到不同步。请确认双方 ROM 与内核完全一致。`),
         onRemoteBye: (reason) => {
-          // 主动离开不需要宽限；意外断开先等 10 秒（网络抖动/切后台很常见）。
-          setSessionByeAt((previous) => previous ?? (reason === 'left' ? 0 : Date.now()))
+          // 主动离开是“人走了”，不是网络抖动：立即结束，不进入重连宽限。
+          if (reason === 'left') setSessionPeerLeft(true)
+          else setSessionByeAt((previous) => previous ?? Date.now())
         },
       })
 
@@ -765,13 +781,15 @@ export function NetplayView(props: NetplayViewProps) {
   const graceLeftMs = peerLostAt === null ? 0 : Math.max(0, PEER_GRACE_MS - (now - peerLostAt))
   const graceExpired = peerLostAt !== null && graceLeftMs === 0
 
-  const sessionText = graceExpired
-    ? '对方已断开 · 对局结束'
-    : peerLostAt !== null
-      ? `对方断线了 · 等待重连 ${Math.ceil(graceLeftMs / 1000)}s`
-      : live
-        ? describeSession({ ...live, resends: 0, hashesSent: 0, hashesReceived: 0 })
-        : '正在连接…'
+  const sessionText = peerLeft
+    ? '对方已离开对局 · 本局结束'
+    : graceExpired
+      ? '对方已断开 · 对局结束'
+      : peerLostAt !== null
+        ? `对方断线了 · 等待重连 ${Math.ceil(graceLeftMs / 1000)}s`
+        : live
+          ? describeSession({ ...live, resends: 0, hashesSent: 0, hashesReceived: 0 })
+          : '正在连接…'
   // 观众要明确知道自己看到的是"别人在打"：混进一句"同步正常"会让人以为是自己在打
   const statusText = props.spectator ? `观战中 · ${sessionText}` : sessionText
 
@@ -874,7 +892,7 @@ export function NetplayView(props: NetplayViewProps) {
       {error && (
         <p className="alert stage-note" data-testid="netplay-error">
           {error}
-          {!runtime.current.session && (
+          {!runtime.current.session && !peerLeft && (
             <button
               type="button"
               className="btn-quiet"

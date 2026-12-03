@@ -80,6 +80,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     message: undefined,
     start: undefined,
     peerLostAt: null,
+    peerLeft: false,
     target: undefined,
     roles: {},
     isSpectator: options.spectator === true,

@@ -71,9 +71,10 @@ test('@smoke ROM 直传：点准备就自动传过去，受邀方不用准备文
   // 没有加入页：打开链接就在大厅里，点准备才会自动接收 ROM
   await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
 
-  // 大厅里就说清楚：需要哪份（名字 + 指纹）以及"点准备会自动接收"
-  await expect(guest.getByTestId('handoff-need')).toContainText('3679ae30')
-  await expect(guest.getByTestId('lobby-handoff')).toContainText('自动从房主那里接收')
+  // 大厅里只说一次：需要哪份（由上方游戏行显示）以及"点准备会自动接收"
+  await expect(guest.getByTestId('lobby-game-name')).toContainText('minimal-nrom')
+  await expect(guest.getByTestId('lobby-game-match')).toHaveText('将由房主发送')
+  await expect(guest.getByTestId('lobby-handoff')).toContainText('自动从房主接收')
 
   // 按钮只表达"准备"；按钮上方的 lobby-handoff 说明点击准备会自动接收，点击即同意传输
   await expect(host.getByTestId('lobby-ready')).toHaveText('准备开始')

@@ -330,7 +330,7 @@ export function Lobby({
             <strong data-testid="lobby-game-name">{targetName}</strong>
             {target && (
               <em className={localMatches ? 'rom-tag mine' : 'rom-tag go'} data-testid="lobby-game-match">
-                {localMatches ? '与你本机一致' : '需要换成同一份 ROM'}
+                {localMatches ? '与你本机一致' : '将由房主发送'}
               </em>
             )}
           </div>
@@ -368,16 +368,6 @@ export function Lobby({
           </div>
         )}
 
-        {!localMatches && (
-          <div className="lobby-mismatch" data-testid="lobby-mismatch">
-            <p className="warn">
-              {romSha1
-                ? `房间要的是《${targetName}》，你本机正在跑的不是这一份。点「准备开始」后会改用房主发来的那份。`
-                : `这局要玩《${targetName}》，你本机还没有这份 ROM。点「准备开始」后会自动接收。`}
-            </p>
-          </div>
-        )}
-
         {/*
           ROM 自动传输（ADR 0003 第五次决议）：
           不再需要用户点"发送/接收" —— 双方点准备后，服务端下发 start，两端同时建链并自动传输。
@@ -387,14 +377,11 @@ export function Lobby({
           <section className="lobby-mismatch" data-testid="lobby-handoff">
             <p className="note">
               {lobby.isHost
-                ? '对方本机还没有这份 ROM：点「准备开始」时会自动发给他（两机直传，不经服务器）。'
-                : '本机还没有这份 ROM：点「准备开始」时会自动从房主那里接收（两机直传，不经服务器）。'}
+                ? '对方本机还没有这份游戏：双方准备后会自动发给他（两机直传，不经服务器）。'
+                : romSha1
+                  ? '本机当前不是这份游戏：点「准备开始」后会自动换成房主发来的版本（两机直传，不经服务器）。'
+                  : '本机还没有这份游戏：点「准备开始」后会自动从房主接收（两机直传，不经服务器）。'}
             </p>
-            {!lobby.isHost && target && (
-              <p className="note" data-testid="handoff-need">
-                需要的是《{targetName}》· 指纹 <span className="mono">{target.romSha1.slice(0, 12)}…</span>
-              </p>
-            )}
             {transfer.phase !== 'idle' && (
               <p className="hint" data-testid="transfer-progress">
                 {transfer.phase === 'sending' ? '正在发送 ROM' : '正在接收 ROM'} {transfer.done}/

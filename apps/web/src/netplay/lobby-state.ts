@@ -48,6 +48,13 @@ export interface LobbyState {
    * 立刻踢人会让"我们网络抖了一下"变成"这产品联机不稳"。宽限期内对端回来就继续。
    */
   peerLostAt: number | null
+  /**
+   * 对端是否**主动离开**（不是网络抖动）。
+   *
+   * 对局中一旦主动离开就没有“等 10 秒重连”的意义；UI 必须直接结束并明确告知，
+   * 不能和网络断线共用同一套宽限文案。
+   */
+  peerLeft: boolean
 }
 
 /** 掉线宽限：超过这个时间才算真的断了 */
@@ -116,8 +123,9 @@ export function applyRoom(previous: LobbyState, room: RoomMessage, invite: Invit
     isSpectator: (room.roles?.[room.you] ?? 'player') === 'spectator',
     // 受邀方若本机已有同一份 ROM，可直接进大厅
     inviteUrl: inviteLink(room.room, inviteRom, target?.romName ?? invite.romName),
-    // 房间里重新出现两个人 → 掉线状态清零（对方回来了）
+    // 房间里重新出现两个人 → 掉线/离开状态清零（对方回来了）
     peerLostAt: room.peers.length >= 2 ? null : previous.peerLostAt,
+    peerLeft: room.peers.length >= 2 ? false : previous.peerLeft,
   }
 }
 
@@ -139,6 +147,7 @@ export function applyBye(
     peers,
     // 主动离开（"离开房间"）不是故障，按正常结束处理；异常断开才走宽限
     peerLostAt: reason === 'left' ? null : (previous.peerLostAt ?? now),
+    peerLeft: reason === 'left' ? true : previous.peerLeft,
     message: reason === 'left' ? '对方已离开房间' : undefined,
   }
 }
@@ -182,6 +191,7 @@ export function resetForLeave(previous: LobbyState): LobbyState {
     start: undefined,
     message: undefined,
     peerLostAt: null,
+    peerLeft: false,
     roles: {},
     isSpectator: false,
   }

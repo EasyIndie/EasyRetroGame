@@ -8,8 +8,7 @@ const USER_ROM = resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes
  * 受邀方体验：打开邀请链接**从来不需要先选文件**。
  *
  * 本机已有匹配 ROM → 零点击进大厅；
- * 本机没有 → 也直接进大厅，点准备时自动从房主那里接收（详见 rom-handoff.spec.ts）；
- * 想自己带文件 → 在大厅里就地选，指纹不符会立刻说明。
+ * 本机没有 → 也直接进大厅，点准备时自动从房主那里接收（详见 rom-handoff.spec.ts）。
  */
 test.describe('邀请链接 · ROM 解析', () => {
   test('本机已有同一份 ROM 时，打开邀请链接零点击进大厅', async ({ context }) => {
@@ -90,4 +89,8 @@ test('@smoke 从邀请链接进房打完一局后，离开对局回到首页（�
   await expect(guest.getByTestId('home')).toBeVisible({ timeout: 10000 })
   // 不能再冒出来"自己玩 / 和朋友玩"的选择页
   await expect(guest.getByTestId('rom-ready')).toHaveCount(0)
+
+  // 房主必须看到"对方主动离开"，而不是进入断线重连宽限
+  await expect(host.getByTestId('netplay-sync')).toContainText('对方已离开对局', { timeout: 10000 })
+  await expect(host.getByTestId('netplay-retry')).toHaveCount(0)
 })

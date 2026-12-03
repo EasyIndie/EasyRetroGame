@@ -180,6 +180,7 @@ describe('离开 / 拒绝 / 对端离开', () => {
     expect(left.ready).toEqual({})
     expect(left.selfReady).toBe(false)
     expect(left.start).toBeUndefined()
+    expect(left.peerLeft).toBe(false)
   })
 
   it('被拒绝时进入 error 且带上 code', () => {
@@ -194,6 +195,7 @@ describe('离开 / 拒绝 / 对端离开', () => {
     expect(after.peers.map((item) => item.peerId)).toEqual(['p1'])
     expect(after.message).toBe('对方已离开房间')
     expect(after.peerLostAt).toBeNull()
+    expect(after.peerLeft).toBe(true)
   })
 
   it('异常断开：不立刻报错，而是进入 10 秒宽限（记时间戳）', () => {
@@ -201,6 +203,7 @@ describe('离开 / 拒绝 / 对端离开', () => {
     const dropped = applyBye(inRoom, 'p2', 'network', 1_000)
     expect(dropped.message).toBeUndefined()
     expect(dropped.peerLostAt).toBe(1_000)
+    expect(dropped.peerLeft).toBe(false)
   })
 
   it('宽限期内对方回来：房间快照把掉线标记清掉', () => {
@@ -208,6 +211,7 @@ describe('离开 / 拒绝 / 对端离开', () => {
     const dropped = applyBye(inRoom, 'p2', 'network', 1_000)
     const back = applyRoom(dropped, room({ peers: [peer('p1'), peer('p2')] }), invite)
     expect(back.peerLostAt).toBeNull()
+    expect(back.peerLeft).toBe(false)
   })
 
   it('宽限期常量是 10 秒（产品承诺，不是随手写的数）', () => {
