@@ -106,3 +106,34 @@ test('@smoke 房主在大厅里换游戏：受邀方跟着换，双方重新准�
   await expect(host.getByTestId('netplay-view')).toBeVisible({ timeout: 15000 })
   await expect(guest.getByTestId('netplay-view')).toBeVisible({ timeout: 15000 })
 })
+
+test('@smoke 离开房间后可以直接回到刚才的房间', async ({ browser }) => {
+  const context = await browser.newContext()
+  const host = await context.newPage()
+  await host.goto('/?core=mock&transport=broadcast')
+  await host.setInputFiles(
+    '[data-testid=rom-input]',
+    resolve(import.meta.dirname, '../fixtures/open/minimal-nrom.nes'),
+  )
+  await host.getByTestId('ready-netplay').click()
+  await host.getByTestId('lobby-create').click()
+  const invite = await host.getByTestId('lobby-invite').inputValue()
+  const code = (await host.getByTestId('lobby').locator('.count').innerText()).trim()
+
+  const guest = await context.newPage()
+  await guest.goto(`${invite}&core=mock&transport=broadcast`)
+  await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 15000 })
+
+  // 受邀方离开：房间仍由房主保留，回到 idle 后能看到原房间码和一键返回入口
+  await guest.getByTestId('lobby-leave').click()
+  await expect(guest.getByTestId('lobby-rejoin')).toContainText(code)
+  await guest.getByTestId('lobby-rejoin-button').click()
+  await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 15000 })
+  await expect(guest.getByTestId('lobby-invite')).toHaveValue(new RegExp(`room=${code}`))
+
+  // 房主端重新看到第二个玩家
+  await expect(host.getByTestId('lobby')).toContainText('玩家', { timeout: 15000 })
+  await expect(host.getByTestId('lobby-peer-missing')).toHaveCount(0)
+
+  await context.close()
+})

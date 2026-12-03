@@ -180,6 +180,24 @@ export function Lobby({
           </div>
           {romName && <p className="lobby-rom">游戏：{romName}</p>}
 
+          {/* 离开房间后保留 roomCode：给一个直接回去的入口，不用重新记/输码。 */}
+          {lobby.roomCode && isValidRoomCode(lobby.roomCode) && (
+            <section className="choice-block rejoin-block" data-testid="lobby-rejoin">
+              <h3>回到刚才的房间</h3>
+              <p className="note">
+                房间 <span className="mono">{lobby.roomCode}</span> 还没有结束，可以直接回去。
+              </p>
+              <button
+                type="button"
+                className="btn-play"
+                onClick={() => lobby.joinRoom(lobby.roomCode)}
+                data-testid="lobby-rejoin-button"
+              >
+                回到房间
+              </button>
+            </section>
+          )}
+
           {/* 两件事必须分开放：之前"创建房间"和"输入码 + 加入"在同一行，
               新用户会以为要先输一个码再点"创建房间"。 */}
           <section className="choice-block" data-testid="choice-create">

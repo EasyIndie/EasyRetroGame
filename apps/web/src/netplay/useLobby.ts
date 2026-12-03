@@ -86,6 +86,8 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   })
 
   const clientRef = useRef<ReturnType<typeof createSignalingClient> | null>(null)
+  /** 只有用户主动 leave 才阻止邀请链接 effect 再次自动加入；StrictMode 的清理不算 */
+  const explicitlyLeft = useRef(false)
   interface SignalHandler {
     /** 只接某个 peer 的信令；undefined 表示接收全部 */
     peerId?: string
@@ -150,6 +152,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   )
 
   const createRoom = useCallback(() => {
+    explicitlyLeft.current = false
     const client = ensureClient()
     const code = generateRoomCode()
     setState((previous) => beginJoin(previous, code, true, inviteFor(code)))
@@ -158,6 +161,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
 
   const joinRoom = useCallback(
     (code: string) => {
+      explicitlyLeft.current = false
       const client = ensureClient()
       setState((previous) => beginJoin(previous, code, false, inviteFor(code)))
       client.join({
@@ -202,6 +206,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   }, [options.romName, options.romSha1, state.peerId, state.roomCode, state.start])
 
   const leave = useCallback(() => {
+    explicitlyLeft.current = true
     clientRef.current?.leave()
     clientRef.current = null
     pendingSignals.current.clear()
@@ -255,6 +260,7 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     const code = options.initialRoom
     // 对局开始后 ROM 身份变化会重建 joinRoom；此时重新 hello 只会收到“对局已开始”的拒绝
     if (!code || code.length !== 6 || state.start) return
+    if (explicitlyLeft.current) return
     joinRoom(code)
   }, [joinRoom, options.initialRoom, state.start])
 
