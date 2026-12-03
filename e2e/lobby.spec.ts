@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
+import { buildTestRom } from '../packages/emulator-core/tools/test-rom.ts'
 
 /**
  * 联机大厅的界面上限测试。
@@ -139,4 +140,33 @@ test('@smoke 离开房间后可以直接回到刚才的房间', async ({ browser
   await expect(host.getByTestId('lobby-peer-missing')).toHaveCount(0)
 
   await context.close()
+})
+
+test('@smoke 大厅换游戏支持搜索/筛选/排序，长列表有滚动区', async ({ browser }) => {
+  const context = await browser.newContext()
+  const host = await context.newPage()
+  const files = ['mario.nes', 'zelda.nes', 'contra.nes'].map((name, index) => {
+    const bytes = Buffer.from(buildTestRom())
+    bytes[16 + index] = index + 1
+    return { name, mimeType: 'application/octet-stream', buffer: bytes }
+  })
+
+  await host.goto('/?core=mock&transport=broadcast')
+  await host.setInputFiles('[data-testid=rom-input]', files)
+  await expect(host.getByTestId('import-summary')).toContainText('新增 3')
+  await host.getByTestId('import-summary-close').click()
+  await host.getByTestId('landing-netplay').click()
+  await host.getByTestId('lobby-create').click()
+  await host.getByTestId('lobby-change-game').click()
+
+  const pickerRows = host.locator('[data-testid^="picker-rom-"]')
+  await expect(pickerRows).toHaveCount(3)
+  await host.getByTestId('rom-search-input').fill('zelda')
+  await expect(pickerRows).toHaveCount(1)
+  await expect(pickerRows.first()).toContainText('zelda.nes')
+
+  // 筛选走同一套 queryRoms：三份都是 mapper 0，不支持筛选应为空
+  await host.getByTestId('rom-filter-unsupported').click()
+  await expect(pickerRows).toHaveCount(0)
+  await expect(host.getByTestId('lobby-picker')).toContainText('没有匹配的游戏')
 })

@@ -1,10 +1,11 @@
 import { useDeferredValue, useMemo, useRef, useState } from 'react'
 import type { StoredRomMeta } from '@erg/rom'
-import { type ImportSummary, describeImport, formatBytes, pickRomFiles } from '../app/import-roms.ts'
+import { type ImportSummary, describeImport, pickRomFiles } from '../app/import-roms.ts'
 import { type RomFilter, type RomSort, queryRoms, romStatus } from '../app/rom-query.ts'
 import { useDevMode } from '../dev/useDevMode.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
+import { RomQueryBar } from '../ui/RomQueryBar.tsx'
 import { IconFilePlus, IconLogo, IconTrash } from '../ui/icons.tsx'
 
 /**
@@ -80,10 +81,12 @@ export function Home(props: HomeProps) {
    * 3000 条时不会因为每次按键都重排整张表而卡手。
    */
   const { query, filter, sort, page } = props.view
-  const setQuery = (value: string): void => props.onViewChange({ query: value, page: 0 })
-  const setFilter = (value: RomFilter): void => props.onViewChange({ filter: value, page: 0 })
-  const setSort = (value: RomSort): void => props.onViewChange({ sort: value, page: 0 })
   const setPage = (value: number): void => props.onViewChange({ page: value })
+  const changeQuery = (patch: { query?: string; filter?: RomFilter; sort?: RomSort }): void => {
+    props.onViewChange({ ...patch, page: 0 })
+    setConfirmingDelete(false)
+    setConfirmingRow(null)
+  }
   const [importing, setImporting] = useState<{ done: number; total: number; current: string } | null>(null)
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null)
   const deferredQuery = useDeferredValue(query)
@@ -331,67 +334,13 @@ export function Home(props: HomeProps) {
         </div>
 
         {hasLibrary && (
-          <div className="rom-search" data-testid="rom-search">
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value)
-                setPage(0)
-                setConfirmingDelete(false)
-                setConfirmingRow(null)
-              }}
-              placeholder="搜索游戏名、Mapper 或指纹…"
-              title="支持游戏名；Mapper 可写 m23；指纹可写 #abc123"
-              aria-label="搜索本机 ROM"
-              data-testid="rom-search-input"
-            />
-            <span className="rom-sort">
-              <select
-                value={sort}
-                onChange={(event) => {
-                  setSort(event.target.value as RomSort)
-                  setPage(0)
-                  setConfirmingRow(null)
-                }}
-                aria-label="排序"
-                data-testid="rom-sort"
-              >
-                <option value="recent">最近添加</option>
-                <option value="name">名称</option>
-                <option value="size">大小</option>
-              </select>
-            </span>
-            <div className="rom-filters" role="group" aria-label="筛选">
-              {(
-                [
-                  ['all', '全部'],
-                  ['playable', '可玩'],
-                  ['unsupported', '不支持'],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={`chip-filter${filter === value ? ' is-on' : ''}`}
-                  aria-pressed={filter === value}
-                  onClick={() => {
-                    setFilter(value)
-                    setPage(0)
-                    setConfirmingRow(null)
-                  }}
-                  data-testid={`rom-filter-${value}`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {props.libraryTotals && (
-              <span className="rom-usage" data-testid="rom-usage">
-                {props.libraryTotals.count} 份 · {formatBytes(props.libraryTotals.bytes)}
-              </span>
-            )}
-          </div>
+          <RomQueryBar
+            query={query}
+            filter={filter}
+            sort={sort}
+            onChange={changeQuery}
+            {...(props.libraryTotals ? { usage: props.libraryTotals } : {})}
+          />
         )}
 
         {importing && (

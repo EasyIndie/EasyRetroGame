@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { isValidRoomCode, type RoomTarget } from '@erg/protocol'
 import type { StoredRomMeta } from '@erg/rom'
 import { PEER_GRACE_MS, isLocalOnlyUrl, spectateLink } from './lobby-state.ts'
 import { QrCode } from '../ui/QrCode.tsx'
+import { RomQueryBar } from '../ui/RomQueryBar.tsx'
+import { type RomFilter, type RomSort, queryRoms } from '../app/rom-query.ts'
 import type { LobbyState } from './useLobby.ts'
 import { DevBadge } from '../ui/DevBadge.tsx'
 
@@ -49,6 +51,14 @@ export function Lobby({
   const [copied, setCopied] = useState(false)
   const [codeInput, setCodeInput] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerQuery, setPickerQuery] = useState('')
+  const [pickerFilter, setPickerFilter] = useState<RomFilter>('all')
+  const [pickerSort, setPickerSort] = useState<RomSort>('recent')
+  const deferredPickerQuery = useDeferredValue(pickerQuery)
+  const pickerResults = useMemo(
+    () => queryRoms(library, { query: deferredPickerQuery, filter: pickerFilter, sort: pickerSort }),
+    [deferredPickerQuery, library, pickerFilter, pickerSort],
+  )
 
   /**
    * 房间目标游戏 vs 本机 ROM。
@@ -353,18 +363,36 @@ export function Lobby({
               换完双方都要重新点「准备开始」。对方没有这份文件时，可以直接把 ROM 发过去。
             </p>
             {library.length === 0 && <p className="note">你的 ROM 库还是空的，先回首页拖入一个 .nes。</p>}
-            {library.map((meta) => (
-              <button
-                key={meta.sha1}
-                type="button"
-                className="picker-row"
-                onClick={() => chooseTarget({ romSha1: meta.sha1, romName: meta.name })}
-                data-testid={`picker-rom-${meta.sha1.slice(0, 8)}`}
-              >
-                <strong>{meta.name}</strong>
-                <em className="rom-tag mine">我的</em>
-              </button>
-            ))}
+            {library.length > 0 && (
+              <>
+                <RomQueryBar
+                  query={pickerQuery}
+                  filter={pickerFilter}
+                  sort={pickerSort}
+                  onChange={(patch) => {
+                    if (patch.query !== undefined) setPickerQuery(patch.query)
+                    if (patch.filter !== undefined) setPickerFilter(patch.filter)
+                    if (patch.sort !== undefined) setPickerSort(patch.sort)
+                  }}
+                  ariaLabel="搜索可换的游戏"
+                />
+                <div className="lobby-picker-list">
+                  {pickerResults.length === 0 && <p className="note">没有匹配的游戏。</p>}
+                  {pickerResults.map((meta) => (
+                    <button
+                      key={meta.sha1}
+                      type="button"
+                      className="picker-row"
+                      onClick={() => chooseTarget({ romSha1: meta.sha1, romName: meta.name })}
+                      data-testid={`picker-rom-${meta.sha1.slice(0, 8)}`}
+                    >
+                      <strong>{meta.name}</strong>
+                      <em className="rom-tag mine">我的</em>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         )}
 

@@ -1203,6 +1203,14 @@ button.ghost:hover:not(:disabled) {
   border-radius: var(--r-sm);
 }
 
+.lobby-picker-list {
+  display: grid;
+  gap: 4px;
+  max-height: min(42vh, 360px);
+  overflow: auto;
+  padding-right: 2px;
+}
+
 .picker-row {
   display: flex;
   align-items: center;
