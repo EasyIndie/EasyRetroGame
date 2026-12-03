@@ -129,7 +129,10 @@ test('@smoke 离开房间后可以直接回到刚才的房间', async ({ browser
   await expect(guest.getByTestId('lobby-rejoin')).toContainText(code)
   await guest.getByTestId('lobby-rejoin-button').click()
   await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 15000 })
-  await expect(guest.getByTestId('lobby-invite')).toHaveValue(new RegExp(`room=${code}`))
+  await expect(guest.getByTestId('lobby')).toContainText(code)
+  // 受邀方不需要再邀请别人：邀请链接和二维码只属于房主
+  await expect(guest.getByTestId('lobby-invite')).toHaveCount(0)
+  await expect(guest.locator('.lobby-qr')).toHaveCount(0)
 
   // 房主端重新看到第二个玩家
   await expect(host.getByTestId('lobby')).toContainText('玩家', { timeout: 15000 })

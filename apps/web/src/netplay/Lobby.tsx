@@ -285,36 +285,44 @@ export function Lobby({
           <DevBadge />
         </div>
 
-        <div className="lobby-invite">
-          <input readOnly value={lobby.inviteUrl} aria-label="邀请链接" data-testid="lobby-invite" />
-          <button
-            type="button"
-            className="btn-play"
-            onClick={() => void copyInvite()}
-            data-testid="lobby-copy"
-          >
-            {copied ? '已复制' : '复制邀请链接'}
-          </button>
-        </div>
-
         {/*
-          二维码只在"看得到、扫得着"的设备上显示：手机自己扫自己的屏幕没有意义，
-          所以窄屏/触屏设备只留复制按钮（.lobby-qr 由 CSS 在宽屏显示）。
+          邀请只属于房主：受邀方已经在房间里，再显示链接/二维码只会让页面变长，
+          也容易让人误以为自己还要继续邀请别人。
         */}
-        <div className="lobby-qr">
-          <QrCode value={lobby.inviteUrl} label="邀请链接二维码（手机扫码加入）" size={150} />
-          <div className="lobby-qr-copy">
-            <strong>用手机扫这里</strong>
-            {isLocalOnlyUrl(lobby.inviteUrl) ? (
-              <span className="warn" data-testid="lobby-qr-local">
-                你现在用的是本机地址（localhost），手机扫了打不开。用局域网地址打开本页 （例如{' '}
-                <code>https://192.168.x.x:4173</code>）再生成二维码。
-              </span>
-            ) : (
-              <span className="note">扫码后进大厅；本机没有这份 ROM 时，点准备会自动从房主接收。</span>
-            )}
-          </div>
-        </div>
+        {lobby.isHost && !lobby.isSpectator && (
+          <>
+            <div className="lobby-invite">
+              <input readOnly value={lobby.inviteUrl} aria-label="邀请链接" data-testid="lobby-invite" />
+              <button
+                type="button"
+                className="btn-play"
+                onClick={() => void copyInvite()}
+                data-testid="lobby-copy"
+              >
+                {copied ? '已复制' : '复制邀请链接'}
+              </button>
+            </div>
+
+            {/*
+              二维码只在"看得到、扫得着"的设备上显示：手机自己扫自己的屏幕没有意义，
+              所以窄屏/触屏设备只留复制按钮（.lobby-qr 由 CSS 在宽屏显示）。
+            */}
+            <div className="lobby-qr">
+              <QrCode value={lobby.inviteUrl} label="邀请链接二维码（手机扫码加入）" size={150} />
+              <div className="lobby-qr-copy">
+                <strong>用手机扫这里</strong>
+                {isLocalOnlyUrl(lobby.inviteUrl) ? (
+                  <span className="warn" data-testid="lobby-qr-local">
+                    你现在用的是本机地址（localhost），手机扫了打不开。用局域网地址打开本页 （例如{' '}
+                    <code>https://192.168.x.x:4173</code>）再生成二维码。
+                  </span>
+                ) : (
+                  <span className="note">扫码后进大厅；本机没有这份 ROM 时，点准备会自动从房主接收。</span>
+                )}
+              </div>
+            </div>
+          </>
+        )}
 
         <section className="lobby-game" data-testid="lobby-game">
           <div className="lobby-game-main">
