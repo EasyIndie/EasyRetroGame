@@ -1669,15 +1669,20 @@ button:disabled,
 .dev-badge {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 8px;
+  justify-content: center;
+  flex: none;
+  height: 22px;
+  padding: 0 9px;
   border: 1px solid rgb(255 176 64 / 45%);
   border-radius: 999px;
   background: rgb(255 176 64 / 12%);
   color: #ffbd63;
+  font-family: var(--font-ui);
   font-size: 10.5px;
   font-weight: 700;
+  line-height: 1;
   letter-spacing: 0.06em;
+  white-space: nowrap;
 }
 
 /* ---------- 首页 ---------- */
@@ -3289,6 +3294,13 @@ button:disabled,
 
 .stage-sync > .dev-badge {
   margin-left: auto;
+  margin-right: 2px;
+  align-self: center;
+}
+
+/* 状态条用 ::before 画分隔点；徽标本身是独立控件，不要再插一个点 */
+.stage-sync > .dev-badge::before {
+  content: none;
 }
 
 /* ---------- 全屏 ---------- */
