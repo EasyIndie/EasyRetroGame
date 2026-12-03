@@ -86,7 +86,20 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   })
 
   const clientRef = useRef<ReturnType<typeof createSignalingClient> | null>(null)
-  const signalHandlers = useRef(new Set<(from: string, payload: SignalPayload) => void>())
+  interface SignalHandler {
+    /** 只接某个 peer 的信令；undefined 表示接收全部 */
+    peerId?: string
+    handler(from: string, payload: SignalPayload): void
+  }
+  const signalHandlers = useRef(new Set<SignalHandler>())
+  /**
+   * 建链前先到的信令。
+   *
+   * 房主发 offer 时，受邀方可能还没走到 `createWebRtcTransport`（正在加载/传输 ROM），
+   * 此时没有 handler，信令会被直接丢掉 —— 房主只能等 8 秒后降级中继。
+   * 这就是“同一局域网也永远 P2P 建链失败”的典型原因；先按 peer 缓存，挂上 handler 后回放。
+   */
+  const pendingSignals = useRef(new Map<string, SignalPayload[]>())
 
   const selfSummary = useMemo<PeerSummary>(
     () => ({
@@ -106,7 +119,18 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
       onRoom: (room: RoomMessage) => setState((previous) => applyRoom(previous, room, optionsRef.current)),
       onStart: (start) => setState((previous) => applyStart(previous, start)),
       onSignal: (from, payload) => {
-        for (const handler of signalHandlers.current) handler(from, payload)
+        let delivered = false
+        for (const entry of signalHandlers.current) {
+          if (entry.peerId !== undefined && entry.peerId !== from) continue
+          delivered = true
+          entry.handler(from, payload)
+        }
+        if (delivered) return
+        const queue = pendingSignals.current.get(from) ?? []
+        queue.push(payload)
+        // offer/answer/ICE 正常不超过十几条；上限只防异常对端刷爆内存
+        if (queue.length > 64) queue.shift()
+        pendingSignals.current.set(from, queue)
       },
       onRtt: (rtt) => setState((previous) => ({ ...previous, rttMs: blendRtt(previous.rttMs, rtt) })),
       onRelay: (from, payload) => {
@@ -180,13 +204,20 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
   const leave = useCallback(() => {
     clientRef.current?.leave()
     clientRef.current = null
+    pendingSignals.current.clear()
     setState((previous) => resetForLeave(previous))
   }, [])
 
   const onSignal = useCallback((handler: (from: string, payload: SignalPayload) => void) => {
-    signalHandlers.current.add(handler)
+    const entry: SignalHandler = { handler }
+    signalHandlers.current.add(entry)
+    // 通用订阅者要收全部积压；这里只在注册时回放一次，之后走实时分发。
+    for (const [from, payloads] of pendingSignals.current) {
+      for (const payload of payloads) handler(from, payload)
+    }
+    pendingSignals.current.clear()
     return () => {
-      signalHandlers.current.delete(handler)
+      signalHandlers.current.delete(entry)
     }
   }, [])
 
@@ -198,12 +229,19 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     (to: string) => ({
       send: (payload: SignalPayload) => clientRef.current?.sendSignal(to, payload),
       onSignal: (handler: (payload: SignalPayload) => void) => {
-        const wrapped = (from: string, payload: SignalPayload) => {
-          if (from === to) handler(payload)
+        const entry: SignalHandler = {
+          peerId: to,
+          handler: (_from, payload) => handler(payload),
         }
-        signalHandlers.current.add(wrapped)
+        signalHandlers.current.add(entry)
+        // 先注册再回放：传输层构造完成时，offer/ICE 可能已经在队列里
+        const queued = pendingSignals.current.get(to)
+        if (queued) {
+          pendingSignals.current.delete(to)
+          for (const payload of queued) handler(payload)
+        }
         return () => {
-          signalHandlers.current.delete(wrapped)
+          signalHandlers.current.delete(entry)
         }
       },
     }),
