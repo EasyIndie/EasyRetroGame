@@ -488,13 +488,7 @@ export function Lobby({
               onClick={() => lobby.setReady(!lobby.selfReady)}
               data-testid="lobby-ready"
             >
-              {lobby.selfReady
-                ? '取消准备'
-                : handoffNeeded && playerPeers.length >= 2
-                  ? lobby.isHost
-                    ? '准备并发送 ROM'
-                    : '准备并接收 ROM'
-                  : '准备开始'}
+              {lobby.selfReady ? '取消准备' : '准备开始'}
             </button>
           )}
           <button type="button" className="btn-quiet" onClick={lobby.leave} data-testid="lobby-leave">

@@ -79,9 +79,9 @@ test('@smoke ROM 直传：点准备就自动传过去，受邀方不用准备文
   await expect(guest.getByTestId('handoff-need')).toContainText('3679ae30')
   await expect(guest.getByTestId('lobby-handoff')).toContainText('自动从房主那里接收')
 
-  // 按钮文案就是"知情动作"：一次点击同时准备 + 授权传输，不再有额外的勾选步骤
-  await expect(host.getByTestId('lobby-ready')).toHaveText('准备并发送 ROM')
-  await expect(guest.getByTestId('lobby-ready')).toHaveText('准备并接收 ROM')
+  // 按钮只表达"准备"；按钮上方的 lobby-handoff 说明点击准备会自动接收，点击即同意传输
+  await expect(host.getByTestId('lobby-ready')).toHaveText('准备开始')
+  await expect(guest.getByTestId('lobby-ready')).toHaveText('准备开始')
 
   // 双方点准备 → 服务端下发 start → 两端同时建链 → **自动**传 ROM → 直接开局
   await host.getByTestId('lobby-ready').click()
@@ -154,8 +154,8 @@ test.describe('ROM 直传（真 P2P，需要信令）', () => {
     await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
 
     // 双方点准备 → 自动建链 + 自动传输（不再需要"发送/接收"两个手动按钮）
-    await expect(host.getByTestId('lobby-ready')).toHaveText('准备并发送 ROM', { timeout: 20000 })
-    await expect(guest.getByTestId('lobby-ready')).toHaveText('准备并接收 ROM', { timeout: 20000 })
+    await expect(host.getByTestId('lobby-ready')).toHaveText('准备开始', { timeout: 20000 })
+    await expect(guest.getByTestId('lobby-ready')).toHaveText('准备开始', { timeout: 20000 })
     await host.getByTestId('lobby-ready').click()
     await guest.getByTestId('lobby-ready').click()
     await expect(guest.getByTestId('netplay-view')).toBeVisible({ timeout: 40000 })
