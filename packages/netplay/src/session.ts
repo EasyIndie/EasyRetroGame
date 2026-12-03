@@ -139,6 +139,17 @@ export class NetplaySession {
     }
   }
 
+  /**
+   * 回放建链/ROM 传输期间先到的会话消息。
+   *
+   * 传输层在 connected 之后就会开始投递对端的输入包，但此时内核可能还在加载、
+   * `NetplaySession` 还没构造。没有这层缓存的话，先到的一方发出的预填输入会直接丢掉，
+   * 另一方随后会永久少那几帧输入（锁步不猜输入 → 卡在开局）。
+   */
+  receiveRaw(raw: string): void {
+    this.handleMessage(raw)
+  }
+
   private handleMessage(raw: string): void {
     if (this.disposed) return
     let message

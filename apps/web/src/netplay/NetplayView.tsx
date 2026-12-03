@@ -17,9 +17,16 @@ import {
   resolveInput,
   turboConfigFromHz,
 } from '@erg/input'
-import type { RoomTarget, Transport } from '@erg/protocol'
+import { type RoomTarget, type Transport, PROTOCOL_VERSION, decode, encode } from '@erg/protocol'
 import type { StoredRomMeta } from '@erg/rom'
-import { NetplaySession, describeSession, receiveRom, recommendInputDelay, sendRom } from '@erg/netplay'
+import {
+  MAX_INPUT_DELAY,
+  NetplaySession,
+  describeSession,
+  receiveRom,
+  recommendInputDelay,
+  sendRom,
+} from '@erg/netplay'
 import { createRelayTransport, createWebRtcTransport, parseIceServers } from '@erg/transport-webrtc'
 import { createBroadcastTransport } from '@erg/transport-broadcast'
 import { createFanoutTransport } from './fanout.ts'
@@ -71,6 +78,9 @@ interface LiveSession {
   rttMs: number
   fps: number
 }
+
+/** 建链/ROM 传输期间最多缓存多少条会话消息（约 20 秒的 60Hz 输入） */
+const MAX_EARLY_SESSION_MESSAGES = 1200
 
 /**
  * 联机流程：大厅（建房/加入）→ 双方就绪 → WebRTC 建链 → 锁步开打。
@@ -264,7 +274,13 @@ export function NetplayView(props: NetplayViewProps) {
     let emulator: Emulator | undefined
     let renderer: Renderer | undefined
     let player: AudioPlayer | undefined
+    let offPendingSessionMessages: (() => void) | undefined
+    let delayResendTimer: ReturnType<typeof setInterval> | undefined
     const cleanupPartial = (): void => {
+      offPendingSessionMessages?.()
+      offPendingSessionMessages = undefined
+      if (delayResendTimer) clearInterval(delayResendTimer)
+      delayResendTimer = undefined
       try {
         transport?.close()
       } catch {
@@ -371,6 +387,70 @@ export function NetplayView(props: NetplayViewProps) {
       label.value = kinds.includes('中继') ? '中继' : (kinds[0] ?? 'P2P')
       const link = transport
 
+      /**
+       * 会话层消息先缓存：从 transport connected 到 NetplaySession 构造之间，
+       * 还会经历 ROM 直传 + 内核加载；先到一方的预填输入如果没人接就会丢，
+       * 另一方永远缺那几帧（锁步不猜输入 → 开局卡死）。
+       * ROM 消息不缓存，交给下面的 handoff 自己处理。
+       */
+      const pendingSessionMessages: string[] = []
+      offPendingSessionMessages = link.onMessage((raw: string) => {
+        const type = /"t"\s*:\s*"([^"]+)"/.exec(raw)?.[1]
+        if (!type || type.startsWith('rom-')) return
+        pendingSessionMessages.push(raw)
+        if (pendingSessionMessages.length > MAX_EARLY_SESSION_MESSAGES) pendingSessionMessages.shift()
+      })
+
+      /**
+       * 开局输入延迟由房主统一决定并广播。
+       *
+       * 不能让两端各自按本地测到的 RTT 算：中继时两边到服务器的 RTT 可能不同，
+       * 各自算出不同 inputDelay 会让预填帧号错位（比卡顿更糟，直接不同步）。
+       * 房主的 delay 必须在 ROM 分块之前发出；DataChannel/relay 都是有序的，
+       * 所以受邀方在收完 ROM 时一定已经拿到它（收不到则退回服务端下发的默认值）。
+       */
+      const hostDelay =
+        lobbyIsHost && !lobbyIsSpectator
+          ? label.value === '中继'
+            ? Math.min(MAX_INPUT_DELAY, recommendInputDelay({ rttMs: Math.max(lobbyRttMs * 2, 60) }) + 1)
+            : lobbyStart.inputDelay
+          : undefined
+      if (hostDelay !== undefined) {
+        const sendDelay = (): void => {
+          try {
+            link.send(encode({ t: 'delay', v: PROTOCOL_VERSION, frame: 0, inputDelay: hostDelay }))
+          } catch {
+            // 通道已关闭：交给启动错误处理
+          }
+        }
+        // 对端可能还没挂上 transport listener；重发几次直到 session 构造完成
+        sendDelay()
+        delayResendTimer = setInterval(sendDelay, 250)
+      }
+      const peerDelayPromise =
+        hostDelay !== undefined
+          ? Promise.resolve<number | undefined>(hostDelay)
+          : new Promise<number | undefined>((resolve) => {
+              const timer = setTimeout(() => {
+                off()
+                resolve(undefined)
+              }, 500)
+              const off = link.onMessage((raw: string) => {
+                const type = /"t"\s*:\s*"([^"]+)"/.exec(raw)?.[1]
+                if (type !== 'delay') return
+                try {
+                  const message = decode(raw)
+                  if (message.t === 'delay' && Number.isInteger(message.inputDelay)) {
+                    clearTimeout(timer)
+                    off()
+                    resolve(Math.min(MAX_INPUT_DELAY, Math.max(2, message.inputDelay)))
+                  }
+                } catch {
+                  // 非法 delay 包忽略
+                }
+              })
+            })
+
       // 建链期间用户可能已经退出：不要继续加载内核/启动 rAF
       if (cancelledRef.current) {
         cleanupPartial()
@@ -393,6 +473,14 @@ export function NetplayView(props: NetplayViewProps) {
           peer.peerId !== lobbyPeerId && (lobbyRoles[peer.peerId] ?? 'player') === 'player' && !peer.romSha1,
       )
       const mustTransfer = !rom || (lobbyIsHost && !lobbyIsSpectator && peerLacksRom)
+      /** 4MB ROM 有 256 块，不必每块都触发一次 React 渲染；80ms 足够让进度看起来连续 */
+      let lastTransferReportAt = 0
+      const reportTransfer = (phase: 'sending' | 'receiving', done: number, total: number): void => {
+        const now = performance.now()
+        if (done < total && now - lastTransferReportAt < 80) return
+        lastTransferReportAt = now
+        setTransfer({ phase, done, total })
+      }
       if (mustTransfer) {
         /**
          * 真正的 G1 判断看**传输本身**，不是看最后一条链路的 label：
@@ -409,7 +497,7 @@ export function NetplayView(props: NetplayViewProps) {
           if (isSpectatorProp) throw new Error('观战需要本机已有同一份 ROM（直传只发给玩家）。')
           setTransfer({ phase: 'receiving', done: 0, total: 1 })
           rom = await receiveRom(link, {
-            onProgress: (done, total) => setTransfer({ phase: 'receiving', done, total }),
+            onProgress: (done, total) => reportTransfer('receiving', done, total),
           })
           if (cancelledRef.current) {
             cleanupPartial()
@@ -421,7 +509,7 @@ export function NetplayView(props: NetplayViewProps) {
           await sendRom(
             link,
             { name: rom.name, sha1: rom.sha1, bytes: rom.bytes },
-            { onProgress: (done, total) => setTransfer({ phase: 'sending', done, total }) },
+            { onProgress: (done, total) => reportTransfer('sending', done, total) },
           )
         }
         setTransfer({ phase: 'idle' })
@@ -455,15 +543,8 @@ export function NetplayView(props: NetplayViewProps) {
             enabled: () => !settingsOpenRef.current,
           })
 
-      // 中继模式比 P2P 多一跳：按 2×（客户端↔服务器 RTT）估算对端往返；
-      // 服务端下发的是保守默认值，这里用实测值覆盖，否则会持续卡帧（实测卡顿 84%）。
-      const relayRtt = lobbyRttMs * 2
-      // 中继比 P2P 多一跳，且服务端转发有调度抖动：在实测 RTT 之外再加 1 帧余量。
-      // 否则延迟会正好落在临界点上（实测 RTT 17ms → 2 帧，卡顿率 4% 且频繁显示"等待对方输入"）。
-      const initialDelay =
-        label.value === '中继'
-          ? Math.min(12, recommendInputDelay({ rttMs: Math.max(relayRtt, 60) }) + 1)
-          : lobbyStart.inputDelay
+      // 房主的决定就是双方共同的延迟；收不到 delay 时退回服务端下发的默认值。
+      const negotiatedDelay = (await peerDelayPromise) ?? lobbyStart.inputDelay
 
       const session = new NetplaySession({
         emulator,
@@ -471,10 +552,8 @@ export function NetplayView(props: NetplayViewProps) {
         localSlot: (lobbySlot ?? 0) as 0 | 1,
         players: lobbyStart.players,
         coreBuildId: props.coreBuildId,
-        inputDelay:
-          // 观众不参与协商：直接采用服务端下发的延迟，保证和玩家同一节奏
-          spectator ? lobbyStart.inputDelay : initialDelay,
-        initialRttMs: label.value === '中继' ? relayRtt : 0,
+        inputDelay: negotiatedDelay,
+        initialRttMs: label.value === '中继' ? lobbyRttMs * 2 : 0,
         ...(spectator ? { role: 'spectator' as const } : {}),
         /**
          * 房主把受邀方的输入转发给观众（星形拓扑的唯一代价）。
@@ -501,6 +580,22 @@ export function NetplayView(props: NetplayViewProps) {
           setSessionByeAt((previous) => previous ?? (reason === 'left' ? 0 : Date.now()))
         },
       })
+
+      // 先摘掉缓存 handler，再按到达顺序回放；构造 session 与回放之间没有 await，
+      // 因此不会出现“回放顺序和真实到达顺序不一致”。
+      offPendingSessionMessages?.()
+      offPendingSessionMessages = undefined
+      // 房主继续重发 delay 两秒：受邀方可能比我们晚挂上 listener。
+      // 重复的 delay 对已启动的 session 是无害的（初始延迟已经确定，会忽略）。
+      if (delayResendTimer) {
+        setTimeout(() => {
+          if (!delayResendTimer) return
+          clearInterval(delayResendTimer)
+          delayResendTimer = undefined
+        }, 2000)
+      }
+      for (const raw of pendingSessionMessages) session.receiveRaw(raw)
+      pendingSessionMessages.length = 0
 
       runtime.current = {
         emulator,
@@ -725,6 +820,27 @@ export function NetplayView(props: NetplayViewProps) {
         <div className="stage-fit">
           <canvas ref={canvasRef} className="stage-canvas" data-testid="netplay-canvas" />
         </div>
+        {starting && (
+          <div className="stage-overlay" data-testid="netplay-starting">
+            <h2>
+              {transfer.phase === 'sending'
+                ? '正在发送 ROM'
+                : transfer.phase === 'receiving'
+                  ? '正在接收 ROM'
+                  : '正在准备对局…'}
+            </h2>
+            {transfer.phase !== 'idle' && (
+              <p className="note" data-testid="netplay-transfer-progress">
+                已传输 {transfer.done} / {transfer.total} 块
+              </p>
+            )}
+            <p className="note">
+              {transfer.phase === 'idle'
+                ? '建立连接并加载内核，请稍候'
+                : 'ROM 只在本机与对端之间直传，不经过服务器'}
+            </p>
+          </div>
+        )}
       </div>
 
       {!props.spectator && (
@@ -758,7 +874,6 @@ export function NetplayView(props: NetplayViewProps) {
         </p>
       )}
 
-      {starting && <p className="hint stage-note">正在连接…</p>}
       {error && (
         <p className="alert stage-note" data-testid="netplay-error">
           {error}

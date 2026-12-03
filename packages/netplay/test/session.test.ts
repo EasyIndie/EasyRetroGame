@@ -126,6 +126,55 @@ describe('netplay session · loopback', () => {
   })
 })
 
+describe('netplay session · 启动窗口', () => {
+  it('session 构造前先到的输入可以回放，不会永久卡在开局', () => {
+    const pair = createLoopbackPair()
+    const emulatorA = createMockEmulator()
+    const emulatorB = createMockEmulator()
+    emulatorA.loadRom(ROM)
+    emulatorB.loadRom(ROM)
+
+    // 在 B 的 session 还没构造时，先截获 A 的预填输入（真实链路里这段窗口是
+    // P2P 建链后的 ROM 直传 + 内核加载，消息会直接到 transport，但没人接）。
+    const early: string[] = []
+    const offEarly = pair.b.onMessage((raw) => early.push(raw))
+    const sessionA = new NetplaySession({
+      emulator: emulatorA,
+      transport: pair.a,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 2,
+      hashInterval: 1000,
+      readInput: () => 0,
+    })
+    offEarly()
+    expect(early.length).toBeGreaterThan(0)
+
+    const sessionB = new NetplaySession({
+      emulator: emulatorB,
+      transport: pair.b,
+      localSlot: 1,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 2,
+      hashInterval: 1000,
+      readInput: () => 0,
+    })
+    // 模拟 NetplayView：构造后、开始 pump 前把缓存消息按顺序回放。
+    for (const raw of early) sessionB.receiveRaw(raw)
+
+    for (let index = 0; index < 120; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    expect(sessionA.engine.frame).toBeGreaterThan(60)
+    expect(sessionB.engine.frame).toBeGreaterThan(60)
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+})
+
 describe('netplay session · 单人模式', () => {
   it('单人不需要对端输入即可推进', () => {
     const emulator: Emulator = createMockEmulator()
