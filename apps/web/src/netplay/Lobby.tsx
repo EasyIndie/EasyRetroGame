@@ -28,8 +28,6 @@ export interface LobbyProps {
   library?: StoredRomMeta[]
   /** 房主换游戏 / 受邀方换成本地已有的一份：由上层负责真的把 ROM 换上 */
   onPickTarget?(target: RoomTarget): void
-  /** 本机没有房主要求的 ROM：让用户选文件 */
-  onPickFile?(file: File): void
   /** ROM 自动传输进度（点准备后自动进行） */
   transfer?: TransferState
   /** 就地提示（例如"你选的 ROM 和房间要的不一致"） */
@@ -45,7 +43,6 @@ export function Lobby({
   romSha1,
   library = [],
   onPickTarget,
-  onPickFile,
   transfer = { phase: 'idle' },
   notice,
 }: LobbyProps) {
@@ -75,8 +72,11 @@ export function Lobby({
    *   - 受邀方：本机没有这份（`!localMatches`）；
    *   - 房主：自己当然有，但**对端没有**（对端的 ROM 指纹为空）—— 房主也要能主动发。
    */
-  const otherLacksRom = playerPeers.some((peer) => peer.peerId !== lobby.peerId && !peer.romSha1)
-  const handoffNeeded = !localMatches || otherLacksRom
+  // 对端声明的指纹和房间目标不一致（含“还没有 ROM”）：房主需要在准备后直传
+  const otherNeedsRom =
+    target?.romSha1 !== undefined &&
+    playerPeers.some((peer) => peer.peerId !== lobby.peerId && peer.romSha1 !== target.romSha1)
+  const handoffNeeded = !localMatches || otherNeedsRom
 
   const chooseTarget = (next: RoomTarget): void => {
     setPickerOpen(false)
@@ -96,8 +96,8 @@ export function Lobby({
     }
   }
 
-  // 兼容性/房间错误时禁止准备（由 message 表达）
-  const blocked = Boolean(lobby.message)
+  // 兼容性/房间错误时禁止准备；但"双方 ROM 不一致"可以由房主直传解决，不能把人挡死
+  const blocked = Boolean(lobby.message) && !handoffNeeded
   const peerCount = playerPeers.length
   const spectateUrl = spectateLink(
     lobby.roomCode,
@@ -372,8 +372,8 @@ export function Lobby({
           <div className="lobby-mismatch" data-testid="lobby-mismatch">
             <p className="warn">
               {romSha1
-                ? `房间要的是《${targetName}》，你本机正在跑的不是这一份。换成同一份 ROM 才能开局。`
-                : `这局要玩《${targetName}》，你本机还没有这份 ROM。让房主发给你，或者自己选文件。`}
+                ? `房间要的是《${targetName}》，你本机正在跑的不是这一份。点「准备开始」后会改用房主发来的那份。`
+                : `这局要玩《${targetName}》，你本机还没有这份 ROM。点「准备开始」后会自动接收。`}
             </p>
           </div>
         )}
@@ -400,20 +400,6 @@ export function Lobby({
                 {transfer.phase === 'sending' ? '正在发送 ROM' : '正在接收 ROM'} {transfer.done}/
                 {transfer.total} 块
               </p>
-            )}
-            {onPickFile && !lobby.isHost && (
-              <label className="btn-ghost btn-file">
-                也可以自己选文件
-                <input
-                  type="file"
-                  accept=".nes,application/octet-stream"
-                  data-testid="lobby-rom-input"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0]
-                    if (file) onPickFile(file)
-                  }}
-                />
-              </label>
             )}
           </section>
         )}

@@ -1253,18 +1253,6 @@ button.ghost:hover:not(:disabled) {
   border-radius: var(--r-sm);
 }
 
-/* 用 label 包 file input：原生按钮样式不可控，视觉上要跟其它次要按钮一致 */
-.btn-file {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.btn-file input[type='file'] {
-  display: none;
-}
-
 .lobby-peers {
   display: grid;
   gap: 4px;

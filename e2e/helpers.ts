@@ -45,8 +45,17 @@ export async function hostRoom(page: Page): Promise<string> {
  * 这条辅助函数用于"我要自己带文件"的用例 —— 在大厅里就地选文件。
  */
 export async function joinRoomWithFixtureRom(page: Page, url: string): Promise<void> {
-  await page.goto(url)
+  // 受邀方已经不再提供"自己选文件"入口：先在首页把测试 ROM 放进本机库，
+  // 再打开邀请链接，让它走"本机已有同一份 → 直接进大厅"的真实路径。
+  await page.goto('/?core=mock')
+  await page.setInputFiles('[data-testid=rom-input]', FIXTURE_ROM)
+  await expect(page.getByTestId('rom-ready')).toBeVisible()
+  // 测试调用方有时只拼 room/transport，不带 rom；补上指纹让 App 从库中自动载入
+  const target = new URL(url, 'http://127.0.0.1:5173')
+  target.searchParams.set('rom', FIXTURE_SHA1)
+  await page.goto(`${target.pathname}${target.search}`)
   await expect(page.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
-  await page.setInputFiles('[data-testid=lobby-rom-input]', FIXTURE_ROM)
+  // 先把 pick 上报到服务端：否则房主可能仍把对端当成“没有 ROM”，在 relay 下误拒绝开局
+  await expect(page.getByTestId('lobby-game-match')).toContainText('一致', { timeout: 20000 })
   await expect(page.getByTestId('lobby-ready')).toBeEnabled({ timeout: 20000 })
 }

@@ -134,7 +134,6 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
     const context = await browser.newContext()
     const host = await context.newPage()
     const guest = await context.newPage()
-
     await host.goto('/?core=mock&transport=relay')
     // 内置双人游戏：「邀请联机」直接进大厅（不再有开发版"试玩"入口）
     const roomCode = await hostRoom(host)

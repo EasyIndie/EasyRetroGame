@@ -206,8 +206,8 @@ export function App() {
   /**
    * 联机大厅里"换游戏"：把本机运行的 ROM 换到房间要的那一份。
    *
-   * 只认本机 ROM 库里有同一份指纹；没有就返回 false —— 上层会让房主直传，
-   * 或者提示用户自己选文件。绝不在"悄悄留在旧 ROM 上"的情况下继续（开局瞬间必 desync）。
+   * 只认本机 ROM 库里有同一份指纹；没有就返回 false —— 上层会让房主直传。
+   * 绝不在"悄悄留在旧 ROM 上"的情况下继续（开局瞬间必 desync）。
    */
   const adoptTarget = useCallback(
     async (target: { romSha1: string; romName?: string }): Promise<boolean> => {
@@ -221,43 +221,6 @@ export function App() {
         }
       }
       return false
-    },
-    [libraryStore],
-  )
-
-  /**
-   * 大厅里用户自己选文件：校验指纹必须与房间要的一致。
-   *
-   * 返回 `null` = 成功；返回字符串 = 给用户看的原因（在大厅里就地显示，
-   * 因为此时页面已经是大厅，App 的全局 error 不会渲染出来）。
-   */
-  const adoptFile = useCallback(
-    async (file: File, expectedSha1: string): Promise<string | null> => {
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer())
-        const validation = validateRom(bytes)
-        if (!validation.supported || !validation.sizeMatches) {
-          const reason = validation.reason ?? 'ROM 校验失败'
-          setError(reason)
-          return reason
-        }
-        const sha1 = await computeRomSha1(bytes)
-        if (sha1 !== expectedSha1) {
-          const reason = `这份 ROM 与房间要的不一致（房间：${expectedSha1.slice(0, 12)}… / 你的：${sha1.slice(0, 12)}…）`
-          setError(reason)
-          return reason
-        }
-        await libraryStore.put(
-          { sha1, name: file.name, bytes: bytes.byteLength, header: validation.header },
-          bytes,
-        )
-        setLoaded({ name: file.name, sha1, bytes })
-        return null
-      } catch (cause) {
-        const reason = cause instanceof Error ? cause.message : String(cause)
-        setError(reason)
-        return reason
-      }
     },
     [libraryStore],
   )
@@ -298,7 +261,6 @@ export function App() {
           {...(netplayRoom ? { initialRoom: netplayRoom } : {})}
           library={library}
           onTargetChange={adoptTarget}
-          onPickRomFile={adoptFile}
           onRomReceived={(rom) => setHandoffRom({ ...rom })}
           {...(urlParams.spectate ? { spectator: true } : {})}
           onExit={() => {

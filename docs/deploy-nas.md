@@ -282,18 +282,18 @@ NAS=admin@nas.local NAS_RESTART_CMD='sudo systemctl restart easyretro' pnpm depl
 
 ## 9. 故障排查
 
-| 现象                                          | 原因 / 处理                                                                      |
-| --------------------------------------------- | -------------------------------------------------------------------------------- |
-| 页面能开，但“ROM 校验失败 / 没有声音”         | 页面不是安全上下文（用了 `http://IP`），改用 HTTPS 反向代理或自签 HTTPS          |
-| `WebSocket connection to .../signal failed`   | 反向代理没转发 `/signal` 的 Upgrade；按第 4 节 nginx/DSM 配置                    |
-| `ERR_UNKNOWN_FILE_EXTENSION ".ts"` 或语法报错 | NAS 的 Node 太旧；装 Node 24（≥22.18）                                           |
-| `Cannot find module '@erg/protocol'`          | 没在仓库根执行 `pnpm install --frozen-lockfile`，或启动目录不对                  |
-| `EADDRINUSE`                                  | 4173 被占用；改 `ERG_PORT`，或停掉重复进程                                       |
-| 自签证书警告/接口 401                         | IP/主机名不在证书 SAN；删 `.erg` 重启，或设 `ERG_TLS_SAN` / 正式证书             |
-| `permission denied .erg`                      | 服务用户对仓库根没有写权限；`chown -R easyretro:easyretro /opt/easyretro`        |
-| 手机扫码进不去                                | 二维码里是 `localhost`；用局域网主机名/IP 打开页面再生成；手机需能解析 `nas.lan` |
-| 跨 VLAN/访客 Wi-Fi 联机失败                   | P2P 打洞失败会自动降级中继；中继模式下 **ROM 直传禁用**，请让对方自备同一份 ROM  |
-| 重启后房间/对局消失                           | 设计如此：房间在内存，进程重启即清空；ROM 和电池存档在各自浏览器                 |
+| 现象                                          | 原因 / 处理                                                                               |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 页面能开，但“ROM 校验失败 / 没有声音”         | 页面不是安全上下文（用了 `http://IP`），改用 HTTPS 反向代理或自签 HTTPS                   |
+| `WebSocket connection to .../signal failed`   | 反向代理没转发 `/signal` 的 Upgrade；按第 4 节 nginx/DSM 配置                             |
+| `ERR_UNKNOWN_FILE_EXTENSION ".ts"` 或语法报错 | NAS 的 Node 太旧；装 Node 24（≥22.18）                                                    |
+| `Cannot find module '@erg/protocol'`          | 没在仓库根执行 `pnpm install --frozen-lockfile`，或启动目录不对                           |
+| `EADDRINUSE`                                  | 4173 被占用；改 `ERG_PORT`，或停掉重复进程                                                |
+| 自签证书警告/接口 401                         | IP/主机名不在证书 SAN；删 `.erg` 重启，或设 `ERG_TLS_SAN` / 正式证书                      |
+| `permission denied .erg`                      | 服务用户对仓库根没有写权限；`chown -R easyretro:easyretro /opt/easyretro`                 |
+| 手机扫码进不去                                | 二维码里是 `localhost`；用局域网主机名/IP 打开页面再生成；手机需能解析 `nas.lan`          |
+| 跨 VLAN/访客 Wi-Fi 联机失败                   | P2P 打洞失败会自动降级中继；中继模式下 **ROM 直传禁用**，受邀方需先在本机准备好同一份 ROM |
+| 重启后房间/对局消失                           | 设计如此：房间在内存，进程重启即清空；ROM 和电池存档在各自浏览器                          |
 
 ## 10. 不做什么
 

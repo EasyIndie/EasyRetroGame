@@ -1,9 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { buildTestRom } from '../packages/emulator-core/tools/test-rom.ts'
 import { FIXTURE_ROM, FIXTURE_SHA1 } from './helpers.ts'
-
-/** 与 FIXTURE_ROM 不同的一份（用来验证"选错文件"的就地报错） */
-const WRONG_ROM = buildTestRom({ battery: true })
 
 /**
  * ROM 直传（房主 → 受邀方）。
@@ -106,30 +102,6 @@ test('@smoke ROM 直传：点准备就自动传过去，受邀方不用准备文
     FIXTURE_SHA1,
   )
   expect(stored).toBe(false)
-})
-
-test('@smoke 在大厅里选错文件：就地报错并给出两个指纹（不静默失败）', async ({ browser }) => {
-  test.setTimeout(120_000)
-  const context = await browser.newContext()
-  const host = await context.newPage()
-  const guest = await context.newPage()
-
-  await host.goto('/?core=mock&transport=broadcast')
-  await host.setInputFiles('[data-testid=rom-input]', FIXTURE_ROM)
-  await host.getByTestId('ready-netplay').click()
-  await host.getByTestId('lobby-create').click()
-  const invite = await host.getByTestId('lobby-invite').inputValue()
-
-  await guest.goto(`${invite}&core=mock&transport=broadcast`)
-  await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 20000 })
-  // 选一份**不同**的 ROM（带电池的测试 ROM，指纹必然不同）
-  await guest.setInputFiles('[data-testid=lobby-rom-input]', {
-    name: 'wrong.nes',
-    mimeType: 'application/octet-stream',
-    buffer: Buffer.from(WRONG_ROM),
-  })
-  await expect(guest.getByTestId('netplay-notice')).toContainText('不一致', { timeout: 15000 })
-  await expect(guest.getByTestId('netplay-notice')).toContainText(FIXTURE_SHA1.slice(0, 12))
 })
 
 test.describe('ROM 直传（真 P2P，需要信令）', () => {

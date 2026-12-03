@@ -57,8 +57,6 @@ export interface NetplayViewProps {
    * 返回 false 表示本机没有这份 ROM（大厅会提示去选文件）。
    */
   onTargetChange?(target: RoomTarget): Promise<boolean>
-  /** 大厅里用户自己挑了文件（本机没有房主要求的 ROM 时）；返回 null 表示成功，否则是给用户看的原因 */
-  onPickRomFile?(file: File, expectedSha1: string): Promise<string | null>
   /** 收到房主直传的 ROM（内存态：上层不要落盘） */
   onRomReceived?(rom: { name: string; sha1: string; bytes: Uint8Array }): void
   /** 以观众身份加入（只看不打：不占玩家位、不参与开局判定） */
@@ -468,11 +466,17 @@ export function NetplayView(props: NetplayViewProps) {
        * 中继模式下一律拒绝：那会让服务器转发 ROM 字节（ADR 0003 G1/G2）。
        */
       let rom = props.rom
-      const peerLacksRom = lobbyPeers.some(
-        (peer) =>
-          peer.peerId !== lobbyPeerId && (lobbyRoles[peer.peerId] ?? 'player') === 'player' && !peer.romSha1,
-      )
-      const mustTransfer = !rom || (lobbyIsHost && !lobbyIsSpectator && peerLacksRom)
+      const targetSha1 = roomTargetSha1
+      const peerNeedsRom =
+        targetSha1 !== undefined &&
+        lobbyPeers.some(
+          (peer) =>
+            peer.peerId !== lobbyPeerId &&
+            (lobbyRoles[peer.peerId] ?? 'player') === 'player' &&
+            peer.romSha1 !== targetSha1,
+        )
+      const needsReceive = !rom || (targetSha1 !== undefined && rom.sha1 !== targetSha1)
+      const mustTransfer = needsReceive || (lobbyIsHost && !lobbyIsSpectator && peerNeedsRom)
       /** 4MB ROM 有 256 块，不必每块都触发一次 React 渲染；80ms 足够让进度看起来连续 */
       let lastTransferReportAt = 0
       const reportTransfer = (phase: 'sending' | 'receiving', done: number, total: number): void => {
@@ -493,7 +497,7 @@ export function NetplayView(props: NetplayViewProps) {
             '当前只能走中继（P2P 没连上）：ROM 直传会经服务器转发，所以被禁用。请让对方自备同一份文件，或换网络再试。',
           )
         }
-        if (!rom) {
+        if (needsReceive) {
           if (isSpectatorProp) throw new Error('观战需要本机已有同一份 ROM（直传只发给玩家）。')
           setTransfer({ phase: 'receiving', done: 0, total: 1 })
           rom = await receiveRom(link, {
@@ -505,6 +509,7 @@ export function NetplayView(props: NetplayViewProps) {
           }
           onRomReceived?.(rom)
         } else {
+          if (!rom) throw new Error('还没有 ROM：请让房主发送')
           setTransfer({ phase: 'sending', done: 0, total: 1 })
           await sendRom(
             link,
@@ -699,6 +704,7 @@ export function NetplayView(props: NetplayViewProps) {
     onRomReceived,
     isSpectatorProp,
     remotePeerId,
+    roomTargetSha1,
   ])
 
   useEffect(() => {
@@ -746,16 +752,6 @@ export function NetplayView(props: NetplayViewProps) {
           // 房主换游戏：本机也要跟着换（受邀方切换由上面的 effect 负责）
           void props.onTargetChange?.(target)
         }}
-        {...(props.onPickRomFile
-          ? {
-              onPickFile: (file: File) => {
-                const expected = lobby.target?.romSha1 ?? props.rom?.sha1 ?? ''
-                void props.onPickRomFile?.(file, expected).then((reason) => {
-                  if (reason) setNotice(reason)
-                })
-              },
-            }
-          : {})}
       />
     )
   }
