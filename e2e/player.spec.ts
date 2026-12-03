@@ -638,6 +638,19 @@ test('@smoke 全屏：可进入/退出，栏位仍可见（不会进得去出不
   await expect(page.getByTestId('pause')).toBeVisible()
   await expect(page.getByTestId('exit')).toBeVisible()
 
+  // 全屏后设置面板也必须在 .stage 子树内可见
+  await page.getByTestId('open-settings').click()
+  await expect(page.getByTestId('input-settings')).toBeVisible()
+  await page.getByTestId('input-settings-close').click()
+  await expect(page.getByTestId('input-settings')).toBeHidden()
+
+  // 沉浸态：静止后控件淡出，鼠标活动后重新出现
+  const topBar = page.locator('.stage-bar-top')
+  await page.waitForTimeout(2700)
+  await expect(topBar).toHaveCSS('opacity', '0')
+  await page.mouse.move(20, 20)
+  await expect(topBar).toHaveCSS('opacity', '1')
+
   await toggle.click()
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBeNull()
 })

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   AudioRingBuffer,
   FrameClock,
@@ -37,6 +37,7 @@ import { DevBadge } from '../ui/DevBadge.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { FullscreenToggle } from '../ui/FullscreenToggle.tsx'
+import { useImmersiveChrome } from '../ui/useImmersiveChrome.ts'
 import { IconClose, IconKeyboard } from '../ui/icons.tsx'
 import { useDevMode } from '../dev/useDevMode.ts'
 import { useLobby } from './useLobby.ts'
@@ -65,6 +66,8 @@ export interface NetplayViewProps {
   settingsOpen?: boolean
   onOpenSettings(): void
   onExit(): void
+  /** 设置面板必须渲染在 .stage 内部：全屏时只有该元素的子树可见 */
+  settingsPanel?: ReactNode
 }
 
 interface LiveSession {
@@ -133,6 +136,8 @@ export function NetplayView(props: NetplayViewProps) {
   })
 
   const [live, setLive] = useState<LiveSession | null>(null)
+  const [fullscreenActive, setFullscreenActive] = useState(false)
+  const chromeVisible = useImmersiveChrome(fullscreenActive)
   const [error, setError] = useState<string | undefined>(undefined)
   const [starting, setStarting] = useState(false)
   const [notice, setNotice] = useState<string | undefined>(undefined)
@@ -794,7 +799,13 @@ export function NetplayView(props: NetplayViewProps) {
   const statusText = props.spectator ? `观战中 · ${sessionText}` : sessionText
 
   return (
-    <div className="stage" data-testid="netplay-view" ref={stageRef}>
+    <div
+      className="stage"
+      data-testid="netplay-view"
+      ref={stageRef}
+      data-immersive={fullscreenActive ? '1' : undefined}
+      data-chrome-visible={chromeVisible ? '1' : '0'}
+    >
       <div className="stage-bar stage-bar-top">
         <div className="stage-title">
           <span className={`status-dot ${live && live.desyncs === 0 ? 'on' : ''}`} aria-hidden="true" />
@@ -802,7 +813,11 @@ export function NetplayView(props: NetplayViewProps) {
           <span className="chip chip-quiet">{props.spectator ? '观战' : '联机'}</span>
         </div>
         <div className="stage-actions">
-          <FullscreenToggle getTarget={() => stageRef.current} shortcut={!props.settingsOpen} />
+          <FullscreenToggle
+            getTarget={() => stageRef.current}
+            shortcut={!props.settingsOpen}
+            onActiveChange={setFullscreenActive}
+          />
           <ThemeToggle />
           <button
             type="button"
@@ -907,6 +922,7 @@ export function NetplayView(props: NetplayViewProps) {
           )}
         </p>
       )}
+      {props.settingsPanel}
     </div>
   )
 }

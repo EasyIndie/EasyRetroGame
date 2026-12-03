@@ -7,16 +7,23 @@ export interface FullscreenToggleProps {
   getTarget(): HTMLElement | null
   /** 是否启用 F 快捷键（设置面板打开时应关闭，否则改键会被触发） */
   shortcut?: boolean
+  /** 全屏状态变化（父组件据此切换沉浸态 CSS） */
+  onActiveChange?(active: boolean): void
 }
 
 /**
  * 全屏按钮。浏览器不支持（如 iOS Safari）时不渲染，而不是给个点了没反应的按钮。
  */
 export function FullscreenToggle(props: FullscreenToggleProps) {
-  const fullscreen = useFullscreen(props.getTarget)
+  const { getTarget, shortcut, onActiveChange } = props
+  const fullscreen = useFullscreen(getTarget)
 
   useEffect(() => {
-    if (!props.shortcut || !fullscreen.supported) return
+    onActiveChange?.(fullscreen.active)
+  }, [fullscreen.active, onActiveChange])
+
+  useEffect(() => {
+    if (!shortcut || !fullscreen.supported) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.code !== 'KeyF' || event.repeat) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
@@ -28,7 +35,7 @@ export function FullscreenToggle(props: FullscreenToggleProps) {
     }
     globalThis.addEventListener('keydown', onKeyDown)
     return () => globalThis.removeEventListener('keydown', onKeyDown)
-  }, [fullscreen, props.shortcut])
+  }, [fullscreen, shortcut])
 
   if (!fullscreen.supported) return null
 

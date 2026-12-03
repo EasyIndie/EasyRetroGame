@@ -171,6 +171,16 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
     await host.getByTestId('input-settings-close').click()
     await expect(host.getByTestId('input-settings')).toBeHidden()
 
+    // 全屏时设置面板也必须能打开：它渲染在 .stage 子树内
+    await host.bringToFront()
+    await host.getByTestId('fullscreen-toggle').click()
+    await expect.poll(() => host.evaluate(() => document.fullscreenElement?.className ?? null)).toBe('stage')
+    await host.getByTestId('netplay-settings').click()
+    await expect(host.getByTestId('input-settings')).toBeVisible()
+    await host.getByTestId('input-settings-close').click()
+    await expect(host.getByTestId('input-settings')).toBeHidden()
+    await host.getByTestId('fullscreen-toggle').click()
+
     await context.close()
   })
 })

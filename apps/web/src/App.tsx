@@ -270,8 +270,8 @@ export function App() {
             setLoaded(null)
             setHandoffRom(null)
           }}
+          settingsPanel={settings}
         />
-        {settings}
       </>
     )
   }
@@ -291,8 +291,8 @@ export function App() {
           turboHz={turboHz}
           onExit={() => setLoaded(null)}
           onOpenSettings={() => setSettingsOpen(true)}
+          settingsPanel={settings}
         />
-        {settings}
       </>
     )
   }

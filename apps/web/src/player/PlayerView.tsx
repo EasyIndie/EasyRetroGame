@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import type { InputProfile, KeyboardPort, PlayerCount } from '@erg/input'
 import { usePlayer } from './usePlayer.ts'
 import { TouchControls } from '../ui/TouchControls.tsx'
@@ -8,6 +8,7 @@ import { DevBadge } from '../ui/DevBadge.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { FullscreenToggle } from '../ui/FullscreenToggle.tsx'
+import { useImmersiveChrome } from '../ui/useImmersiveChrome.ts'
 import {
   IconClose,
   IconKeyboard,
@@ -33,6 +34,8 @@ export interface PlayerViewProps {
   settingsOpen?: boolean
   onExit(): void
   onOpenSettings(): void
+  /** 设置面板必须渲染在 .stage 内部：全屏时只有该元素的子树可见 */
+  settingsPanel?: ReactNode
 }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -55,6 +58,8 @@ export function PlayerView(props: PlayerViewProps) {
    */
   const touch = useMemo(() => createTouchState(), [])
   const [touchPressed, setTouchPressed] = useState<readonly JoypadButton[]>([])
+  const [fullscreenActive, setFullscreenActive] = useState(false)
+  const chromeVisible = useImmersiveChrome(fullscreenActive)
   const player = usePlayer({
     coreId,
     rom,
@@ -79,14 +84,24 @@ export function PlayerView(props: PlayerViewProps) {
   const paused = player.status === 'paused'
 
   return (
-    <div className="stage" data-testid="player" ref={stageRef}>
+    <div
+      className="stage"
+      data-testid="player"
+      ref={stageRef}
+      data-immersive={fullscreenActive ? '1' : undefined}
+      data-chrome-visible={chromeVisible ? '1' : '0'}
+    >
       <div className="stage-bar stage-bar-top">
         <div className="stage-title">
           <span className={`status-dot ${playing ? 'on' : ''}`} aria-hidden="true" />
           <strong title={romName}>{romName}</strong>
         </div>
         <div className="stage-actions">
-          <FullscreenToggle getTarget={() => stageRef.current} shortcut={!props.settingsOpen} />
+          <FullscreenToggle
+            getTarget={() => stageRef.current}
+            shortcut={!props.settingsOpen}
+            onActiveChange={setFullscreenActive}
+          />
           <ThemeToggle />
           {paused ? (
             <button
@@ -240,6 +255,7 @@ export function PlayerView(props: PlayerViewProps) {
       </div>
 
       {dev && <Hud hud={player.hud} status={player.status} expanded={hudExpanded} />}
+      {props.settingsPanel}
     </div>
   )
 }

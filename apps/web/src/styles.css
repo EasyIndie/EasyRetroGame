@@ -3325,39 +3325,98 @@ button:disabled,
 
 /* ---------- 全屏 ---------- */
 
-/* 整块 .stage 进入全屏：栏位保留（否则玩家找不到退出），画面吃掉多余空间 */
-.stage:fullscreen {
+/*
+ * 全屏不是“把同一个页面放大”，而是进入沉浸态：
+ * 画面独占视口，栏位变成浮层；静止 2.4 秒后淡出，鼠标/触摸/键盘活动再唤出。
+ * 这样既保留退出/设置入口，又不会让状态条长期压在画面上。
+ */
+.stage[data-immersive='1'] {
+  position: relative;
   padding: 0;
   gap: 0;
-  background: var(--bg);
+  overflow: hidden;
+  background: var(--screen-bg);
 }
 
-.stage:fullscreen .stage-bar-top {
-  border-radius: 0;
-  border-width: 0 0 1px;
+.stage[data-immersive='1'] .stage-bar-top,
+.stage[data-immersive='1'] .stage-bar-bottom {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  z-index: 5;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
   background: var(--bar-bg);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px);
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
 }
 
-.stage:fullscreen .stage-bar-bottom {
-  border-radius: 0;
-  border-width: 1px 0 0;
+.stage[data-immersive='1'] .stage-bar-top {
+  top: 8px;
 }
 
-.stage:fullscreen .stage-screen {
+.stage[data-immersive='1'] .stage-bar-bottom {
+  bottom: 8px;
+}
+
+.stage[data-immersive='1'] .stage-screen {
+  flex: 1;
+  min-height: 0;
   border-radius: 0;
   border-width: 0;
 }
 
-.stage:fullscreen .stage-fit {
+.stage[data-immersive='1'] .stage-fit {
   inset: 0;
+}
+
+.stage[data-immersive='1'] .stage-hint {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 64px;
+  z-index: 4;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--bar-bg) 82%, transparent);
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+/* 静止后只隐藏控件，不隐藏画面；触屏底部控制条始终保留 */
+.stage[data-immersive='1'][data-chrome-visible='0'] .stage-bar-top {
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+}
+
+.stage[data-immersive='1'][data-chrome-visible='0'] .stage-bar-bottom {
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+
+.stage[data-immersive='1'][data-chrome-visible='0'] .stage-hint {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .stage[data-immersive='1'][data-chrome-visible='0'] .stage-bar-bottom {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
 }
 
 /* 开发版指标面板在全屏下收起，避免挤压画面（需要时先退出全屏） */
 .stage:fullscreen .hud {
   display: none;
 }
-
-/* 全屏下键位提示保留：正打着的时候最需要它；空间不够时由窄屏规则自己收敛 */
 
 @media (width <= 720px) {
   .rom-row {
