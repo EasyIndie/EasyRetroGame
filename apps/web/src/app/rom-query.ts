@@ -82,6 +82,22 @@ export function parseQuery(raw: string): ParsedQuery {
   }
 }
 
+/** 子序列匹配：smb → “Super Mario Bros”；比子串更宽松，但仍保持可解释 */
+function isSubsequence(needle: string, haystack: string): boolean {
+  let cursor = 0
+  for (const char of haystack) {
+    if (char === needle[cursor]) cursor += 1
+    if (cursor === needle.length) return true
+  }
+  return false
+}
+
+/** 普通词：先子串，再对长度 ≥2 的词做子序列模糊匹配 */
+function matchesNameTerm(name: string, term: string): boolean {
+  if (name.includes(term)) return true
+  return term.length >= 2 && isSubsequence(term, name)
+}
+
 /** 单条是否命中（不含筛选条，筛选由 `applyFilter` 负责） */
 export function matchRom(meta: StoredRomMeta, parsed: ParsedQuery): boolean {
   if (parsed.sha1Prefix && !meta.sha1.toLowerCase().startsWith(parsed.sha1Prefix)) return false
@@ -89,7 +105,7 @@ export function matchRom(meta: StoredRomMeta, parsed: ParsedQuery): boolean {
   if (parsed.status && romStatus(meta) !== parsed.status) return false
   if (parsed.terms.length === 0) return true
   const haystack = meta.name.toLowerCase()
-  return parsed.terms.every((term) => haystack.includes(term))
+  return parsed.terms.every((term) => matchesNameTerm(haystack, term))
 }
 
 /** 排序：名称用中文/数字友好的比较，避免 "10" 排在 "9" 前面 */

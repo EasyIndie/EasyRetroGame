@@ -63,6 +63,14 @@ describe('单条匹配', () => {
     expect(matchRom(contra, parseQuery('魂斗 .nes'))).toBe(true)
   })
 
+  it('支持子序列模糊匹配（smb → Super Mario Bros），单字符不做模糊', () => {
+    const smb = meta({ name: 'Super Mario Bros.nes' })
+    expect(matchRom(smb, parseQuery('smb'))).toBe(true)
+    expect(matchRom(smb, parseQuery('s m b'))).toBe(true) // 空格分词后仍各自命中
+    expect(matchRom(smb, parseQuery('s'))).toBe(true) // 单字符走子串，不放大到无意义结果
+    expect(matchRom(smb, parseQuery('xyz'))).toBe(false)
+  })
+
   it('指纹前缀命中（只写前 8 位也行）', () => {
     expect(matchRom(contra, parseQuery('#ddd61f'))).toBe(true)
     expect(matchRom(contra, parseQuery('#ffff'))).toBe(false)

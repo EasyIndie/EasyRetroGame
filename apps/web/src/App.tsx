@@ -18,7 +18,7 @@ import { InputSettings } from './player/InputSettings.tsx'
 import { NetplayView } from './netplay/NetplayView.tsx'
 import { RomReady } from './home/RomReady.tsx'
 import { coreAssets, requestedCore } from './player/loadCore.ts'
-import { Home } from './home/Home.tsx'
+import { Home, type RomViewState } from './home/Home.tsx'
 import { installDevModeShortcut, isDevMode } from './dev/devmode.ts'
 import { displayName } from './app/display-name.ts'
 import { readUrlParams } from './app/url-params.ts'
@@ -44,6 +44,16 @@ export function App() {
   const [players, setPlayers] = useState<PlayerCount>(() => loadPlayerCount())
   const [keyboardPort, setKeyboardPort] = useState<KeyboardPort>(() => loadKeyboardPort())
   const [turboHz, setTurboHz] = useState<number>(() => loadTurboHz())
+  /**
+   * 首页检索状态放在 App：进入播放器/联机时 Home 会卸载，回到首页必须保留
+   * 搜索词、筛选、排序和页码，而不是让用户重新找一遍。
+   */
+  const [romView, setRomView] = useState<RomViewState>({
+    query: '',
+    filter: 'all',
+    sort: 'recent',
+    page: 0,
+  })
   // 一次解析全部 URL 参数（邀请码/指纹/文件名/观战）—— 规则见 app/url-params.ts
   const urlParams = useMemo(() => readUrlParams(globalThis.location?.search), [])
   const roomFromUrl = urlParams.room
@@ -361,6 +371,8 @@ export function App() {
   return (
     <>
       <Home
+        view={romView}
+        onViewChange={(patch) => setRomView((previous) => ({ ...previous, ...patch }))}
         library={library}
         expectedSha1={expectedRomSha1}
         busy={busy}

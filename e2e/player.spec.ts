@@ -546,6 +546,27 @@ test('@smoke 管理模式可整行多选删除本机 ROM', async ({ page }) => {
   await expect(page.getByTestId('manage-roms')).toHaveCount(0)
 })
 
+test('@smoke 进入游戏再返回，搜索/筛选/排序状态仍然保留', async ({ page }) => {
+  await page.goto('/?core=mock')
+  await uploadRomAndStart(page)
+  await page.getByTestId('exit').click()
+
+  const search = page.getByTestId('rom-search-input')
+  await search.fill('minimal')
+  await page.getByTestId('rom-filter-playable').click()
+  await page.getByTestId('rom-sort').selectOption('name')
+  await expect(page.getByTestId('rom-count')).toHaveText('1 / 1')
+
+  await page.locator('li[data-testid^="rom-"] [data-testid^="play-"]').first().click()
+  await expect(page.getByTestId('player')).toBeVisible()
+  await page.getByTestId('exit').click()
+
+  await expect(search).toHaveValue('minimal')
+  await expect(page.getByTestId('rom-filter-playable')).toHaveClass(/is-on/)
+  await expect(page.getByTestId('rom-sort')).toHaveValue('name')
+  await expect(page.getByTestId('rom-count')).toHaveText('1 / 1')
+})
+
 /**
  * 移动端适配：390×844（iPhone 14 逻辑分辨率）。
  * 判据用"水平方向没有溢出"这种可机检的规则，而不是靠肉眼看截图。

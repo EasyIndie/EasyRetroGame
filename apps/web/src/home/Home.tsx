@@ -16,7 +16,17 @@ import { IconFilePlus, IconLogo, IconTrash } from '../ui/icons.tsx'
  */
 const PAGE_SIZE = 10
 
+export interface RomViewState {
+  query: string
+  filter: RomFilter
+  sort: RomSort
+  page: number
+}
+
 export interface HomeProps {
+  /** 搜索/筛选/排序/页码放在 App 里：进出播放器时 Home 会卸载，不能跟着一起丢 */
+  view: RomViewState
+  onViewChange(patch: Partial<RomViewState>): void
   library: StoredRomMeta[]
   /** 邀请链接里要求的 ROM 指纹（受邀方进来时用于标注） */
   expectedSha1: string
@@ -69,10 +79,11 @@ export function Home(props: HomeProps) {
    * `useDeferredValue`：输入框保持即时响应，列表用"稍后一拍"的查询值渲染，
    * 3000 条时不会因为每次按键都重排整张表而卡手。
    */
-  const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<RomFilter>('all')
-  const [sort, setSort] = useState<RomSort>('recent')
-  const [page, setPage] = useState(0)
+  const { query, filter, sort, page } = props.view
+  const setQuery = (value: string): void => props.onViewChange({ query: value, page: 0 })
+  const setFilter = (value: RomFilter): void => props.onViewChange({ filter: value, page: 0 })
+  const setSort = (value: RomSort): void => props.onViewChange({ sort: value, page: 0 })
+  const setPage = (value: number): void => props.onViewChange({ page: value })
   const [importing, setImporting] = useState<{ done: number; total: number; current: string } | null>(null)
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null)
   const deferredQuery = useDeferredValue(query)
