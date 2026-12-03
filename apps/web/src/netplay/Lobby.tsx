@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { isValidRoomCode, type RoomTarget } from '@erg/protocol'
 import type { StoredRomMeta } from '@erg/rom'
 import { PEER_GRACE_MS, isLocalOnlyUrl, spectateLink } from './lobby-state.ts'
@@ -54,6 +54,9 @@ export function Lobby({
   const [pickerQuery, setPickerQuery] = useState('')
   const [pickerFilter, setPickerFilter] = useState<RomFilter>('all')
   const [pickerSort, setPickerSort] = useState<RomSort>('recent')
+  /** 房主换游戏后，给受邀方一个显式原因；不能只让“准备”按钮悄悄变回未准备 */
+  const [gameChanged, setGameChanged] = useState<string | null>(null)
+  const lastTargetSha1 = useRef<string | undefined>(undefined)
   const deferredPickerQuery = useDeferredValue(pickerQuery)
   const pickerResults = useMemo(
     () => queryRoms(library, { query: deferredPickerQuery, filter: pickerFilter, sort: pickerSort }),
@@ -86,6 +89,22 @@ export function Lobby({
   const otherNeedsRom =
     target?.romSha1 !== undefined &&
     playerPeers.some((peer) => peer.peerId !== lobby.peerId && peer.romSha1 !== target.romSha1)
+  /**
+   * 房主换游戏 → 服务器会把双方 ready 清掉。受邀方看到按钮变回“准备开始”，
+   * 但不知道为什么；这里在目标指纹变化时给一句显式说明，准备后自动消失。
+   */
+  useEffect(() => {
+    const sha1 = target?.romSha1
+    if (!sha1) return
+    const previous = lastTargetSha1.current
+    lastTargetSha1.current = sha1
+    if (previous && previous !== sha1) setGameChanged(`房主把游戏换成了《${targetName}》，双方需要重新准备。`)
+  }, [target?.romSha1, targetName])
+
+  useEffect(() => {
+    if (lobby.selfReady) setGameChanged(null)
+  }, [lobby.selfReady])
+
   const handoffNeeded = !localMatches || otherNeedsRom
 
   const chooseTarget = (next: RoomTarget): void => {
@@ -357,6 +376,13 @@ export function Lobby({
           )}
         </section>
 
+        {gameChanged && !lobby.selfReady && !lobby.isSpectator && (
+          <div className="lobby-game-changed" data-testid="lobby-game-changed" role="status">
+            <strong>游戏已切换</strong>
+            <span>{gameChanged} 请重新点「准备开始」。</span>
+          </div>
+        )}
+
         {pickerOpen && (
           <div className="lobby-picker" data-testid="lobby-picker">
             <p className="note">
@@ -510,7 +536,9 @@ export function Lobby({
           {!lobby.isSpectator && (
             <button
               type="button"
-              className={lobby.selfReady ? 'btn-ghost ready-on' : 'btn-play'}
+              className={`${lobby.selfReady ? 'btn-ghost ready-on' : 'btn-play'}${
+                gameChanged && !lobby.selfReady ? ' needs-ready' : ''
+              }`}
               disabled={playerPeers.length < 2 || blocked}
               onClick={() => lobby.setReady(!lobby.selfReady)}
               data-testid="lobby-ready"

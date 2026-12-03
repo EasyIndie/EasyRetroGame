@@ -170,3 +170,37 @@ test('@smoke 大厅换游戏支持搜索/筛选/排序，长列表有滚动区',
   await expect(pickerRows).toHaveCount(0)
   await expect(host.getByTestId('lobby-picker')).toContainText('没有匹配的游戏')
 })
+
+test('@smoke 房主换游戏后，受邀方明确看到“需要重新准备”', async ({ browser }) => {
+  const context = await browser.newContext()
+  const host = await context.newPage()
+  const files = ['mario.nes', 'zelda.nes', 'contra.nes'].map((name, index) => {
+    const bytes = Buffer.from(buildTestRom())
+    bytes[16 + index] = index + 1
+    return { name, mimeType: 'application/octet-stream', buffer: bytes }
+  })
+  await host.goto('/?core=mock&transport=broadcast')
+  await host.setInputFiles('[data-testid=rom-input]', files)
+  await expect(host.getByTestId('import-summary')).toContainText('新增 3')
+  await host.getByTestId('import-summary-close').click()
+  await host.getByTestId('landing-netplay').click()
+  await host.getByTestId('lobby-create').click()
+  const invite = await host.getByTestId('lobby-invite').inputValue()
+
+  const guest = await context.newPage()
+  await guest.goto(`${invite}&core=mock&transport=broadcast`)
+  await expect(guest.getByTestId('lobby')).toBeVisible({ timeout: 15000 })
+  await expect(guest.getByTestId('lobby-game-changed')).toHaveCount(0)
+
+  await host.getByTestId('lobby-change-game').click()
+  await host.getByTestId('rom-search-input').fill('zelda')
+  await host.locator('[data-testid^="picker-rom-"]').first().click()
+
+  await expect(guest.getByTestId('lobby-game-changed')).toContainText('zelda.nes')
+  await expect(guest.getByTestId('lobby-game-changed')).toContainText('重新准备')
+  await expect(guest.getByTestId('lobby-ready')).toHaveText('准备开始')
+  await expect(guest.getByTestId('lobby-ready')).toHaveClass(/needs-ready/)
+
+  await guest.getByTestId('lobby-ready').click()
+  await expect(guest.getByTestId('lobby-game-changed')).toHaveCount(0)
+})
