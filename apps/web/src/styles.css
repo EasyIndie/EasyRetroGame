@@ -3405,6 +3405,22 @@ button:disabled,
   pointer-events: none;
 }
 
+/* 控件隐藏时在顶部留一个很轻的把手，提示“这里可以唤出控制” */
+.stage[data-immersive='1'][data-chrome-visible='0']::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 6;
+  width: 64px;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: var(--border-strong);
+  opacity: 0.7;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
 @media (pointer: coarse) {
   .stage[data-immersive='1'][data-chrome-visible='0'] .stage-bar-bottom {
     opacity: 1;

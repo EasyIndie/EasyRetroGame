@@ -644,10 +644,14 @@ test('@smoke 全屏：可进入/退出，栏位仍可见（不会进得去出不
   await page.getByTestId('input-settings-close').click()
   await expect(page.getByTestId('input-settings')).toBeHidden()
 
-  // 沉浸态：静止后控件淡出，鼠标活动后重新出现
+  // 沉浸态：静止后控件淡出；游戏输入不会频繁把栏位叫回来
   const topBar = page.locator('.stage-bar-top')
   await page.waitForTimeout(2700)
   await expect(topBar).toHaveCSS('opacity', '0')
+  await page.mouse.move(640, 320)
+  await page.keyboard.press('KeyZ')
+  await expect(topBar).toHaveCSS('opacity', '0')
+  // 只有靠近顶部/底部边缘才唤出
   await page.mouse.move(20, 20)
   await expect(topBar).toHaveCSS('opacity', '1')
 
