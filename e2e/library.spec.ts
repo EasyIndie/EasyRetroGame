@@ -40,6 +40,11 @@ test('@smoke 批量导入 + 搜索 + 筛选：合集里也能立刻找到要玩�
   await expect(summary).toContainText('VRC6')
   await page.getByTestId('import-summary-close').click()
 
+  // 默认只显示可玩项；不支持的仍入库，可通过「不支持/全部」筛选查看
+  await expect(page.getByTestId('rom-filter-playable')).toHaveClass(/is-on/)
+  await expect(page.getByTestId('rom-count')).toHaveText('2 / 3')
+  await expect(page.locator('li[data-testid^="rom-"]')).toHaveCount(2)
+
   // 搜索：名称子串（合集用户最关心"我导了多少、怎么找"）
   const search = page.getByTestId('rom-search-input')
   await search.fill('contra')
@@ -82,7 +87,7 @@ test('@smoke 大库分页：列表不会一次铺开所有 ROM', async ({ page }
   await page.goto('/?core=mock')
   await page.setInputFiles('[data-testid=rom-input]', many)
   await expect(page.getByTestId('import-summary')).toContainText('新增 25')
-  await expect(page.getByTestId('rom-count')).toHaveText('25')
+  await expect(page.getByTestId('rom-count')).toHaveText('25 / 25')
 
   const rows = page.locator('li[data-testid^="rom-"]')
   await expect(page.getByTestId('rom-page')).toHaveText('第 1 / 3 页')

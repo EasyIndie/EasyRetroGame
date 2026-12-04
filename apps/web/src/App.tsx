@@ -50,7 +50,7 @@ export function App() {
    */
   const [romView, setRomView] = useState<RomViewState>({
     query: '',
-    filter: 'all',
+    filter: 'playable',
     sort: 'recent',
     page: 0,
   })

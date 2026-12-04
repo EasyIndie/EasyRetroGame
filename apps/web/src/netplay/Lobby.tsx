@@ -52,7 +52,7 @@ export function Lobby({
   const [codeInput, setCodeInput] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerQuery, setPickerQuery] = useState('')
-  const [pickerFilter, setPickerFilter] = useState<RomFilter>('all')
+  const [pickerFilter, setPickerFilter] = useState<RomFilter>('playable')
   const [pickerSort, setPickerSort] = useState<RomSort>('recent')
   /** 房主换游戏后，给受邀方一个显式原因；不能只让“准备”按钮悄悄变回未准备 */
   const [gameChanged, setGameChanged] = useState<string | null>(null)
