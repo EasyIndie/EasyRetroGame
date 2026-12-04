@@ -2445,6 +2445,7 @@ input[type='file'] {
 .stage-overlay {
   position: absolute;
   inset: 0;
+  z-index: 3;
   display: grid;
   place-content: center;
   justify-items: center;
@@ -3396,6 +3397,11 @@ button:disabled,
   bottom: auto;
   padding: 0;
   background: none;
+}
+
+/* 控件出现时把画面裁到浮层之间，避免游戏从上下缝隙漏出；控件隐藏后恢复全屏画面 */
+.stage[data-immersive='1'][data-chrome-visible='1'] .stage-fit {
+  clip-path: inset(96px 0 80px);
 }
 
 /* 静止后只隐藏控件，不隐藏画面；触屏底部控制条始终保留 */
