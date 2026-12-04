@@ -154,6 +154,16 @@ ERG_TLS_KEY=/etc/ssl/easyretro/privkey.pem \
 pnpm serve:only
 ```
 
+### 局域网 STUN（P2P 直连兜底）
+
+服务进程还会监听 **UDP 3478**，提供一个最小 STUN 地址反射服务。它不转发游戏数据，
+只让浏览器拿到自己的局域网地址，绕过 Chrome 的 mDNS 候选在部分网络里解析失败的问题。
+
+- NAS/路由器防火墙需允许 **UDP 3478** 入站（只在内网即可）；
+- 端口可用 `ERG_STUN_PORT` 修改；改端口后前端需通过 `?ice=stun:<host>:<port>` 覆盖；
+- 不想开放时设 `ERG_STUN=0`；联机会继续使用公共 STUN/mDNS/中继；
+- 不要把这个 UDP 端口直接暴露到不可信公网。
+
 ## 4. 形态 A：NAS 反向代理（推荐）
 
 ### Synology DSM 7（控制面板 → 登录门户 → 高级 → 反向代理）

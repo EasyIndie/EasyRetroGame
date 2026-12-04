@@ -30,6 +30,7 @@ import {
 import {
   createRelayTransport,
   createWebRtcTransport,
+  localStunServer,
   parseIceServers,
   type ConnectionPath,
 } from '@erg/transport-webrtc'
@@ -376,7 +377,7 @@ export function NetplayView(props: NetplayViewProps) {
             // 房主对所有连接都扮演 host（由房主发起 offer 更简单，也避免双 offer 冲突）
             role: lobbyIsHost ? 'host' : 'guest',
             signaling: lobbySignalingChannel(peerId),
-            iceServers: parseIceServers(params.get('ice')),
+            iceServers: parseIceServers(params.get('ice'), localStunServer(globalThis.location?.hostname)),
             connectTimeoutMs: 8000,
             onQuality: (quality) => {
               runtime.current.rttMs = quality.rttMs

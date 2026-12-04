@@ -32,7 +32,7 @@ import {
  * 服务端职责/禁区的唯一真源（测试与文档都引用它，避免"说了不做"）。
  */
 export const SERVER_BOOTSTRAP = {
-  responsibilities: ['room-lifecycle', 'signaling', 'ice-credentials'] as const,
+  responsibilities: ['room-lifecycle', 'signaling', 'ice-credentials', 'stun-address-discovery'] as const,
   forbidden: ['rom-content', 'frame-buffer', 'input-stream'] as const,
 }
 

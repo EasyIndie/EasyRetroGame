@@ -20,6 +20,13 @@
 - ROM 分块发送增加 DataChannel 背压（积压 >256KB 时等待），避免大文件一次性塞满发送缓冲；
 - 新增 `tasks/020-netplay-adaptive-delay.md`。
 
+### 局域网 STUN（2026-12）
+
+- 服务进程内置最小 STUN Binding 服务（UDP 3478），只反射来源地址，不转发游戏数据；
+- 前端默认优先使用同源 `stun:<hostname>:3478`，绕过 mDNS 解析失败的局域网；
+- 私有 srflx 候选显示为 `P2P · 局域网`；ROM 仍只允许 P2P 直传；
+- 新增 ADR 0006、task 030 与 STUN 单测。
+
 ### 联机链路诊断（2026-12）
 
 - WebRTC 记录实际选中的 candidate pair，状态条显示 `P2P · 局域网`、`P2P · 公网`、`P2P · 代理/VPN` 或 `中继`；

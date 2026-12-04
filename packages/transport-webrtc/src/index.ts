@@ -72,8 +72,20 @@ export function classifyConnectionPath(
   const remoteKind = classifyCandidateAddress(remote?.remoteAddress)
   if (localKind === 'virtual' || remoteKind === 'virtual') return 'virtual'
 
-  const localIsLan = local?.localType === 'host' && (localKind === 'private' || localKind === 'mdns')
-  const remoteIsLan = remote?.remoteType === 'host' && (remoteKind === 'private' || remoteKind === 'mdns')
+  /**
+   * 局域网证据：
+   *   - 私有地址 / mDNS；
+   *   - 或者 host 候选的地址被 mDNS 隐藏（stats 里为空），但对端是私有 srflx。
+   * 不能把“地址为空”单独当成公网，否则局域网 STUN 会被误标成公网。
+   */
+  const localIsLan =
+    localKind === 'private' ||
+    localKind === 'mdns' ||
+    (local?.localType === 'host' && localKind === 'unknown')
+  const remoteIsLan =
+    remoteKind === 'private' ||
+    remoteKind === 'mdns' ||
+    (remote?.remoteType === 'host' && remoteKind === 'unknown')
   if (localIsLan && remoteIsLan) return 'lan'
 
   const types = [local?.localType, remote?.remoteType]
@@ -151,8 +163,24 @@ export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.cloudflare.com:3478' },
 ]
 
-export function parseIceServers(spec: string | null): RTCIceServer[] {
-  if (!spec) return DEFAULT_ICE_SERVERS
+/** 应用自带 STUN 的默认 UDP 端口；部署时改端口需要同步前端 `?ice=` 或重新构建。 */
+export const DEFAULT_STUN_PORT = 3478
+
+/**
+ * 同源局域网 STUN。
+ *
+ * 页面从 `game.home` 打开时，STUN 也访问 `stun:game.home:3478`；
+ * 这里只推导地址，不假设一定可达。若部署没有开放 UDP，ICE 会继续用其他候选。
+ */
+export function localStunServer(hostname: string | undefined, port = DEFAULT_STUN_PORT): RTCIceServer[] {
+  const host = hostname?.trim()
+  if (!host) return []
+  const normalized = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+  return [{ urls: `stun:${normalized}:${port}` }]
+}
+
+export function parseIceServers(spec: string | null, extra: RTCIceServer[] = []): RTCIceServer[] {
+  if (!spec) return [...extra, ...DEFAULT_ICE_SERVERS]
   if (spec === 'none') return []
   const servers: RTCIceServer[] = []
   for (const raw of spec.split(',')) {

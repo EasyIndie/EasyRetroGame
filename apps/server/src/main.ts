@@ -27,6 +27,7 @@ import { gzipSync } from 'node:zlib'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createSignalingServer } from './signaling.ts'
+import { createStunServer, type StunServer } from './stun.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
@@ -48,6 +49,42 @@ const port = Number(process.env.ERG_PORT ?? (signalOnly ? 8787 : 4173))
 const httpMode = process.env.ERG_HTTP === '1'
 const bindHost = process.env.ERG_HOST ?? '0.0.0.0'
 const startedAt = Date.now()
+
+/**
+ * 局域网 STUN：只做地址反射，不转发游戏数据。
+ *
+ * 默认开启，监听 0.0.0.0:3478；即使 HTTP 只绑回环，STUN 也必须绑所有网卡，
+ * 否则局域网里的另一台设备无法访问。用 `ERG_STUN=0` 关闭，
+ * `ERG_STUN_PORT` 可改端口（前端默认使用 3478，改端口需要同时改前端配置）。
+ */
+const stunEnabled = process.env.ERG_STUN !== '0'
+const stunPort = Number(process.env.ERG_STUN_PORT ?? 3478)
+const stunHost = process.env.ERG_STUN_HOST ?? '0.0.0.0'
+let stunServer: StunServer | undefined
+
+async function startStunIfEnabled(): Promise<void> {
+  if (!stunEnabled) return
+  if (!Number.isInteger(stunPort) || stunPort < 0 || stunPort > 65535) {
+    console.warn(`[stun] 忽略非法端口 ERG_STUN_PORT=${process.env.ERG_STUN_PORT ?? ''}`)
+    return
+  }
+  try {
+    stunServer = await createStunServer({
+      port: stunPort,
+      host: stunHost,
+      onLog: (event, detail) => {
+        if (event === 'stun.socket_error') return
+        console.info(`[stun] ${event}`, detail ?? '')
+      },
+    })
+    console.info(`  STUN：   udp://${stunHost}:${stunServer.port}（局域网地址反射）`)
+  } catch (cause) {
+    // 端口被占用时不能拖垮页面/信令；P2P 会自动退回原来的 STUN/mDNS 候选。
+    console.warn(
+      `[stun] 启动失败，联机继续使用其他 ICE 候选：${cause instanceof Error ? cause.message : String(cause)}`,
+    )
+  }
+}
 
 /** 静态资源类型表（够用即可：不引入 mime 依赖） */
 const MIME: Record<string, string> = {
@@ -183,6 +220,7 @@ function loadAsset(filePath: string, compressible: boolean): CachedAsset {
 }
 
 if (signalOnly) {
+  await startStunIfEnabled()
   const signalingOnly = await createSignalingServer({
     port,
     host: bindHost,
@@ -194,6 +232,7 @@ if (signalOnly) {
   console.info(`[signal] 只起信令：ws://${bindHost}:${signalingOnly.port}（开发时页面用 pnpm dev）`)
   const stop = async (): Promise<void> => {
     await signalingOnly.close()
+    await stunServer?.close()
     process.exit(0)
   }
   process.on('SIGINT', () => void stop())
@@ -307,6 +346,7 @@ async function startUnified(): Promise<void> {
     ? createHttpsServer({ cert: tls.cert, key: tls.key }, requestHandler)
     : createHttpServer(requestHandler)
 
+  await startStunIfEnabled()
   const signaling = await createSignalingServer({
     port,
     attachTo: server,
@@ -342,6 +382,7 @@ async function startUnified(): Promise<void> {
     if (stopping) return
     stopping = true
     await signaling.close()
+    await stunServer?.close()
     server.close(() => process.exit(0))
     // 兜底：连接迟迟不断开也要退出
     setTimeout(() => process.exit(0), 1500).unref()
