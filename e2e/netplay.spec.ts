@@ -70,6 +70,35 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
 
     await context.close()
   })
+
+  test('对方浏览器切到后台时，状态说明是后台而不是网络问题', async ({ browser }) => {
+    const context = await browser.newContext()
+    const host = await context.newPage()
+    const guest = await context.newPage()
+
+    await host.goto('/?core=mock&transport=broadcast')
+    const roomCode = await hostRoom(host)
+    await guest.goto(`/?core=mock&room=${roomCode}&rom=${FIXTURE_SHA1}&transport=broadcast`)
+    await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
+    await host.getByTestId('lobby-ready').click()
+    await guest.getByTestId('lobby-ready').click()
+    await expect(host.getByTestId('netplay-sync')).toContainText('同步正常', { timeout: 20000 })
+
+    // 模拟真实的 visibilitychange：后台标签页的 rAF/定时器会被浏览器节流。
+    await guest.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await expect(host.getByTestId('netplay-sync')).toContainText('对方浏览器在后台', { timeout: 5000 })
+
+    await guest.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await expect(host.getByTestId('netplay-sync')).toContainText('同步正常', { timeout: 5000 })
+
+    await context.close()
+  })
 })
 
 test.describe('netplay · 双实例 WebRTC', () => {

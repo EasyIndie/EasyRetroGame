@@ -89,6 +89,7 @@ describe('netplay session · loopback', () => {
     const frameBefore = sessionA.engine.frame
     for (let index = 0; index < 30; index += 1) sessionA.pump()
     expect(sessionA.isPaused).toBe(true)
+    expect(sessionA.snapshot().remotePaused).toBe(true)
     expect(sessionA.engine.frame).toBe(frameBefore)
     sessionB.setPaused(false)
     for (let index = 0; index < 30; index += 1) {
@@ -96,6 +97,17 @@ describe('netplay session · loopback', () => {
       sessionB.pump()
     }
     expect(sessionA.engine.frame).toBeGreaterThan(frameBefore)
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
+  it('后台暂停会把原因同步给对端', () => {
+    const { sessionA, sessionB } = createPair()
+    sessionB.setPaused(true, 'background')
+    expect(sessionA.snapshot().remotePausedByBackground).toBe(true)
+    expect(describeSession(sessionA.snapshot())).toContain('对方浏览器在后台')
+    sessionB.setPaused(false, 'background')
+    expect(sessionA.snapshot().remotePaused).toBe(false)
     sessionA.dispose()
     sessionB.dispose()
   })
@@ -235,7 +247,16 @@ describe('describeSession · 状态文案', () => {
     hashesSent: 1,
     hashesReceived: 1,
     rttMs: 20,
+    remotePaused: false,
+    remotePausedByBackground: false,
   }
+
+  it('对方浏览器切到后台时给出可理解的原因，而不是归为网络问题', () => {
+    expect(describeSession({ ...base, remotePaused: true, remotePausedByBackground: true })).toContain(
+      '对方浏览器在后台',
+    )
+    expect(describeSession({ ...base, remotePaused: true })).toContain('对方暂停了')
+  })
 
   it('desync 优先提示', () => {
     expect(describeSession({ ...base, desyncs: 2 })).toContain('不同步')

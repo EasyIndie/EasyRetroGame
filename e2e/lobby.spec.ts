@@ -194,7 +194,10 @@ test('@smoke 房主换游戏后，受邀方明确看到“需要重新准备”'
 
   await host.getByTestId('lobby-change-game').click()
   await host.getByTestId('rom-search-input').fill('zelda')
-  await host.locator('[data-testid^="picker-rom-"]').first().click()
+  // 过滤结果会随 React 重渲染；等列表稳定到只剩一条再点，避免并行门禁下点到被替换的 DOM 节点。
+  const filtered = host.locator('[data-testid^="picker-rom-"]')
+  await expect(filtered).toHaveCount(1)
+  await filtered.first().click()
 
   await expect(guest.getByTestId('lobby-game-changed')).toContainText('zelda.nes')
   await expect(guest.getByTestId('lobby-game-changed')).toContainText('重新准备')

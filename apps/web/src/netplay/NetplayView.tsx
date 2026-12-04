@@ -85,6 +85,8 @@ interface LiveSession {
   rttMs: number
   fps: number
   path: ConnectionPath
+  remotePaused: boolean
+  remotePausedByBackground: boolean
 }
 
 /** 状态条上的传输路径文案；路径是按 ICE 选中候选对推断的，不用于功能开关。 */
@@ -124,6 +126,10 @@ export function NetplayView(props: NetplayViewProps) {
   // 放进主 effect 的依赖里会导致改一个键位就 dispose 整个对局（联机中途崩局）。
   const turboRef = useRef(turboConfigFromHz(props.turboHz))
   const settingsOpenRef = useRef(props.settingsOpen ?? false)
+  /** 当前锁步暂停是否由网络掉线引起，避免页面重新可见时把掉线暂停误恢复 */
+  const networkPausedRef = useRef(false)
+  /** 本地是否因为页面隐藏而暂停；只有这个标志为真时才在可见后自动恢复 */
+  const backgroundPausedRef = useRef(false)
   const runtime = useRef<{
     emulator: Emulator | undefined
     renderer: Renderer | undefined
@@ -216,10 +222,37 @@ export function NetplayView(props: NetplayViewProps) {
 
   /** 掉线/主动离开都先暂停锁步（一方继续推进会 desync） */
   useEffect(() => {
+    const paused = peerLeft || peerLostAt !== null
+    networkPausedRef.current = paused
     const session = runtime.current.session
     if (!session) return
-    session.setPaused(peerLeft || peerLostAt !== null)
+    session.setPaused(paused)
   }, [peerLeft, peerLostAt])
+
+  /**
+   * 页面隐藏 = 浏览器会节流 rAF / 定时器。必须主动通知对端暂停，
+   * 否则对端只看到“输入不来了”，会误判成网络卡顿。
+   *
+   * 这里不新增协议字段：复用 pause/resume，后台标记放在保留的 peerId 值里，
+   * 老客户端也能安全解析（只是不知道具体原因）。
+   */
+  useEffect(() => {
+    const onVisibility = (): void => {
+      const session = runtime.current.session
+      if (!session) return
+      if (document.visibilityState === 'hidden') {
+        backgroundPausedRef.current = true
+        session.setPaused(true, 'background')
+        return
+      }
+      if (!backgroundPausedRef.current) return
+      backgroundPausedRef.current = false
+      // 网络掉线导致的暂停不能被“切回前台”误恢复
+      if (!networkPausedRef.current) session.setPaused(false, 'background')
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
 
   /** 主动离开没有“等 10 秒重连”的意义：立即结束并给出不同文案 */
   useEffect(() => {
@@ -667,6 +700,11 @@ export function NetplayView(props: NetplayViewProps) {
         lastHudAt: 0,
         rttMs: 0,
       }
+      // 如果建链/加载 ROM 期间页面已经切到后台，会话一创建就通知对端暂停
+      if (globalThis.document?.visibilityState === 'hidden') {
+        backgroundPausedRef.current = true
+        session.setPaused(true, 'background')
+      }
       linkState.active = true
 
       const loop = (): void => {
@@ -700,6 +738,8 @@ export function NetplayView(props: NetplayViewProps) {
             rttMs: entry.rttMs || snapshot.rttMs,
             fps: snapshot.fps,
             path: entry.path,
+            remotePaused: snapshot.remotePaused,
+            remotePausedByBackground: snapshot.remotePausedByBackground,
           })
         }
         entry.raf = requestAnimationFrame(loop)

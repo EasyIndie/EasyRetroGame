@@ -20,6 +20,13 @@ import {
   type Slot,
 } from './lockstep.ts'
 
+/**
+ * `pause` 消息没有单独的 reason 字段（避免为一条 UI 文案升协议版本）。
+ * `peerId` 在 pause/resume 里只是发送者标记，双方都没有手动暂停；
+ * 因此用保留值 `background` 表示“页面隐藏/浏览器切后台”，其余值按手动暂停处理。
+ */
+const BACKGROUND_PAUSE_PEER_ID = 'background'
+
 export interface NetplaySessionOptions {
   emulator: Emulator
   transport: Transport
@@ -70,6 +77,10 @@ export interface NetplaySnapshot {
   hashesReceived: number
   /** 估算 RTT（毫秒，基于摘要包往返） */
   rttMs: number
+  /** 对端是否通过 pause 消息暂停了锁步 */
+  remotePaused: boolean
+  /** 对端暂停是否因为页面隐藏/浏览器切后台 */
+  remotePausedByBackground: boolean
 }
 
 export class NetplaySession {
@@ -100,6 +111,8 @@ export class NetplaySession {
   /** 双方约定在未来某个帧号同时提高延迟 */
   private pendingDelay: { frame: number; inputDelay: number } | null = null
   private lastDelayIncreaseAt = 0
+  private remotePaused = false
+  private remotePausedByBackground = false
 
   constructor(options: NetplaySessionOptions) {
     this.emulator = options.emulator
@@ -217,9 +230,13 @@ export class NetplaySession {
       case 'pause':
         // MVP：对端暂停时本地也停（避免一方独自推进导致 desync）
         this.paused = true
+        this.remotePaused = true
+        this.remotePausedByBackground = message.peerId === BACKGROUND_PAUSE_PEER_ID
         return
       case 'resume':
         this.paused = false
+        this.remotePaused = false
+        this.remotePausedByBackground = false
         return
       default:
         return
@@ -228,8 +245,13 @@ export class NetplaySession {
 
   private paused = false
 
-  /** 本地暂停/恢复（会通知对端）。观战者的暂停只是本地停看，不打扰玩家。 */
-  setPaused(paused: boolean): void {
+  /**
+   * 本地暂停/恢复（会通知对端）。观战者的暂停只是本地停看，不打扰玩家。
+   *
+   * `reason` 用现有 `peerId` 字段承载，避免为 UI 文案做协议版本升级；
+   * 只有 `background` 这个保留值有特殊语义，普通 peer id 不受影响。
+   */
+  setPaused(paused: boolean, reason: 'manual' | 'background' = 'manual'): void {
     if (this.paused === paused) return
     if (this.role === 'spectator') {
       this.paused = paused
@@ -239,7 +261,7 @@ export class NetplaySession {
     this.sendMessage({
       t: paused ? 'pause' : 'resume',
       v: PROTOCOL_VERSION,
-      peerId: 'local',
+      peerId: reason === 'background' ? BACKGROUND_PAUSE_PEER_ID : 'local',
       frame: this.engine.frame,
     })
   }
@@ -381,6 +403,8 @@ export class NetplaySession {
       hashesSent: this.hashesSent,
       hashesReceived: this.hashesReceived,
       rttMs: this.rttMs,
+      remotePaused: this.remotePaused,
+      remotePausedByBackground: this.remotePausedByBackground,
     }
   }
 
@@ -399,6 +423,11 @@ function median(values: number[]): number {
 /** 供 UI 展示的中文状态文案（先说结论，再说人话，最后给一句可行动作） */
 export function describeSession(snapshot: NetplaySnapshot): string {
   if (snapshot.desyncs > 0) return `画面已不同步（${snapshot.desyncs} 次）· 建议重开一局`
+  if (snapshot.remotePaused) {
+    return snapshot.remotePausedByBackground
+      ? '对方浏览器在后台 · 对局已暂停，切回前台会自动继续'
+      : '对方暂停了 · 等待恢复'
+  }
   // "等待对端输入"是正常的偶尔现象；只有明显卡顿时才算问题，
   // 否则状态条会长期显示"等待对方输入…"，让人误以为有问题（实测 4% 卡顿也会常亮）。
   if (snapshot.stallRatio > 0.25) return '网络不稳：经常在等对方 · 试着靠近路由器或换中继'
