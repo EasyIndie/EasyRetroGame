@@ -3387,6 +3387,16 @@ button:disabled,
     transform 180ms ease;
 }
 
+/* 单人页的键位提示在底部栏内部，不能再按独立浮层定位，否则会留下空栏 */
+.stage[data-immersive='1'] .stage-bar-bottom .stage-hint {
+  position: static;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  padding: 0;
+  background: none;
+}
+
 /* 静止后只隐藏控件，不隐藏画面；触屏底部控制条始终保留 */
 .stage[data-immersive='1'][data-chrome-visible='0'] .stage-bar-top {
   opacity: 0;

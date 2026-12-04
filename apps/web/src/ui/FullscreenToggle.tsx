@@ -23,7 +23,8 @@ export function FullscreenToggle(props: FullscreenToggleProps) {
   }, [fullscreen.active, onActiveChange])
 
   useEffect(() => {
-    if (!shortcut || !fullscreen.supported) return
+    // F 只负责进入全屏；退出走 Esc 或边缘控件，避免游戏中误触退出
+    if (!shortcut || !fullscreen.supported || fullscreen.active) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.code !== 'KeyF' || event.repeat) return
       if (event.metaKey || event.ctrlKey || event.altKey) return

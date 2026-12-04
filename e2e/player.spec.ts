@@ -659,7 +659,7 @@ test('@smoke 全屏：可进入/退出，栏位仍可见（不会进得去出不
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBeNull()
 })
 
-test('@smoke 全屏快捷键 F 生效，但设置面板打开时不触发', async ({ page }) => {
+test('@smoke 全屏快捷键 F 只进入全屏，不退出；设置面板打开时不触发', async ({ page }) => {
   await page.goto('/?core=mock')
   await startBundledGame(page)
   await page.getByTestId('start').click()
@@ -672,7 +672,10 @@ test('@smoke 全屏快捷键 F 生效，但设置面板打开时不触发', asyn
   await page.getByTestId('input-settings-close').click()
   await page.keyboard.press('KeyF')
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBe('stage')
+  // 全屏中再按 F 不应退出（F 可能还是游戏按键）
   await page.keyboard.press('KeyF')
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBe('stage')
+  await page.getByTestId('fullscreen-toggle').click()
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBeNull()
 })
 
