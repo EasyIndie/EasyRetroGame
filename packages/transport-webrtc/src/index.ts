@@ -18,6 +18,76 @@ export interface SignalingChannel {
   onSignal(handler: (payload: SignalPayload) => void): () => void
 }
 
+export type CandidateAddressKind = 'mdns' | 'private' | 'virtual' | 'public' | 'unknown'
+export type ConnectionPath = 'lan' | 'wan' | 'relay' | 'virtual' | 'unknown'
+
+/** 根据 ICE 实际选中的候选对推断链路类型；只用于诊断，不能用来做安全/功能开关。 */
+export function classifyCandidateAddress(address: string | null | undefined): CandidateAddressKind {
+  const raw = address?.trim()
+  if (!raw) return 'unknown'
+  const value = raw.startsWith('[') ? raw.slice(1, raw.indexOf(']')) : raw
+  if (!value) return 'unknown'
+  if (value.endsWith('.local')) return 'mdns'
+
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value)) {
+    const [a, b] = value.split('.').map(Number) as [number, number, number, number]
+    // Clash/Surge 等代理常用的 fake-IP / benchmark 段
+    if (a === 198 && (b === 18 || b === 19)) return 'virtual'
+    // CGNAT / Tailscale 等覆盖网常用的共享地址段
+    if (a === 100 && b >= 64 && b <= 127) return 'virtual'
+    if (a === 10) return 'private'
+    if (a === 172 && b >= 16 && b <= 31) return 'private'
+    if (a === 192 && b === 168) return 'private'
+    if (a === 169 && b === 254) return 'private'
+    if (a === 127) return 'private'
+    if (a === 0) return 'unknown'
+    return 'public'
+  }
+
+  if (value.includes(':')) {
+    const lower = value.toLowerCase()
+    if (lower === '::' || lower === '::1') return 'private'
+    // ULA / link-local；不是公网地址，但不一定是同一个局域网
+    if (/^f[cd]/.test(lower) || /^fe[89ab]/.test(lower)) return 'private'
+    return 'public'
+  }
+
+  return 'unknown'
+}
+
+export interface CandidatePair {
+  localType: string
+  localAddress: string
+  remoteType: string
+  remoteAddress: string
+}
+
+/** 把选中的 candidate pair 归成用户能理解的链路类型。 */
+export function classifyConnectionPath(
+  local: Pick<CandidatePair, 'localType' | 'localAddress'> | undefined,
+  remote: Pick<CandidatePair, 'remoteType' | 'remoteAddress'> | undefined,
+): ConnectionPath {
+  if (local?.localType === 'relay' || remote?.remoteType === 'relay') return 'relay'
+  const localKind = classifyCandidateAddress(local?.localAddress)
+  const remoteKind = classifyCandidateAddress(remote?.remoteAddress)
+  if (localKind === 'virtual' || remoteKind === 'virtual') return 'virtual'
+
+  const localIsLan = local?.localType === 'host' && (localKind === 'private' || localKind === 'mdns')
+  const remoteIsLan = remote?.remoteType === 'host' && (remoteKind === 'private' || remoteKind === 'mdns')
+  if (localIsLan && remoteIsLan) return 'lan'
+
+  const types = [local?.localType, remote?.remoteType]
+  if (
+    types.includes('srflx') ||
+    types.includes('prflx') ||
+    localKind === 'public' ||
+    remoteKind === 'public'
+  ) {
+    return 'wan'
+  }
+  return 'unknown'
+}
+
 export interface ConnectionQuality {
   /** 往返时延（毫秒） */
   rttMs: number
@@ -27,6 +97,8 @@ export interface ConnectionQuality {
   packetsLost: number
   /** 已收到消息数 */
   packetsReceived: number
+  /** 实际选中的候选对推断出的链路类型 */
+  path: ConnectionPath
 }
 
 export interface WebRtcTransportOptions {
@@ -53,6 +125,12 @@ export interface WebRtcTransport extends Transport {
   /** 诊断：本地候选类型统计与连接状态（UI 展示用） */
   readonly diagnostics: {
     candidateTypes: Record<string, number>
+    /** 本地 host 候选里出现代理/VPN 虚拟网卡（198.18/15、100.64/10） */
+    hasVirtualHost: boolean
+    /** 本地 host 候选只有 mDNS 地址：浏览器隐藏了物理网卡，无法直接判断是否 TUN */
+    hasOnlyMdnsHost: boolean
+    /** 当前实际选中的候选对推断出的链路类型 */
+    path: ConnectionPath
     connectionState: RTCPeerConnectionState
     iceConnectionState: RTCIceConnectionState
     iceGatheringState: RTCIceGatheringState
@@ -156,6 +234,13 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
     if (!candidate) return
     const type = /typ (\w+)/.exec(candidate.candidate)?.[1] ?? 'unknown'
     candidateTypes[type] = (candidateTypes[type] ?? 0) + 1
+    const address = candidate.address || candidate.candidate.split(' ')[4] || ''
+    if (type === 'host') {
+      hostCandidateCount += 1
+      const kind = classifyCandidateAddress(address)
+      if (kind === 'virtual') hasVirtualHost = true
+      if (kind === 'mdns') mdnsHostCount += 1
+    }
     options.signaling.send({
       kind: 'ice',
       candidate: candidate.candidate,
@@ -175,6 +260,11 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
   let remoteDescriptionSet = false
   /** 诊断信息：候选类型统计，用于判断是否需要 TURN */
   const candidateTypes: Record<string, number> = {}
+  /** 本地 host 里是否只有代理/VPN 的虚拟网卡；用于给出可操作的失败提示 */
+  let hasVirtualHost = false
+  let hostCandidateCount = 0
+  let mdnsHostCount = 0
+  let connectionPath: ConnectionPath = 'unknown'
 
   const negotiationQueue: Promise<void>[] = []
   options.signaling.onSignal((payload) => {
@@ -231,16 +321,42 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
   const sampleQuality = async (): Promise<void> => {
     try {
       const stats = await pc.getStats()
+      const reports = new Map<string, Record<string, unknown>>()
       stats.forEach((report) => {
-        if (report.type === 'candidate-pair' && report.state === 'succeeded' && report.currentRoundTripTime) {
-          const rtt = report.currentRoundTripTime * 1000
+        const row = report as unknown as Record<string, unknown>
+        if (typeof row.id === 'string') reports.set(row.id, row)
+        if (row.type === 'candidate-pair' && row.state === 'succeeded' && row.currentRoundTripTime) {
+          const rtt = Number(row.currentRoundTripTime) * 1000
           rttSamples.push(rtt)
           if (rttSamples.length > 20) rttSamples.shift()
         }
-        if (report.type === 'data-channel') {
-          // 保留：某些浏览器会提供 messageSent/messageReceived
-        }
       })
+
+      // 优先用 transport.selectedCandidatePairId；部分实现只给 nominated/succeeded pair。
+      let pair: Record<string, unknown> | undefined
+      for (const row of reports.values()) {
+        if (row.type === 'transport' && typeof row.selectedCandidatePairId === 'string') {
+          pair = reports.get(row.selectedCandidatePairId)
+          if (pair) break
+        }
+      }
+      if (!pair) {
+        for (const row of reports.values()) {
+          if (row.type !== 'candidate-pair' || row.state !== 'succeeded') continue
+          if (!pair || row.nominated === true) pair = row
+        }
+      }
+      if (pair && typeof pair.localCandidateId === 'string' && typeof pair.remoteCandidateId === 'string') {
+        const local = reports.get(pair.localCandidateId)
+        const remote = reports.get(pair.remoteCandidateId)
+        if (local && remote) {
+          connectionPath = classifyConnectionPath(
+            { localType: String(local.candidateType ?? ''), localAddress: String(local.address ?? '') },
+            { remoteType: String(remote.candidateType ?? ''), remoteAddress: String(remote.address ?? '') },
+          )
+        }
+      }
+
       if (rttSamples.length > 0) {
         const mean = rttSamples.reduce((sum, value) => sum + value, 0) / rttSamples.length
         const variance = rttSamples.reduce((sum, value) => sum + (value - mean) ** 2, 0) / rttSamples.length
@@ -249,6 +365,7 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
           jitterMs: Math.sqrt(variance),
           packetsLost,
           packetsReceived,
+          path: connectionPath,
         })
       }
     } catch {
@@ -274,12 +391,10 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
             .map(([type, count]) => `${type}×${count}`)
             .join(' / ') || '未收集到候选'
         throw new Error(
-          `P2P 连接超时（${Math.round(timeoutMs / 1000)}s）。本地候选：${types}；连接状态：${pc.connectionState}/${pc.iceConnectionState}。` +
-            (candidateTypes.relay
-              ? ''
-              : '没有 relay 候选说明当前没有 TURN 服务器，严格 NAT 或跨网段会失败。'),
+          `P2P 连接超时（${Math.round(timeoutMs / 1000)}s）。本地候选：${types}；连接状态：${pc.connectionState}/${pc.iceConnectionState}。`,
         )
       }
+      void sampleQuality()
       qualityTimer ??= setInterval(() => void sampleQuality(), 2000)
     },
 
@@ -309,6 +424,9 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
     get diagnostics() {
       return {
         candidateTypes: { ...candidateTypes },
+        hasVirtualHost,
+        hasOnlyMdnsHost: hostCandidateCount > 0 && mdnsHostCount === hostCandidateCount,
+        path: connectionPath,
         connectionState: pc.connectionState,
         iceConnectionState: pc.iceConnectionState,
         iceGatheringState: pc.iceGatheringState,

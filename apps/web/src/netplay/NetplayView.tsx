@@ -27,7 +27,12 @@ import {
   recommendInputDelay,
   sendRom,
 } from '@erg/netplay'
-import { createRelayTransport, createWebRtcTransport, parseIceServers } from '@erg/transport-webrtc'
+import {
+  createRelayTransport,
+  createWebRtcTransport,
+  parseIceServers,
+  type ConnectionPath,
+} from '@erg/transport-webrtc'
 import { createBroadcastTransport } from '@erg/transport-broadcast'
 import { createFanoutTransport } from './fanout.ts'
 import { loadEmulator } from '../player/loadCore.ts'
@@ -78,6 +83,17 @@ interface LiveSession {
   desyncs: number
   rttMs: number
   fps: number
+  path: ConnectionPath
+}
+
+/** 状态条上的传输路径文案；路径是按 ICE 选中候选对推断的，不用于功能开关。 */
+function transportPathText(label: 'P2P' | '中继' | '本机', path: ConnectionPath): string {
+  if (label === '中继') return '传输 中继'
+  if (label === '本机') return '传输 本机'
+  if (path === 'lan') return '传输 P2P · 局域网'
+  if (path === 'wan') return '传输 P2P · 公网'
+  if (path === 'virtual') return '传输 P2P · 代理/VPN'
+  return '传输 P2P'
 }
 
 /** 建链/ROM 传输期间最多缓存多少条会话消息（约 20 秒的 60Hz 输入） */
@@ -116,6 +132,7 @@ export function NetplayView(props: NetplayViewProps) {
     detachKeyboard: (() => void) | undefined
     session: NetplaySession | undefined
     transportLabel: 'P2P' | '中继' | '本机'
+    path: ConnectionPath
     clock: FrameClock | undefined
     raf: number | undefined
     lastHudAt: number
@@ -129,6 +146,7 @@ export function NetplayView(props: NetplayViewProps) {
     detachKeyboard: undefined,
     session: undefined,
     transportLabel: 'P2P',
+    path: 'unknown',
     clock: undefined,
     raf: undefined,
     lastHudAt: 0,
@@ -362,6 +380,7 @@ export function NetplayView(props: NetplayViewProps) {
             connectTimeoutMs: 8000,
             onQuality: (quality) => {
               runtime.current.rttMs = quality.rttMs
+              runtime.current.path = quality.path
             },
             onStateChange: (state) => {
               if (!linkState.active) return
@@ -378,13 +397,22 @@ export function NetplayView(props: NetplayViewProps) {
           p2p?.close()
           console.warn('[netplay] P2P 失败，降级中继：', cause, diagnostic)
           const reason = cause instanceof Error ? cause.message : '未知原因'
-          // 没有 relay 候选 = 没配 TURN，严格 NAT / 跨网段必然打不通，提示要具体
-          const noTurn = diagnostic && !diagnostic.candidateTypes.relay
-          setNotice(
-            `P2P 未连上（${reason}）。${
-              noTurn ? '本地候选里没有 relay，说明当前没有 TURN 服务器，严格 NAT 或跨网段会失败。' : ''
-            }已自动切换到中继模式。`,
-          )
+          /**
+           * 失败提示要能指导用户动作：
+           *   - 198.18/15、100.64/10 的 host 候选 = 代理/VPN 虚拟网卡，浏览器不会用物理网卡；
+           *   - 没有 relay 候选 = 没配 TURN，严格 NAT / 跨网段会失败。
+           */
+          const virtualNetwork = diagnostic?.hasVirtualHost === true
+          const mdnsOnly = diagnostic?.hasOnlyMdnsHost === true
+          const noTurn = diagnostic !== undefined && !diagnostic.candidateTypes.relay
+          const advice = virtualNetwork
+            ? '检测到代理/VPN 虚拟网卡（198.18.x / 100.64.x）：浏览器无法使用物理局域网地址，请关闭 TUN/增强模式后重试。'
+            : mdnsOnly
+              ? '浏览器只拿到 mDNS 本地候选（看不到物理 IP）。如果当前开着代理/VPN/TUN，请关闭增强模式后重试；否则检查 AP 隔离和防火墙。'
+              : noTurn
+                ? '本地候选里没有 relay，说明当前没有 TURN 服务器，严格 NAT 或跨网段会失败。'
+                : ''
+          setNotice(`P2P 未连上（${reason}）。${advice}已自动切换到中继模式。`)
           label.value = '中继'
           kinds.push('中继')
           return createRelayTransport({ channel: lobbyRelayChannel(peerId), to: peerId })
@@ -632,6 +660,7 @@ export function NetplayView(props: NetplayViewProps) {
         detachKeyboard,
         session,
         transportLabel: label.value,
+        path: 'unknown',
         clock: new FrameClock({ fps: av.fps || 60, maxCatchUpFrames: 4 }),
         raf: undefined,
         lastHudAt: 0,
@@ -669,6 +698,7 @@ export function NetplayView(props: NetplayViewProps) {
             desyncs: snapshot.desyncs,
             rttMs: entry.rttMs || snapshot.rttMs,
             fps: snapshot.fps,
+            path: entry.path,
           })
         }
         entry.raf = requestAnimationFrame(loop)
@@ -879,6 +909,9 @@ export function NetplayView(props: NetplayViewProps) {
 
       <div className="stage-bar stage-bar-bottom stage-sync" data-testid="netplay-sync">
         <span className={live && live.desyncs === 0 ? 'sync-ok' : 'sync-bad'}>{statusText}</span>
+        <span data-testid="netplay-transport" title="按 ICE 实际选中的候选对推断，不代表物理网络位置">
+          {transportPathText(runtime.current.transportLabel, live?.path ?? runtime.current.path)}
+        </span>
         {dev && (
           <>
             <span>帧 {live?.frame ?? 0}</span>
@@ -890,7 +923,6 @@ export function NetplayView(props: NetplayViewProps) {
             <span className={live && live.desyncs > 0 ? 'sync-bad' : 'sync-ok'}>
               不同步 {live?.desyncs ?? 0}
             </span>
-            <span data-testid="netplay-transport">传输 {runtime.current.transportLabel}</span>
             <DevBadge />
           </>
         )}
