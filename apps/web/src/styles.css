@@ -3355,7 +3355,8 @@ button:disabled,
 }
 
 .stage[data-immersive='1'] .stage-bar-top {
-  top: 8px;
+  /* macOS/Chrome 全屏时仍可能保留标题栏/交通灯区域；留出安全上边距，避免浮层被挡住 */
+  top: max(44px, env(safe-area-inset-top));
 }
 
 .stage[data-immersive='1'] .stage-bar-bottom {
@@ -3419,7 +3420,7 @@ button:disabled,
 .stage[data-immersive='1'][data-chrome-visible='0']::after {
   content: '';
   position: absolute;
-  top: 0;
+  top: max(40px, env(safe-area-inset-top));
   left: 50%;
   z-index: 6;
   width: 64px;
