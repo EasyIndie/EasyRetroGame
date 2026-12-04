@@ -37,7 +37,7 @@ import { DevBadge } from '../ui/DevBadge.tsx'
 import { KeyHints } from '../ui/KeyHints.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { FullscreenToggle } from '../ui/FullscreenToggle.tsx'
-import { useImmersiveChrome } from '../ui/useImmersiveChrome.ts'
+import { FullscreenExitButton } from '../ui/FullscreenExitButton.tsx'
 import { IconClose, IconKeyboard } from '../ui/icons.tsx'
 import { useDevMode } from '../dev/useDevMode.ts'
 import { useLobby } from './useLobby.ts'
@@ -137,7 +137,6 @@ export function NetplayView(props: NetplayViewProps) {
 
   const [live, setLive] = useState<LiveSession | null>(null)
   const [fullscreenActive, setFullscreenActive] = useState(false)
-  const chromeVisible = useImmersiveChrome(fullscreenActive)
   const [error, setError] = useState<string | undefined>(undefined)
   const [starting, setStarting] = useState(false)
   const [notice, setNotice] = useState<string | undefined>(undefined)
@@ -804,7 +803,6 @@ export function NetplayView(props: NetplayViewProps) {
       data-testid="netplay-view"
       ref={stageRef}
       data-immersive={fullscreenActive ? '1' : undefined}
-      data-chrome-visible={chromeVisible ? '1' : '0'}
     >
       <div className="stage-bar stage-bar-top">
         <div className="stage-title">
@@ -922,6 +920,7 @@ export function NetplayView(props: NetplayViewProps) {
           )}
         </p>
       )}
+      {fullscreenActive && <FullscreenExitButton />}
       {props.settingsPanel}
     </div>
   )

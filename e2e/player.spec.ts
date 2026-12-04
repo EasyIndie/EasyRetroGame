@@ -621,7 +621,7 @@ test('@smoke 选中亮色后，首帧之前就应用主题（无暗色闪烁）'
   expect(theme).toBe('light')
 })
 
-test('@smoke 全屏：可进入/退出，栏位仍可见（不会进得去出不来）', async ({ page }) => {
+test('@smoke 全屏只保留画面和退出按钮（栏位隐藏）', async ({ page }) => {
   await page.goto('/?core=mock')
   await startBundledGame(page)
   await page.getByTestId('start').click()
@@ -633,30 +633,14 @@ test('@smoke 全屏：可进入/退出，栏位仍可见（不会进得去出不
 
   await toggle.click()
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBe('stage')
-  // 全屏后仍然能暂停/退出：按钮不能跟着消失
-  await expect(toggle).toHaveAttribute('aria-label', '退出全屏')
-  await expect(page.getByTestId('pause')).toBeVisible()
-  await expect(page.getByTestId('exit')).toBeVisible()
+  // 全屏不再显示任何栏位，只留一个退出按钮
+  await expect(page.locator('.stage-bar-top')).toBeHidden()
+  await expect(page.locator('.stage-bar-bottom')).toBeHidden()
+  await expect(page.getByTestId('fullscreen-exit')).toBeVisible()
 
-  // 全屏后设置面板也必须在 .stage 子树内可见
-  await page.getByTestId('open-settings').click()
-  await expect(page.getByTestId('input-settings')).toBeVisible()
-  await page.getByTestId('input-settings-close').click()
-  await expect(page.getByTestId('input-settings')).toBeHidden()
-
-  // 沉浸态：静止后控件淡出；游戏输入不会频繁把栏位叫回来
-  const topBar = page.locator('.stage-bar-top')
-  await page.waitForTimeout(2700)
-  await expect(topBar).toHaveCSS('opacity', '0')
-  await page.mouse.move(640, 320)
-  await page.keyboard.press('KeyZ')
-  await expect(topBar).toHaveCSS('opacity', '0')
-  // 只有靠近顶部/底部边缘才唤出
-  await page.mouse.move(20, 20)
-  await expect(topBar).toHaveCSS('opacity', '1')
-
-  await toggle.click()
+  await page.getByTestId('fullscreen-exit').click()
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBeNull()
+  await expect(toggle).toBeVisible()
 })
 
 test('@smoke 全屏快捷键 F 只进入全屏，不退出；设置面板打开时不触发', async ({ page }) => {
@@ -675,7 +659,7 @@ test('@smoke 全屏快捷键 F 只进入全屏，不退出；设置面板打开�
   // 全屏中再按 F 不应退出（F 可能还是游戏按键）
   await page.keyboard.press('KeyF')
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBe('stage')
-  await page.getByTestId('fullscreen-toggle').click()
+  await page.getByTestId('fullscreen-exit').click()
   await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? null)).toBeNull()
 })
 

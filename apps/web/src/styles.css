@@ -3327,9 +3327,9 @@ button:disabled,
 /* ---------- 全屏 ---------- */
 
 /*
- * 全屏不是“把同一个页面放大”，而是进入沉浸态：
- * 画面独占视口，栏位变成浮层；静止 2.4 秒后淡出，鼠标/触摸/键盘活动再唤出。
- * 这样既保留退出/设置入口，又不会让状态条长期压在画面上。
+ * 全屏只保留画面 + 一个退出按钮。
+ * 不再渲染顶/底栏、状态条和键位提示：避免浮层遮挡、显隐和浏览器标题栏适配，
+ * 也避免游戏画面从浮层缝隙里漏出。退出全屏可用右上角按钮或 Esc。
  */
 .stage[data-immersive='1'] {
   position: relative;
@@ -3340,28 +3340,9 @@ button:disabled,
 }
 
 .stage[data-immersive='1'] .stage-bar-top,
-.stage[data-immersive='1'] .stage-bar-bottom {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  z-index: 5;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--bar-bg);
-  box-shadow: var(--shadow-md);
-  backdrop-filter: blur(8px);
-  transition:
-    opacity 180ms ease,
-    transform 180ms ease;
-}
-
-.stage[data-immersive='1'] .stage-bar-top {
-  /* macOS/Chrome 全屏时仍可能保留标题栏/交通灯区域；留出安全上边距，避免浮层被挡住 */
-  top: max(44px, env(safe-area-inset-top));
-}
-
-.stage[data-immersive='1'] .stage-bar-bottom {
-  bottom: 8px;
+.stage[data-immersive='1'] .stage-bar-bottom,
+.stage[data-immersive='1'] .stage-hint {
+  display: none;
 }
 
 .stage[data-immersive='1'] .stage-screen {
@@ -3375,74 +3356,40 @@ button:disabled,
   inset: 0;
 }
 
-.stage[data-immersive='1'] .stage-hint {
+.fullscreen-exit {
   position: absolute;
-  left: 12px;
+  top: max(12px, env(safe-area-inset-top));
   right: 12px;
-  bottom: 64px;
-  z-index: 4;
-  padding: 4px 8px;
-  border-radius: var(--r-sm);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--bar-bg) 82%, transparent);
-  transition:
-    opacity 180ms ease,
-    transform 180ms ease;
+  color: var(--fg);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
 }
 
-/* 单人页的键位提示在底部栏内部，不能再按独立浮层定位，否则会留下空栏 */
-.stage[data-immersive='1'] .stage-bar-bottom .stage-hint {
-  position: static;
-  left: auto;
-  right: auto;
-  bottom: auto;
-  padding: 0;
-  background: none;
+.fullscreen-exit:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
-/* 控件出现时把画面裁到浮层之间，避免游戏从上下缝隙漏出；控件隐藏后恢复全屏画面 */
-.stage[data-immersive='1'][data-chrome-visible='1'] .stage-fit {
-  clip-path: inset(96px 0 80px);
-}
-
-/* 静止后只隐藏控件，不隐藏画面；触屏底部控制条始终保留 */
-.stage[data-immersive='1'][data-chrome-visible='0'] .stage-bar-top {
-  opacity: 0;
-  transform: translateY(-6px);
-  pointer-events: none;
-}
-
-.stage[data-immersive='1'][data-chrome-visible='0'] .stage-bar-bottom {
-  opacity: 0;
-  transform: translateY(6px);
-  pointer-events: none;
-}
-
-.stage[data-immersive='1'][data-chrome-visible='0'] .stage-hint {
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* 控件隐藏时在顶部留一个很轻的把手，提示“这里可以唤出控制” */
-.stage[data-immersive='1'][data-chrome-visible='0']::after {
-  content: '';
-  position: absolute;
-  top: max(40px, env(safe-area-inset-top));
-  left: 50%;
-  z-index: 6;
-  width: 64px;
-  height: 3px;
-  border-radius: 0 0 3px 3px;
-  background: var(--border-strong);
-  opacity: 0.7;
-  pointer-events: none;
-  transform: translateX(-50%);
-}
-
+/* 触屏设备仍保留底部控制器，否则全屏后无法操作；桌面全屏完全沉浸 */
 @media (pointer: coarse) {
-  .stage[data-immersive='1'][data-chrome-visible='0'] .stage-bar-bottom {
-    opacity: 1;
-    transform: none;
-    pointer-events: auto;
+  .stage[data-immersive='1'] .stage-bar-bottom {
+    display: flex;
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    z-index: 5;
   }
 }
 
