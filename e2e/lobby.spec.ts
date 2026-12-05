@@ -172,6 +172,8 @@ test('@smoke 大厅换游戏支持搜索/筛选/排序，长列表有滚动区',
 })
 
 test('@smoke 房主换游戏后，受邀方明确看到“需要重新准备”', async ({ browser }) => {
+  // 本条要导入 3 份 ROM + 走完整换游戏流程，3-worker 并行下会慢到 40s+，默认 45s 太紧。
+  test.setTimeout(90_000)
   const context = await browser.newContext()
   const host = await context.newPage()
   const files = ['mario.nes', 'zelda.nes', 'contra.nes'].map((name, index) => {
@@ -194,10 +196,14 @@ test('@smoke 房主换游戏后，受邀方明确看到“需要重新准备”'
 
   await host.getByTestId('lobby-change-game').click()
   await host.getByTestId('rom-search-input').fill('zelda')
-  // 过滤结果会随 React 重渲染；等列表稳定到只剩一条再点，避免并行门禁下点到被替换的 DOM 节点。
+  // 过滤结果会随 React 重渲染；等列表稳定到只剩一条、且内容确实是 zelda 再点，
+  // 避免并行门禁下点到被替换的 DOM 节点（count=1 的瞬间可能还是旧行）。
   const filtered = host.locator('[data-testid^="picker-rom-"]')
   await expect(filtered).toHaveCount(1)
+  await expect(filtered.first()).toContainText('zelda.nes')
   await filtered.first().click()
+  // 点击确实注册：picker 应立即关闭（否则上面的 click 落在了旧节点上）
+  await expect(host.getByTestId('lobby-picker')).toBeHidden()
 
   await expect(guest.getByTestId('lobby-game-changed')).toContainText('zelda.nes')
   await expect(guest.getByTestId('lobby-game-changed')).toContainText('重新准备')
