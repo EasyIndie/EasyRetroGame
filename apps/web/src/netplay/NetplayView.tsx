@@ -92,6 +92,7 @@ interface LiveSession {
 
 /** 状态条上的传输路径文案；路径是按 ICE 选中候选对推断的，不用于功能开关。 */
 function transportPathText(label: 'P2P' | '中继' | '本机', path: ConnectionPath): string {
+  if (path === 'relay') return '传输 中继'
   if (label === '中继') return '传输 中继'
   if (label === '本机') return '传输 本机'
   if (path === 'lan') return '传输 P2P · 局域网'

@@ -195,6 +195,21 @@ describe('ROM 直传 · 传输护栏', () => {
     await expect(receiveRom(relay)).rejects.toThrow(/中继/)
   })
 
+  it('TURN/WebRTC relay 路径也必须被识别为不可直传', async () => {
+    const turnLike: Transport & { readonly hasRelay: boolean } = {
+      kind: 'webrtc',
+      hasRelay: true,
+      send() {},
+      onMessage() {
+        return () => {}
+      },
+      close() {},
+    }
+    const rom = { name: 'a.nes', sha1: 'a'.repeat(40), bytes: romBytes(64) }
+    expect(() => createRomSender({ transport: turnLike, rom })).toThrow(/中继/)
+    await expect(sendRom(turnLike, rom)).rejects.toThrow(/中继/)
+  })
+
   it('对方声明的 bytes/chunks 不合法时拒绝接收（不能信任对端分配内存）', async () => {
     const pair = createLoopbackPair()
     const errors: string[] = []

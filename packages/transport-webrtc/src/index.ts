@@ -130,6 +130,13 @@ export interface WebRtcTransport extends Transport {
   readonly state: 'connecting' | 'connected' | 'disconnected' | 'failed'
   /** DataChannel 发送缓冲积压（ROM 分块背压用） */
   readonly bufferedAmount: number
+  /**
+   * 实际选中的候选对是否是 TURN relay。
+   *
+   * 对 ROM 直传是硬护栏：TURN 是服务器中继，ROM 字节不能从这条链路走。
+   * 只有确认选中 relay 才为 true；P2P 直连不会误伤。
+   */
+  readonly hasRelay: boolean
   /** 建立连接（host 发起 offer，guest 等待） */
   connect(): Promise<void>
   /** 断开 */
@@ -293,6 +300,7 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
   let hostCandidateCount = 0
   let mdnsHostCount = 0
   let connectionPath: ConnectionPath = 'unknown'
+  let relaySelected = false
 
   const negotiationQueue: Promise<void>[] = []
   options.signaling.onSignal((payload) => {
@@ -382,6 +390,7 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
             { localType: String(local.candidateType ?? ''), localAddress: String(local.address ?? '') },
             { remoteType: String(remote.candidateType ?? ''), remoteAddress: String(remote.address ?? '') },
           )
+          if (connectionPath === 'relay') relaySelected = true
         }
       }
 
@@ -422,7 +431,9 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
           `P2P 连接超时（${Math.round(timeoutMs / 1000)}s）。本地候选：${types}；连接状态：${pc.connectionState}/${pc.iceConnectionState}。`,
         )
       }
-      void sampleQuality()
+      // 必须在 resolve 前拿到 selected candidate pair：ROM 直传紧接着 connect 后开始，
+      // 如果这里不采样，TURN relay 可能被误判成 P2P 并放行 ROM。
+      await sampleQuality()
       qualityTimer ??= setInterval(() => void sampleQuality(), 2000)
     },
 
@@ -447,6 +458,16 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
 
     get bufferedAmount() {
       return channel?.bufferedAmount ?? 0
+    },
+
+    get hasRelay() {
+      // 极端情况下 getStats 还没给出 selected pair：只要本地存在 relay candidate 且路径未知，
+      // 也按 relay 处理，宁可拒绝 ROM 直传也不能让字节从 TURN 走。
+      return (
+        relaySelected ||
+        connectionPath === 'relay' ||
+        (connectionPath === 'unknown' && (candidateTypes['relay'] ?? 0) > 0)
+      )
     },
 
     get diagnostics() {

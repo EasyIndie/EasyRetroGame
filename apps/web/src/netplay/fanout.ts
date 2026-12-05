@@ -45,7 +45,11 @@ export function createFanoutTransport(members: FanoutMember[]): FanoutTransport 
       return list.length
     },
     get hasRelay() {
-      return list.some((member) => member.transport.kind === 'relay')
+      return list.some(
+        (member) =>
+          member.transport.kind === 'relay' ||
+          (member.transport as Transport & { readonly hasRelay?: boolean }).hasRelay === true,
+      )
     },
     send(raw) {
       for (const member of list) member.transport.send(raw)

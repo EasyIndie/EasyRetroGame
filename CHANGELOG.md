@@ -9,6 +9,12 @@
 **这一版把"联机要先有 ROM"这件事彻底拿掉了**：受邀方打开链接就在大厅里，双方点准备，
 房主的 ROM 直接传到对方设备上，然后开打。
 
+### TURN 中继实验（2026-12）
+
+- ECS coturn 提供 UDP TURN relay，测试入口仍通过 `?ice=turn:...`，默认不启用；
+- WebRTC transport 暴露 `hasRelay`，TURN relay 路径拒绝 ROM 直传，UI 不再把 relay 标成 P2P；
+- ADR 0007 与 task 034 记录实验状态、凭证/安全组要求和回滚方式。
+
 ### 联机质量指标与可用性探针（2026-12）
 
 - 新增 `@erg/telemetry` 联机质量聚合：S/A/F 评级、LAN/公网门槛、帧率/卡顿/RTT/抖动百分位；
