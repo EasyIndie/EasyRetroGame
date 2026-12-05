@@ -85,6 +85,7 @@ interface LiveSession {
   stallRatio: number
   desyncs: number
   resyncs: number
+  rollbacks: number
   rttMs: number
   fps: number
   path: ConnectionPath
@@ -723,6 +724,8 @@ export function NetplayView(props: NetplayViewProps) {
         coreBuildId: props.coreBuildId,
         inputDelay: negotiatedDelay,
         initialRttMs: label.value === '中继' ? lobbyRttMs * 2 : 0,
+        // 回滚模式：用 ?rollback=1 开启（观战不支持回滚，需两个玩家输入都预测）
+        ...(params.get('rollback') === '1' && !spectator ? { rollback: true } : {}),
         ...(lobbyIsHost && !spectator ? { adjustInputDelay: true, resyncAuthority: true } : {}),
         ...(spectator ? { role: 'spectator' as const } : {}),
         /**
@@ -833,6 +836,7 @@ export function NetplayView(props: NetplayViewProps) {
             stallRatio: snapshot.stallRatio,
             desyncs: snapshot.desyncs,
             resyncs: snapshot.resyncs,
+            rollbacks: snapshot.rollbacks,
             rttMs: entry.rttMs || snapshot.rttMs,
             fps: snapshot.fps,
             path: entry.path,

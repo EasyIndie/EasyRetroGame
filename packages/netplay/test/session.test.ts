@@ -128,6 +128,43 @@ describe('netplay session · loopback', () => {
     sessionB.dispose()
   })
 
+  it('rollback 模式：loopback 下双方同步推进且 desync=0', () => {
+    const pair = createLoopbackPair()
+    const emulatorA = createMockEmulator()
+    const emulatorB = createMockEmulator()
+    emulatorA.loadRom(ROM)
+    emulatorB.loadRom(ROM)
+    const sessionA = new NetplaySession({
+      emulator: emulatorA,
+      transport: pair.a,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      rollback: true,
+      readInput: () => 0b1,
+    })
+    const sessionB = new NetplaySession({
+      emulator: emulatorB,
+      transport: pair.b,
+      localSlot: 1,
+      players: 2,
+      coreBuildId: 'mock',
+      rollback: true,
+      readInput: () => 0b10,
+    })
+    for (let index = 0; index < 120; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    expect(sessionA.snapshot().frame).toBeGreaterThan(100)
+    expect(sessionA.snapshot().desyncs).toBe(0)
+    expect(sessionB.snapshot().desyncs).toBe(0)
+    // 回滚模式没有锁步输入延迟
+    expect(sessionA.snapshot().inputDelay).toBe(0)
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
   it('断线重连后受邀方可主动请求快照追帧', () => {
     const pair = createLoopbackPair()
     const emulatorA = createMockEmulator()
@@ -370,6 +407,7 @@ describe('describeSession · 状态文案', () => {
     desyncs: 0,
     resends: 0,
     resyncs: 0,
+    rollbacks: 0,
     hashesSent: 1,
     hashesReceived: 1,
     rttMs: 20,

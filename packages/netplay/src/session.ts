@@ -17,8 +17,10 @@ import {
   MAX_INPUT_DELAY,
   MIN_INPUT_DELAY,
   recommendInputDelay,
+  type LockstepStats,
   type Slot,
 } from './lockstep.ts'
+import { RollbackEngine, type RollbackStats } from './rollback.ts'
 
 /**
  * `pause` 消息没有单独的 reason 字段（避免为一条 UI 文案升协议版本）。
@@ -65,6 +67,11 @@ export interface NetplaySessionOptions {
    * 受邀方收到 snapshot 后 deserialize + 对齐帧号继续。
    */
   resyncAuthority?: boolean
+  /**
+   * 使用回滚网络（GGPO 风格，task 040）：本地输入立即生效，对端输入预测 + 回滚纠正。
+   * 默认 false（延迟锁步）。开启后自适应输入延迟不再生效（回滚没有锁步意义上的延迟）。
+   */
+  rollback?: boolean
 }
 
 export interface NetplaySnapshot {
@@ -79,6 +86,8 @@ export interface NetplaySnapshot {
   resends: number
   /** 累计发生过的重同步次数（desync 自动恢复 / 快照对齐） */
   resyncs: number
+  /** 累计回滚次数（仅回滚模式；锁步为 0） */
+  rollbacks: number
   /** 已收到/发出的状态摘要数量 */
   hashesSent: number
   hashesReceived: number
@@ -99,7 +108,7 @@ export interface NetplaySnapshot {
 }
 
 export class NetplaySession {
-  readonly engine: LockstepEngine
+  readonly engine: LockstepEngine | RollbackEngine
   private readonly emulator: Emulator
   private readonly transport: Transport
   private readonly hashInterval: number
@@ -124,6 +133,8 @@ export class NetplaySession {
   private readonly adjustInputDelay: boolean
   /** 是否由本端发起 desync 重同步（只房主为 true） */
   private readonly resyncAuthority: boolean
+  /** 回滚模式（task 040）：本地输入立即生效，对端输入预测 + 回滚 */
+  private readonly rollback: boolean
   /** 防止同一帧的 desync 触发多次重同步 */
   private resyncInProgress = false
   private resyncs = 0
@@ -150,30 +161,41 @@ export class NetplaySession {
     this.mirrorInput = options.mirrorInput
     this.adjustInputDelay = options.adjustInputDelay === true
     this.resyncAuthority = options.resyncAuthority === true
+    this.rollback = options.rollback === true
     this.rttMs = options.initialRttMs ?? 0
 
-    // 初始延迟：优先用调用方给的值（已按实测 RTT/传输方式算过），否则按保守值起步
-    const inputDelay = Math.max(
-      MIN_INPUT_DELAY,
-      Math.min(MAX_INPUT_DELAY, options.inputDelay ?? recommendInputDelay({ rttMs: this.rttMs || 80 })),
-    )
+    const sendInput = (packet: { frame: number; slot: Slot; samples: Array<[number, number]> }): void => {
+      const message: InputMessage = {
+        t: 'input',
+        v: PROTOCOL_VERSION,
+        frame: packet.frame,
+        slot: packet.slot,
+        samples: packet.samples,
+      }
+      this.sendMessage(message)
+    }
 
-    this.engine = new LockstepEngine({
-      localSlot: options.localSlot,
-      players: options.players,
-      inputDelay,
-      spectator: this.role === 'spectator',
-      send: (packet) => {
-        const message: InputMessage = {
-          t: 'input',
-          v: PROTOCOL_VERSION,
-          frame: packet.frame,
-          slot: packet.slot,
-          samples: packet.samples,
-        }
-        this.sendMessage(message)
-      },
-    })
+    if (this.rollback) {
+      // 回滚模式：本地输入立即生效，对端输入预测 + 回滚。观战不支持回滚（需两个玩家输入都预测）。
+      this.engine = new RollbackEngine(this.emulator, {
+        localSlot: options.localSlot,
+        players: options.players,
+        send: sendInput,
+      })
+    } else {
+      // 初始延迟：优先用调用方给的值（已按实测 RTT/传输方式算过），否则按保守值起步
+      const inputDelay = Math.max(
+        MIN_INPUT_DELAY,
+        Math.min(MAX_INPUT_DELAY, options.inputDelay ?? recommendInputDelay({ rttMs: this.rttMs || 80 })),
+      )
+      this.engine = new LockstepEngine({
+        localSlot: options.localSlot,
+        players: options.players,
+        inputDelay,
+        spectator: this.role === 'spectator',
+        send: sendInput,
+      })
+    }
 
     this.transport.onMessage((raw) => this.handleMessage(raw))
   }
@@ -259,6 +281,8 @@ export class NetplaySession {
         this.sendMessage({ t: 'pong', v: PROTOCOL_VERSION, id: message.id, at: message.at })
         return
       case 'delay':
+        // 回滚模式没有锁步意义上的输入延迟：忽略 delay 消息（避免两套机制互相干扰）
+        if (this.rollback) return
         // 只接受"未来帧"上的提高延迟；已过期或降低延迟一律忽略（宁可不改，也不能分叉）
         if (
           Number.isInteger(message.frame) &&
@@ -380,11 +404,12 @@ export class NetplaySession {
 
   pump(): boolean {
     if (this.disposed || this.paused) return false
+    if (this.rollback) return this.pumpRollback()
     this.applyPendingDelay()
 
     // 观战者不采样输入（引擎也忽略），但仍然要推进 —— 它要显示和玩家同一帧的画面
     if (this.role === 'player') this.engine.sampleLocalInput(this.readInput())
-    const step = this.engine.tryAdvance()
+    const step = (this.engine as LockstepEngine).tryAdvance()
     if (!step) {
       if (this.stallStartedAtMs === null) this.stallStartedAtMs = Date.now()
       this.pushTick(false)
@@ -409,11 +434,32 @@ export class NetplaySession {
     return true
   }
 
+  /**
+   * 回滚模式推进：本地输入立即生效，对端输入预测；引擎内部已负责快照/回滚/重模拟。
+   * 与锁步不同，回滚**永远推进**（不等待），因此这里没有"空转"分支。
+   */
+  private pumpRollback(): boolean {
+    if (this.role === 'player') {
+      const engine = this.engine as RollbackEngine
+      engine.sampleLocalInput(this.readInput())
+      const step = engine.step()
+      this.framesRun += 1
+      this.pushTick(true)
+      if (step.frame - this.lastHashFrame >= this.hashInterval) {
+        this.lastHashFrame = step.frame
+        this.publishHash(step.frame)
+        this.maybePing()
+      }
+    }
+    return true
+  }
+
   private applyPendingDelay(): void {
+    if (this.rollback) return
     const pending = this.pendingDelay
     if (!pending || this.engine.frame < pending.frame) return
     this.pendingDelay = null
-    this.engine.applyInputDelay(pending.inputDelay)
+    ;(this.engine as LockstepEngine).applyInputDelay(pending.inputDelay)
   }
 
   /**
@@ -425,7 +471,7 @@ export class NetplaySession {
    * 延迟改动提前 120 帧（约 2 秒）广播，让对端在同一个未来帧切换。
    */
   private maybeIncreaseDelay(): void {
-    if (!this.adjustInputDelay || this.pendingDelay) return
+    if (this.rollback || !this.adjustInputDelay || this.pendingDelay) return
     if (this.engine.inputDelay >= MAX_INPUT_DELAY) return
     if (this.recentTicks.length < 120) return
     if (Date.now() - this.lastDelayIncreaseAt < 8000) return
@@ -480,25 +526,27 @@ export class NetplaySession {
 
   snapshot(): NetplaySnapshot {
     const stats = this.engine.statsSnapshot
+    const rb = this.rollback ? (stats as RollbackStats) : null
     const elapsedSec = Math.max(0.001, (Date.now() - this.startedAt) / 1000)
     return {
       frame: this.engine.frame,
       fps: this.framesRun / elapsedSec,
-      inputDelay: stats.inputDelay,
+      inputDelay: rb ? 0 : (stats as LockstepStats).inputDelay,
       waiting: this.engine.waiting,
       stallRatio:
         this.recentTicks.length < 30
           ? 0 // 采样不足时不下结论，避免开局一瞬的抖动被当成"网络不稳"
           : this.recentTicks.filter((simulated) => !simulated).length / this.recentTicks.length,
       desyncs: this.desyncs,
-      resends: stats.resends,
+      resends: rb ? 0 : (stats as LockstepStats).resends,
       resyncs: this.resyncs,
+      rollbacks: rb?.rollbacks ?? 0,
       hashesSent: this.hashesSent,
       hashesReceived: this.hashesReceived,
       rttMs: this.rttMs,
       jitterMs: this.rttJitterMs,
-      stallTicks: stats.stallTicks,
-      maxStallMs: stats.maxStallMs,
+      stallTicks: rb ? 0 : (stats as LockstepStats).stallTicks,
+      maxStallMs: rb ? 0 : (stats as LockstepStats).maxStallMs,
       simulatedFrames: stats.simulatedFrames,
       remotePaused: this.remotePaused,
       remotePausedByBackground: this.remotePausedByBackground,
