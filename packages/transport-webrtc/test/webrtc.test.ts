@@ -28,6 +28,8 @@ function createFakeSignalingPair() {
  */
 function createFakePeerPair() {
   interface FakeChannel {
+    label: string
+    sent: string[]
     readyState: string
     binaryType: string
     onopen: (() => void) | null
@@ -39,7 +41,9 @@ function createFakePeerPair() {
     peer?: FakeChannel
   }
 
-  const makeChannel = (): FakeChannel => ({
+  const makeChannel = (label: string): FakeChannel => ({
+    label,
+    sent: [],
     readyState: 'connecting',
     binaryType: 'blob',
     onopen: null,
@@ -47,6 +51,7 @@ function createFakePeerPair() {
     onerror: null,
     onmessage: null,
     send(data: string) {
+      this.sent.push(data)
       setTimeout(() => this.peer?.onmessage?.({ data }), 0)
     },
     close() {
@@ -66,14 +71,19 @@ function createFakePeerPair() {
     }, 0)
   }
 
-  const create = (): RTCPeerConnection => {
+  const create = () => {
+    const channels: FakeChannel[] = []
     const pc = {
       connectionState: 'connecting',
       signalingState: 'stable',
       onicecandidate: null as ((event: { candidate: unknown }) => void) | null,
       ondatachannel: null as ((event: { channel: FakeChannel }) => void) | null,
       onconnectionstatechange: null as (() => void) | null,
-      createDataChannel: () => makeChannel(),
+      createDataChannel: (label: string) => {
+        const ch = makeChannel(label)
+        channels.push(ch)
+        return ch
+      },
       createOffer: async () => ({ sdp: 'offer-sdp', type: 'offer' }),
       createAnswer: async () => ({ sdp: 'answer-sdp', type: 'answer' }),
       setLocalDescription: async () => {},
@@ -88,8 +98,9 @@ function createFakePeerPair() {
       },
       __fake: true,
       __open: open,
+      __channels: channels,
     }
-    return pc as unknown as RTCPeerConnection & { __open: typeof open }
+    return pc as unknown as RTCPeerConnection & { __open: typeof open; __channels: FakeChannel[] }
   }
 
   return { create }
@@ -152,5 +163,75 @@ describe('webrtc transport', () => {
     await vi.waitFor(() => {
       expect(signalingA.log.some((entry) => entry.payload.kind === 'offer')).toBe(true)
     })
+  })
+
+  it('host 创建可靠 + 不可靠两条通道，输入包走不可靠、其余走可靠', () => {
+    const [signalingA] = createFakeSignalingPair()
+    const fakes = createFakePeerPair()
+    let pc: ReturnType<typeof fakes.create> | undefined
+    const transport = createWebRtcTransport({
+      role: 'host',
+      signaling: signalingA,
+      createConnection: () => {
+        const created = fakes.create()
+        pc = created
+        return created
+      },
+    })
+
+    const channels = pc!.__channels
+    expect(channels.map((ch) => ch.label).sort()).toEqual(['erg-io', 'erg-rel'])
+
+    const rel = channels.find((ch) => ch.label === 'erg-rel')!
+    const io = channels.find((ch) => ch.label === 'erg-io')!
+    // 手动打开两条通道（真实浏览器里由 SCTP 协商触发 onopen）
+    for (const ch of [rel, io]) {
+      ch.readyState = 'open'
+      ch.onopen?.()
+    }
+
+    const input = '{"t":"input","v":2,"frame":1,"slot":0,"samples":[]}'
+    const control = '{"t":"hash","v":2,"frame":1,"hash":"x"}'
+    transport.send(input)
+    transport.send(control)
+
+    expect(io.sent).toContain(input)
+    expect(io.sent).not.toContain(control)
+    expect(rel.sent).toContain(control)
+    expect(rel.sent).not.toContain(input)
+    transport.close()
+  })
+
+  it('浏览器不支持部分可靠通道时，输入回落可靠通道（能力探测）', () => {
+    const [signalingA] = createFakeSignalingPair()
+    const fakes = createFakePeerPair()
+    let pc: ReturnType<typeof fakes.create> | undefined
+    const transport = createWebRtcTransport({
+      role: 'host',
+      signaling: signalingA,
+      createConnection: () => {
+        const created = fakes.create()
+        // 模拟不支持 maxRetransmits：第二次 createDataChannel 直接抛错
+        const original = created.createDataChannel
+        let calls = 0
+        created.createDataChannel = ((label: string) => {
+          calls += 1
+          if (calls === 2) throw new Error('unsupported maxRetransmits')
+          return original(label)
+        }) as unknown as typeof created.createDataChannel
+        pc = created
+        return created
+      },
+    })
+
+    const rel = pc!.__channels.find((ch) => ch.label === 'erg-rel')!
+    rel.readyState = 'open'
+    rel.onopen?.()
+
+    const input = '{"t":"input","v":2,"frame":1,"slot":0,"samples":[]}'
+    transport.send(input)
+    // ioChannel 为 null，输入包落到可靠通道
+    expect(rel.sent).toContain(input)
+    transport.close()
   })
 })

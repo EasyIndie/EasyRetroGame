@@ -5,7 +5,8 @@ export * from './relay.ts'
  * 设计：
  *  - 只依赖一个极小的 `SignalingChannel` 抽象（发/收 SignalPayload），
  *    因此可以在没有真实 WS 的测试里注入假信令；
- *  - 主机（host）创建 DataChannel 并发 offer；受邀者（guest）应答；
+ *  - 主机（host）创建两条 DataChannel 并发 offer；受邀者（guest）应答：
+ *    `erg-rel` 可靠有序（ROM/控制），`erg-io` 不可靠无序（仅输入包，消除 SCTP 队头阻塞）；
  *  - 建链前的消息先入队，连上后按序补发（避免"开始游戏"的早到消息丢失）；
  *  - 内置 RTT/丢包采样（来自 `getStats()`），供 HUD 与自适应延迟使用。
  */
@@ -206,8 +207,12 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
   const pc = createConnection({ iceServers: options.iceServers ?? DEFAULT_ICE_SERVERS })
 
   let channel: RTCDataChannel | null = null
+  /** 输入包专用通道（不可靠无序）；若浏览器不支持部分可靠则保持 null，输入回落可靠通道 */
+  let ioChannel: RTCDataChannel | null = null
   let state: WebRtcTransport['state'] = 'connecting'
   const outbox: string[] = []
+  /** 输入包独立积压队列（与可靠通道分开，避免被 ROM 大块传输的背压拖住） */
+  const ioOutbox: string[] = []
   const handlers = new Set<(payload: string) => void>()
   const rttSamples: number[] = []
   let packetsReceived = 0
@@ -219,6 +224,12 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
    * 超出后丢最旧的：输入包本身有冗余，丢旧比 OOM 好。
    */
   const MAX_OUTBOX = 600
+  /** 可靠有序通道：ROM 直传、哈希、delay、pause/bye 等控制消息 */
+  const RELIABLE_LABEL = 'erg-rel'
+  /** 不可靠无序通道：只有输入包（丢包靠 3 帧冗余 + resend 自愈） */
+  const IO_LABEL = 'erg-io'
+  /** 输入包判定：encode 是 JSON.stringify 且 `t` 恒为首个键，前缀匹配足够（与信令服务判定 relay 同法） */
+  const isInputMessage = (payload: string): boolean => payload.slice(0, 32).includes('"t":"input"')
 
   const setState = (next: WebRtcTransport['state']): void => {
     if (state === next) return
@@ -239,15 +250,22 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
     }
   }
 
-  const attachChannel = (dc: RTCDataChannel): void => {
-    channel = dc
-    dc.binaryType = 'arraybuffer'
-    dc.onopen = () => {
-      setState('connected')
-      flush()
+  const flushIo = (): void => {
+    if (!ioChannel || ioChannel.readyState !== 'open') return
+    while (ioOutbox.length > 0) {
+      const payload = ioOutbox.shift()!
+      try {
+        ioChannel.send(payload)
+      } catch {
+        ioOutbox.unshift(payload)
+        break
+      }
     }
-    dc.onclose = () => setState('disconnected')
-    dc.onerror = () => setState('failed')
+  }
+
+  const attachChannel = (dc: RTCDataChannel): void => {
+    dc.binaryType = 'arraybuffer'
+    // 两条通道共用同一套 handler：会话层不关心消息从哪条通道来
     dc.onmessage = (event) => {
       packetsReceived += 1
       if (typeof event.data !== 'string') {
@@ -257,6 +275,21 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
       }
       for (const handler of handlers) handler(event.data)
     }
+    // 输入通道：不可靠无序，打开后只冲刷积压，不影响 connected 状态（可靠通道说了算）
+    if (dc.label === IO_LABEL) {
+      ioChannel = dc
+      dc.onopen = () => flushIo()
+      dc.onclose = () => {}
+      dc.onerror = () => {}
+      return
+    }
+    channel = dc
+    dc.onopen = () => {
+      setState('connected')
+      flush()
+    }
+    dc.onclose = () => setState('disconnected')
+    dc.onerror = () => setState('failed')
   }
 
   // --- 连接协商 ---
@@ -342,7 +375,12 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
   void (async () => {
     try {
       if (options.role === 'host') {
-        attachChannel(pc.createDataChannel('erg', { ordered: true }))
+        attachChannel(pc.createDataChannel(RELIABLE_LABEL, { ordered: true }))
+        try {
+          attachChannel(pc.createDataChannel(IO_LABEL, { ordered: false, maxRetransmits: 0 }))
+        } catch {
+          // 浏览器不支持部分可靠通道：ioChannel 保持 null，输入回落可靠通道
+        }
         const offer = await pc.createOffer()
         await pc.setLocalDescription(offer)
         options.signaling.send({ kind: 'offer', sdp: offer.sdp ?? '' })
@@ -439,6 +477,21 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
 
     send(payload: string) {
       if (closed) throw new Error('传输已关闭')
+      // 输入包走不可靠无序通道（丢包靠冗余自愈）；其余走可靠有序通道。
+      // ioChannel 为 null 时（不支持部分可靠）回落可靠通道。
+      if (isInputMessage(payload) && ioChannel !== null) {
+        if (ioChannel.readyState === 'open') {
+          try {
+            ioChannel.send(payload)
+            return
+          } catch {
+            // 落到队列
+          }
+        }
+        if (ioOutbox.length >= MAX_OUTBOX) ioOutbox.shift()
+        ioOutbox.push(payload)
+        return
+      }
       if (channel?.readyState === 'open') {
         try {
           channel.send(payload)
@@ -491,6 +544,11 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
         // 忽略
       }
       try {
+        ioChannel?.close()
+      } catch {
+        // 忽略
+      }
+      try {
         pc.close()
       } catch {
         // 忽略
@@ -498,6 +556,7 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
       setState('disconnected')
       handlers.clear()
       outbox.length = 0
+      ioOutbox.length = 0
     },
   }
 
