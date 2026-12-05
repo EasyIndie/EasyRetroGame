@@ -140,6 +140,11 @@ export interface WebRtcTransport extends Transport {
   readonly hasRelay: boolean
   /** 建立连接（host 发起 offer，guest 等待） */
   connect(): Promise<void>
+  /**
+   * 断线重连：host 重建 DataChannel 并带 `iceRestart:true` 重新 offer；guest 等待新 offer。
+   * 成功后状态回到 connected，会话层再通过 snapshot-request 追帧对齐。
+   */
+  restart(): Promise<void>
   /** 断开 */
   close(): void
   /** 诊断：本地候选类型统计与连接状态（UI 展示用） */
@@ -320,11 +325,18 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
     }
     channel = dc
     dc.onopen = () => {
+      if (channel !== dc) return
       setState('connected')
       flush()
     }
-    dc.onclose = () => setState('disconnected')
-    dc.onerror = () => setState('failed')
+    dc.onclose = () => {
+      if (channel !== dc) return
+      setState('disconnected')
+    }
+    dc.onerror = () => {
+      if (channel !== dc) return
+      setState('failed')
+    }
   }
 
   // --- 连接协商 ---
@@ -407,19 +419,28 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
     )
   })
 
+  /**
+   * 房主侧：重建 DataChannel 并发起（重）协商。
+   *
+   * 初次建链用普通 offer；断线重连用 `iceRestart: true` 让 ICE 换一套凭证重新打洞。
+   * 受邀方不需要主动发 offer：它通过常驻的 onSignal 应答房主的新 offer，
+   * 新 DataChannel 经 ondatachannel 自动挂接。
+   */
+  const hostNegotiate = async (iceRestart: boolean): Promise<void> => {
+    attachChannel(pc.createDataChannel(RELIABLE_LABEL, { ordered: true }))
+    try {
+      attachChannel(pc.createDataChannel(IO_LABEL, { ordered: false, maxRetransmits: 0 }))
+    } catch {
+      // 浏览器不支持部分可靠通道：ioChannel 保持 null，输入回落可靠通道
+    }
+    const offer = await pc.createOffer(iceRestart ? { iceRestart: true } : undefined)
+    await pc.setLocalDescription(offer)
+    options.signaling.send({ kind: 'offer', sdp: offer.sdp ?? '' })
+  }
+
   void (async () => {
     try {
-      if (options.role === 'host') {
-        attachChannel(pc.createDataChannel(RELIABLE_LABEL, { ordered: true }))
-        try {
-          attachChannel(pc.createDataChannel(IO_LABEL, { ordered: false, maxRetransmits: 0 }))
-        } catch {
-          // 浏览器不支持部分可靠通道：ioChannel 保持 null，输入回落可靠通道
-        }
-        const offer = await pc.createOffer()
-        await pc.setLocalDescription(offer)
-        options.signaling.send({ kind: 'offer', sdp: offer.sdp ?? '' })
-      }
+      if (options.role === 'host') await hostNegotiate(false)
     } catch {
       setState('failed')
     }
@@ -508,6 +529,22 @@ export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTr
       // 如果这里不采样，TURN relay 可能被误判成 P2P 并放行 ROM。
       await sampleQuality()
       qualityTimer ??= setInterval(() => void sampleQuality(), 2000)
+    },
+
+    async restart() {
+      if (closed) throw new Error('传输已关闭')
+      setState('connecting')
+      // 房主重建 DataChannel 并带 iceRestart 重新 offer；受邀方只等新 offer 到达
+      if (options.role === 'host') await hostNegotiate(true)
+      const timeoutMs = options.connectTimeoutMs ?? 25000
+      const deadline = Date.now() + timeoutMs
+      while (state === 'connecting' && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      if (state !== 'connected') {
+        throw new Error(`重连超时（${Math.round(timeoutMs / 1000)}s）`)
+      }
+      await sampleQuality()
     },
 
     send(payload: string) {

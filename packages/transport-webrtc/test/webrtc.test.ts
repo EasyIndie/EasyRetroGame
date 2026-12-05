@@ -234,4 +234,36 @@ describe('webrtc transport', () => {
     expect(rel.sent).toContain(input)
     transport.close()
   })
+
+  it('restart 会重建 DataChannel 并重新 offer（断线重连的传输层原语）', async () => {
+    const [signalingA] = createFakeSignalingPair()
+    const fakes = createFakePeerPair()
+    let pc: ReturnType<typeof fakes.create> | undefined
+    const transport = createWebRtcTransport({
+      role: 'host',
+      signaling: signalingA,
+      createConnection: () => {
+        const created = fakes.create()
+        pc = created
+        return created
+      },
+    })
+    // 打开初始通道
+    for (const ch of pc!.__channels) {
+      ch.readyState = 'open'
+      ch.onopen?.()
+    }
+    // 等初始 offer 先发出去，再数后续新增的 offer
+    await vi.waitFor(() => {
+      expect(signalingA.log.filter((entry) => entry.payload.kind === 'offer').length).toBe(1)
+    })
+    const offersBefore = signalingA.log.filter((entry) => entry.payload.kind === 'offer').length
+
+    void transport.restart().catch(() => {})
+    await vi.waitFor(() => {
+      expect(pc!.__channels.length).toBe(4)
+      expect(signalingA.log.filter((entry) => entry.payload.kind === 'offer').length).toBe(offersBefore + 1)
+    })
+    transport.close()
+  })
 })

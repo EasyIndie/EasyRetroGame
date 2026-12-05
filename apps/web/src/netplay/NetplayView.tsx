@@ -424,6 +424,10 @@ export function NetplayView(props: NetplayViewProps) {
       const label = { value: 'P2P' as 'P2P' | '中继' | '本机' }
       /** 传输断开状态只在 session 建立后才有意义（建链失败降级中继不应触发掉线宽限） */
       const linkState = { active: false }
+      /** 断线重连（task 038）：每次断线只尝试一次 ICE restart */
+      let restartAttempted = false
+      /** 是否经历了一次断线（用于重连成功后触发一次快照追帧） */
+      let wasDisconnected = false
 
       const players = lobbyPeers.filter((item) => (lobbyRoles[item.peerId] ?? 'player') === 'player')
       const spectators = lobbyPeers.filter((item) => lobbyRoles[item.peerId] === 'spectator')
@@ -470,9 +474,26 @@ export function NetplayView(props: NetplayViewProps) {
             },
             onStateChange: (state) => {
               if (!linkState.active) return
-              if (state === 'connected') setSessionByeAt(null)
-              if (state === 'failed' || state === 'disconnected')
+              if (state === 'connected') {
+                setSessionByeAt(null)
+                restartAttempted = false
+                // 重连成功后（若发生过断线）由受邀方请求快照追帧；房主收到后回快照
+                if (wasDisconnected) {
+                  wasDisconnected = false
+                  if (!lobbyIsHost) runtime.current.session?.requestSnapshot()
+                }
+              }
+              if (state === 'failed' || state === 'disconnected') {
+                wasDisconnected = true
                 setSessionByeAt((previous) => previous ?? Date.now())
+                // 只重试一次：重连失败则宽限到期自然结束；避免在断线期间反复重连打满日志/句柄
+                if (!restartAttempted && p2p) {
+                  restartAttempted = true
+                  void p2p.restart().catch(() => {
+                    restartAttempted = false
+                  })
+                }
+              }
             },
           })
           await p2p.connect()
