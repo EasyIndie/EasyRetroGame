@@ -302,10 +302,13 @@ export class LockstepEngine {
 
   /**
    * 重发自 nextFrame 起的一段本地输入（用于丢包自愈）。
-   * 每 4 次卡顿才发一次，避免在网络确实很差时把带宽打满。
+   *
+   * **第一次卡顿就立即重发**：旧实现要连续卡 4 次（约 67ms）才发，
+   * 一个丢包会白白多停 4 帧，实测中继下表现为 100~300ms 的长停顿。
+   * 之后每 4 次再补发一次，避免网络确实很差时把带宽打满。
    */
   private resendWindow(): void {
-    if (this.stallStreak % 4 !== 0) return
+    if (this.stallStreak !== 1 && this.stallStreak % 4 !== 0) return
     const samples: Array<[number, number]> = []
     // 从"历史 + 待用"里覆盖 [nextFrame - 12, nextFrame + 2·redundancy]，兼顾落后与领先两种情况
     for (let frame = this.nextFrame - 12; frame < this.nextFrame + this.redundancy * 2; frame += 1) {

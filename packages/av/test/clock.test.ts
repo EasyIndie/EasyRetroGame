@@ -69,4 +69,23 @@ describe('FrameClock', () => {
   it('非法 fps 直接拒绝', () => {
     expect(() => new FrameClock({ fps: 0 })).toThrow(RangeError)
   })
+
+  it('未被消费的预算可以退回，下一次 tick 在追帧上限内补齐', () => {
+    const clock = new FrameClock({ fps: 60, maxCatchUpFrames: 4 })
+    clock.advance(0)
+    const first = clock.advance(50) // 50ms = 3 帧
+    expect(first).toBe(3)
+    clock.restoreFrames(first)
+    // 退回的 50ms 加上下一 tick 的 16.67ms = 4 帧（不超过追帧上限）
+    expect(clock.advance(50 + CORE_FRAME_MS)).toBe(4)
+  })
+
+  it('退回非法/负数帧不会产生负时间', () => {
+    const clock = new FrameClock({ fps: 60 })
+    clock.advance(0)
+    clock.restoreFrames(-5)
+    clock.restoreFrames(Number.NaN)
+    expect(clock.pendingMs).toBe(0)
+    expect(clock.advance(CORE_FRAME_MS)).toBe(1)
+  })
 })

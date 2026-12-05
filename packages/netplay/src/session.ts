@@ -344,7 +344,9 @@ export class NetplaySession {
   /**
    * 房主自适应：只涨不降。
    *
-   * 触发条件刻意保守：必须有足够的滑动窗口、明显卡顿、且 RTT 不是局域网级别。
+   * 触发条件：必须有足够的滑动窗口、卡顿率超过 5%、且 RTT 不是局域网级别。
+   * 旧阈值是 15%，但实测中继稳定在 7~10% 卡顿时不会触发，玩家会一直感到一顿一顿；
+   * 5% 意味着每秒掉 3 帧左右，已经会影响操作手感。
    * 延迟改动提前 120 帧（约 2 秒）广播，让对端在同一个未来帧切换。
    */
   private maybeIncreaseDelay(): void {
@@ -352,9 +354,11 @@ export class NetplaySession {
     if (this.engine.inputDelay >= MAX_INPUT_DELAY) return
     if (this.recentTicks.length < 120) return
     if (Date.now() - this.lastDelayIncreaseAt < 8000) return
-    if (this.rttMs < 30) return
+    // 以前这里卡了 30ms：中继到同城 ECS 实测 RTT 常在 25~30ms，
+    // 明明 6~10% 卡顿却永远不触发自适应。8ms 以下才视为真正的局域网直连。
+    if (this.rttMs < 8) return
     const stalls = this.recentTicks.filter((simulated) => !simulated).length / this.recentTicks.length
-    if (stalls <= 0.15) return
+    if (stalls <= 0.05) return
 
     const next = Math.min(MAX_INPUT_DELAY, this.engine.inputDelay + 1)
     if (next <= this.engine.inputDelay) return

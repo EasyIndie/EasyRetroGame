@@ -61,6 +61,19 @@ export class FrameClock {
     return frames
   }
 
+  /**
+   * 把调用方没有消费掉的帧时间退回累加器。
+   *
+   * 锁步联机里 `advance()` 会先把经过的时间算成预算，但本 tick 可能因为
+   * 等对端输入一帧都推不动。如果不退回，这段等待就永久丢掉了：
+   * 实测中继 7% 卡顿会让实际速度掉到约 56fps，画面一顿一顿。
+   * 退回后下一次 tick 会在 `maxCatchUpFrames` 内补上，平均速度仍由墙钟决定。
+   */
+  restoreFrames(frames: number): void {
+    if (!Number.isFinite(frames) || frames <= 0) return
+    this.accumulatorMs += frames * this.frameMs
+  }
+
   /** 当前累计但不足一帧的时间（毫秒），用于渲染插值或诊断。 */
   get pendingMs(): number {
     return this.accumulatorMs

@@ -142,11 +142,25 @@ describe('lockstep · 起跑与状态', () => {
     expect(packets[0]!.samples.length).toBe(4)
   })
 
-  it('双人且对端无输入时等待（不猜测）', () => {
-    const engine = new LockstepEngine({ localSlot: 0, players: 2, inputDelay: 3, send: () => {} })
+  it('双人且对端无输入时等待（不猜测），第一次卡顿就请求补发', () => {
+    const packets: Packet[] = []
+    const engine = new LockstepEngine({
+      localSlot: 0,
+      players: 2,
+      inputDelay: 3,
+      send: (p) => packets.push(p),
+    })
     expect(engine.waiting).toBe(true)
     expect(engine.tryAdvance()).toBeNull()
     expect(engine.statsSnapshot.stallTicks).toBe(1)
+    expect(engine.statsSnapshot.resends).toBe(1)
+    expect(packets.at(-1)!.samples.some(([frame]) => frame === 0)).toBe(true)
+    // 第二次仍卡住时不重复刷包；第四次再补发一次
+    expect(engine.tryAdvance()).toBeNull()
+    expect(engine.statsSnapshot.resends).toBe(1)
+    expect(engine.tryAdvance()).toBeNull()
+    expect(engine.tryAdvance()).toBeNull()
+    expect(engine.statsSnapshot.resends).toBe(2)
   })
 
   it('收到对端预填输入后立刻可推进', () => {

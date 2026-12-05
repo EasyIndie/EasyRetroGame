@@ -491,7 +491,10 @@ export function NetplayView(props: NetplayViewProps) {
       const hostDelay =
         lobbyIsHost && !lobbyIsSpectator
           ? label.value === '中继'
-            ? Math.min(MAX_INPUT_DELAY, recommendInputDelay({ rttMs: Math.max(lobbyRttMs * 2, 60) }) + 1)
+            ? Math.min(
+                MAX_INPUT_DELAY,
+                Math.max(5, recommendInputDelay({ rttMs: Math.max(lobbyRttMs * 2, 60) }) + 1),
+              )
             : lobbyStart.inputDelay
           : undefined
       if (hostDelay !== undefined) {
@@ -719,6 +722,12 @@ export function NetplayView(props: NetplayViewProps) {
         for (let index = 0; index < budget; index += 1) {
           if (!entry.session.pump()) break
           advancedCount += 1
+        }
+        // 等输入而没消费的预算要退回：否则每次等待都永久慢一帧，
+        // 中继下 7% 卡顿会把 60fps 拖到约 56fps（画面节奏变慢、像卡顿）。
+        // 下一次 tick 在 FrameClock 的 maxCatchUpFrames 内补齐。
+        if (advancedCount < budget && !entry.session.isPaused) {
+          entry.clock?.restoreFrames(budget - advancedCount)
         }
         if (advancedCount > 0) entry.renderer.draw(entry.emulator.lastFrame)
         entry.audio?.pump(advancedCount)
