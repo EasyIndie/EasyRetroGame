@@ -15,6 +15,14 @@
 - WebRTC transport 暴露 `hasRelay`，TURN relay 路径拒绝 ROM 直传，UI 不再把 relay 标成 P2P；
 - ADR 0007 与 task 034 记录实验状态、凭证/安全组要求和回滚方式。
 
+### 传输去队头阻塞（2026-12）
+
+- WebRTC 拆成可靠 + 不可靠两条 DataChannel：输入走无序不重传，消除 SCTP 队头阻塞（task 035）；
+- TURN 从静态凭证改为短时凭证：`/turn-cred` 签发 `username=<expiry>:erg` + HMAC-SHA1，
+  coturn 改用 `use-auth-secret`；前端自动拉取，未配置时静默降级（task 036）；
+- `tc netem` 注入 2% 丢包 + 20ms 抖动实测：TURN(UDP) 中继 RTT p95 37–49ms / 卡顿 0.4–1.3%，
+  对比 WebSocket(TCP) 中继 71–113ms / 3.7–3.8%，评级从 F 回到 A。
+
 ### 联机质量指标与可用性探针（2026-12）
 
 - 新增 `@erg/telemetry` 联机质量聚合：S/A/F 评级、LAN/公网门槛、帧率/卡顿/RTT/抖动百分位；

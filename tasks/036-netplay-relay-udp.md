@@ -1,6 +1,6 @@
 # 036 · 中继去 TCP：TURN 转正 + WebTransport datagram（可选）
 
-> 状态：TURN 短时凭证已实现（`5b9a971`）；WebTransport 可选路径待启动；跨城/丢包性能验证待真实异地环境。
+> 状态：TURN 短时凭证已实现（`5b9a971`）+ 丢包/抖动性能验收完成（tc 注入，见 docs/quality/netplay-quality.md）；WebTransport 可选路径待启动；真跨城双机复测仍待做。
 
 ## 目标
 
