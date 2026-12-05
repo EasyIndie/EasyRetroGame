@@ -1112,6 +1112,8 @@ export function NetplayView(props: NetplayViewProps) {
             <span className={live && live.desyncs > 0 ? 'sync-bad' : 'sync-ok'}>
               不同步 {live?.desyncs ?? 0}
             </span>
+            {/* 回滚次数：非零说明发生了预测纠正（回滚模式下正常）；锁步模式恒为 0 */}
+            <span className={live && live.rollbacks > 0 ? 'sync-bad' : ''}>回滚 {live?.rollbacks ?? 0}</span>
             <DevBadge />
           </>
         )}

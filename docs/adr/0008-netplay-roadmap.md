@@ -1,6 +1,6 @@
 # ADR 0008 · 联机改进路线与终止点
 
-- 状态：已接受
+- 状态：已接受（**阶段 A/B/C 均已落地**，见表下“进展”一节）
 - 日期：2026-12
 - 关联：ADR 0002（延迟锁步）、ADR 0003（ROM 边界）、ADR 0007（TURN 中继）、task 032/033/034
 
@@ -50,6 +50,19 @@ v0.2 的联机是"delay-based lockstep + WebRTC(可靠有序) + WebSocket/TCP �
     状态 12.5KB，远低于 ADR 0002 的 ≤2ms 门槛。
   - gate：跨城 RTT 60ms 下输入延迟 ≤ 3 帧、卡顿 ≤ 3%、desync = 0。
 - **阶段 D · 产品化（默认不做）**：4 人、多区域、移动端弱网专项。
+
+### 进展（2026-12）
+
+| 阶段 | 落地内容                                                             | 验证                                       |
+| ---- | -------------------------------------------------------------------- | ------------------------------------------ |
+| A1   | 双 DataChannel：输入走 `ordered:false + maxRetransmits:0`            | 单测 + 真机 e2e                            |
+| A2   | TURN 短时凭证（`/turn-cred` + coturn `use-auth-secret`）             | 单测 + 严格 NAT 建链                       |
+| A2   | UDP vs TCP 中继对比（tc 注入 2% 丢包 + 20ms 抖动）                   | TURN 评 A、WebSocket 评 F                  |
+| B1   | 协议 v3 `snapshot` + `LockstepEngine.resyncTo`，desync 自动恢复      | 单测（人为篡改内核 → 自动恢复）            |
+| B2   | `snapshot-request` 追帧 + `WebRtcTransport.restart()`（ICE restart） | 单测 + e2e-netplay                         |
+| C    | `RollbackEngine`（预测 + 回滚 + 12 帧快照环）接入 `NetplaySession`   | 仿真网络 300 帧状态收敛；e2e `?rollback=1` |
+
+仍缺（需真实环境，非代码缺口）：ICE restart 的真跨网恢复、rollback 的跨城手感实测。
 
 ### 终止点（硬边界）
 

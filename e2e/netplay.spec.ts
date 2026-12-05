@@ -71,6 +71,46 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
     await context.close()
   })
 
+  /**
+   * 回滚模式（?rollback=1）的端到端覆盖。
+   *
+   * 单测已用仿真网络验过"预测→回滚→状态收敛"，这里保证**浏览器里的接线**也是通的：
+   * 会话按回滚引擎构造、帧号能推进、哈希比对不报不同步、HUD 能显示回滚计数。
+   * 广播传输没有网络延迟 → 预测永远正确 → 回滚次数应为 0（不为 0 反而是 bug）。
+   */
+  test('回滚模式（?rollback=1）：帧号推进、无 desync、回滚计数可见', async ({ browser }) => {
+    const context = await browser.newContext()
+    const host = await context.newPage()
+    const guest = await context.newPage()
+
+    await host.goto('/?core=mock&transport=broadcast&rollback=1')
+    const roomCode = await hostRoom(host)
+    await guest.goto(`/?core=mock&room=${roomCode}&rom=${FIXTURE_SHA1}&transport=broadcast&rollback=1`)
+    await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
+
+    await host.getByTestId('lobby-ready').click()
+    await guest.getByTestId('lobby-ready').click()
+    await expect(host.getByTestId('netplay-sync')).toContainText('同步正常', { timeout: 20000 })
+
+    const frameOf = async (page: Page): Promise<number> => {
+      const text = await page.getByTestId('netplay-sync').innerText()
+      const match = text.match(/帧\s*(\d+)/)
+      return match ? Number(match[1]) : 0
+    }
+    // 回滚模式下本地输入立即生效 → 不等待对端，帧号应该稳定推进
+    await expect.poll(async () => frameOf(host), { timeout: 25000 }).toBeGreaterThan(120)
+    await expect.poll(async () => frameOf(guest), { timeout: 25000 }).toBeGreaterThan(120)
+
+    // 回滚模式没有锁步输入延迟（HUD 应显示 0 帧）
+    await expect(host.getByTestId('netplay-sync')).toContainText('输入延迟 0 帧')
+    // HUD 新增的回滚计数（广播传输无延迟，预测永远正确 → 0）
+    await expect(host.getByTestId('netplay-sync')).toContainText('回滚 0')
+    await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
+    await expect(guest.getByTestId('netplay-sync')).toContainText('不同步 0')
+
+    await context.close()
+  })
+
   test('对方浏览器切到后台时，状态说明是后台而不是网络问题', async ({ browser }) => {
     const context = await browser.newContext()
     const host = await context.newPage()
