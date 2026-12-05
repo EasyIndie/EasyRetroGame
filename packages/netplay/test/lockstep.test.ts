@@ -128,6 +128,29 @@ describe('lockstep · 仿真网络', () => {
 })
 
 describe('lockstep · 起跑与状态', () => {
+  it('resyncTo 会清空历史并重新预填（desync 恢复的对齐基元）', () => {
+    const packets: Packet[] = []
+    const engine = new LockstepEngine({
+      localSlot: 0,
+      players: 2,
+      inputDelay: 4,
+      send: (p) => packets.push(p),
+    })
+    // 先推进几帧并采样一些输入
+    for (let index = 0; index < 5; index += 1) engine.sampleLocalInput(0b1)
+    engine.receiveInput({ frame: 2, slot: 1, samples: [[2, 0b1]] })
+    expect(engine.frame).toBe(0)
+
+    engine.resyncTo(100)
+    expect(engine.frame).toBe(100)
+    // 预填重新发出：从 100 起覆盖 inputDelay 帧
+    const last = packets.at(-1)!
+    expect(last.samples.length).toBe(4)
+    expect(last.samples[0]![0]).toBe(100)
+    // 旧的 remote 输入被清掉（不会用旧输入跑新帧）
+    expect(engine.waiting).toBe(true)
+  })
+
   it('起跑预填避免死锁：双方都不等待即可推进', () => {
     const packets: Packet[] = []
     const engine = new LockstepEngine({

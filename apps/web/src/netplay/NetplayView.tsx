@@ -84,6 +84,7 @@ interface LiveSession {
   waiting: boolean
   stallRatio: number
   desyncs: number
+  resyncs: number
   rttMs: number
   fps: number
   path: ConnectionPath
@@ -701,7 +702,7 @@ export function NetplayView(props: NetplayViewProps) {
         coreBuildId: props.coreBuildId,
         inputDelay: negotiatedDelay,
         initialRttMs: label.value === '中继' ? lobbyRttMs * 2 : 0,
-        ...(lobbyIsHost && !spectator ? { adjustInputDelay: true } : {}),
+        ...(lobbyIsHost && !spectator ? { adjustInputDelay: true, resyncAuthority: true } : {}),
         ...(spectator ? { role: 'spectator' as const } : {}),
         /**
          * 房主把受邀方的输入转发给观众（星形拓扑的唯一代价）。
@@ -722,7 +723,7 @@ export function NetplayView(props: NetplayViewProps) {
           const frame = runtime.current.session?.engine.sampleFrame ?? 0
           return applyTurbo(port0, frame, turboRef.current)
         },
-        onDesync: ({ frame }) => setError(`第 ${frame} 帧检测到不同步。请确认双方 ROM 与内核完全一致。`),
+        onDesync: ({ frame }) => setNotice(`第 ${frame} 帧检测到不同步，正在自动恢复…`),
         onRemoteBye: (reason) => {
           // 主动离开是“人走了”，不是网络抖动：立即结束，不进入重连宽限。
           if (reason === 'left') setSessionPeerLeft(true)
@@ -810,6 +811,7 @@ export function NetplayView(props: NetplayViewProps) {
             waiting: snapshot.waiting,
             stallRatio: snapshot.stallRatio,
             desyncs: snapshot.desyncs,
+            resyncs: snapshot.resyncs,
             rttMs: entry.rttMs || snapshot.rttMs,
             fps: snapshot.fps,
             path: entry.path,

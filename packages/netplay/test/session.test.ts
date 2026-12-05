@@ -3,6 +3,7 @@ import { createMockEmulator, type Emulator } from '@erg/emulator-core'
 import { buildTestRom } from '@erg/emulator-core/tools/test-rom'
 import { createLoopbackPair } from '@erg/transport-loopback'
 import { NetplaySession, describeSession } from '../src/session.ts'
+import { PROTOCOL_VERSION } from '@erg/protocol'
 import type { NetplaySnapshot } from '../src/session.ts'
 
 const ROM = buildTestRom()
@@ -127,10 +128,64 @@ describe('netplay session · loopback', () => {
     sessionB.dispose()
   })
 
+  it('desync 后房主发快照、受邀方自动恢复（resyncAuthority）', () => {
+    const pair = createLoopbackPair()
+    const emulatorA = createMockEmulator()
+    const emulatorB = createMockEmulator()
+    emulatorA.loadRom(ROM)
+    emulatorB.loadRom(ROM)
+    const sessionA = new NetplaySession({
+      emulator: emulatorA,
+      transport: pair.a,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      hashInterval: 60,
+      resyncAuthority: true,
+      readInput: () => 0,
+    })
+    const sessionB = new NetplaySession({
+      emulator: emulatorB,
+      transport: pair.b,
+      localSlot: 1,
+      players: 2,
+      coreBuildId: 'mock',
+      hashInterval: 60,
+      readInput: () => 0,
+    })
+
+    // 先跑一段保持同步
+    for (let index = 0; index < 120; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    expect(sessionA.snapshot().desyncs).toBe(0)
+
+    // 人为让 B 内核跑偏：篡改其内部帧号（合法魔数，但帧号不同 → 摘要不同）
+    const corrupted = emulatorB.serialize()
+    new DataView(corrupted.buffer).setUint32(4, 999_999)
+    emulatorB.deserialize(corrupted)
+
+    // 继续跑，直到下一次 hash 比对触发 desync → 房主发快照 → B 恢复
+    for (let index = 0; index < 200; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+
+    expect(sessionA.snapshot().desyncs).toBeGreaterThan(0)
+    expect(sessionA.snapshot().resyncs).toBeGreaterThan(0)
+    expect(sessionB.snapshot().resyncs).toBeGreaterThan(0)
+    // 恢复后 B 的帧号被房主快照覆盖，不再是被篡改的 999999
+    expect(new DataView(emulatorB.serialize().buffer).getUint32(4)).not.toBe(999_999)
+
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
   it('收到未来帧的 delay 后，双方协商的延迟在该帧生效', () => {
     const { sessionA, sessionB } = createPair()
     const frame = sessionA.engine.frame + 20
-    sessionA['transport'].send(JSON.stringify({ t: 'delay', v: 2, frame, inputDelay: 5 }))
+    sessionA['transport'].send(JSON.stringify({ t: 'delay', v: PROTOCOL_VERSION, frame, inputDelay: 5 }))
     for (let index = 0; index < 80; index += 1) {
       sessionA.pump()
       sessionB.pump()
@@ -144,8 +199,8 @@ describe('netplay session · loopback', () => {
 
   it('过期或降低延迟的 delay 消息会被忽略', () => {
     const { sessionA, sessionB } = createPair()
-    sessionA['transport'].send(JSON.stringify({ t: 'delay', v: 2, frame: 0, inputDelay: 2 }))
-    sessionA['transport'].send(JSON.stringify({ t: 'delay', v: 2, frame: 500, inputDelay: 2 }))
+    sessionA['transport'].send(JSON.stringify({ t: 'delay', v: PROTOCOL_VERSION, frame: 0, inputDelay: 2 }))
+    sessionA['transport'].send(JSON.stringify({ t: 'delay', v: PROTOCOL_VERSION, frame: 500, inputDelay: 2 }))
     for (let index = 0; index < 20; index += 1) {
       sessionA.pump()
       sessionB.pump()
@@ -279,6 +334,7 @@ describe('describeSession · 状态文案', () => {
     stallRatio: 0,
     desyncs: 0,
     resends: 0,
+    resyncs: 0,
     hashesSent: 1,
     hashesReceived: 1,
     rttMs: 20,

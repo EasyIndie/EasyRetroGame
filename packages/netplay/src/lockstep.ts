@@ -301,6 +301,25 @@ export class LockstepEngine {
   }
 
   /**
+   * 跳转到指定帧并重新起跑（desync 重同步 / 断线追帧用）。
+   *
+   * 语义：把引擎重置成“从 frame 帧重新开始”的状态 —— 清空所有已采样/已收到的输入、
+   * 清空历史、重置卡顿连续计数，并重新预填前 inputDelay 帧（与开局一致）。
+   * 调用方负责把 emulator 的状态也对齐到同一帧（deserialize 快照）。
+   */
+  resyncTo(frame: number): void {
+    if (!Number.isInteger(frame) || frame < 0) return
+    this.nextFrame = frame
+    this.ownInputs.clear()
+    this.remoteInputs.clear()
+    this.spectatorInputs[0].clear()
+    this.spectatorInputs[1].clear()
+    this.history.clear()
+    this.stallStreak = 0
+    if (!this.spectator) this.prefill()
+  }
+
+  /**
    * 重发自 nextFrame 起的一段本地输入（用于丢包自愈）。
    *
    * **第一次卡顿就立即重发**：旧实现要连续卡 4 次（约 67ms）才发，

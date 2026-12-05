@@ -60,6 +60,11 @@ export interface NetplaySessionOptions {
   mirrorInput?(raw: string): void
   onDesync?(info: { frame: number; localHash: string; remoteHash: string }): void
   onRemoteBye?(reason: string): void
+  /**
+   * 是否由本端发起 desync 重同步（只应由房主开启）：检测到不同步时捕获快照发给对端。
+   * 受邀方收到 snapshot 后 deserialize + 对齐帧号继续。
+   */
+  resyncAuthority?: boolean
 }
 
 export interface NetplaySnapshot {
@@ -72,6 +77,8 @@ export interface NetplaySnapshot {
   stallRatio: number
   desyncs: number
   resends: number
+  /** 累计发生过的重同步次数（desync 自动恢复 / 快照对齐） */
+  resyncs: number
   /** 已收到/发出的状态摘要数量 */
   hashesSent: number
   hashesReceived: number
@@ -115,6 +122,11 @@ export class NetplaySession {
   private readonly role: 'player' | 'spectator'
   private readonly mirrorInput?: NetplaySessionOptions['mirrorInput']
   private readonly adjustInputDelay: boolean
+  /** 是否由本端发起 desync 重同步（只房主为 true） */
+  private readonly resyncAuthority: boolean
+  /** 防止同一帧的 desync 触发多次重同步 */
+  private resyncInProgress = false
+  private resyncs = 0
   /** RTT 采样（取中位数抗抖动） */
   private readonly rttSamples: number[] = []
   /** 双方约定在未来某个帧号同时提高延迟 */
@@ -137,6 +149,7 @@ export class NetplaySession {
     this.role = options.role ?? 'player'
     this.mirrorInput = options.mirrorInput
     this.adjustInputDelay = options.adjustInputDelay === true
+    this.resyncAuthority = options.resyncAuthority === true
     this.rttMs = options.initialRttMs ?? 0
 
     // 初始延迟：优先用调用方给的值（已按实测 RTT/传输方式算过），否则按保守值起步
@@ -209,6 +222,21 @@ export class NetplaySession {
           if (oldest !== undefined) this.remoteHashes.delete(oldest)
         }
         this.compareHash(message.frame)
+        return
+      }
+      case 'snapshot': {
+        // 受邀方应用房主快照：deserialize + 对齐帧号。房主不应用（自己是快照权威）。
+        if (this.resyncAuthority) return
+        try {
+          const state = fromBase64(message.state)
+          this.emulator.deserialize(state)
+          this.engine.resyncTo(message.frame)
+          this.localHashes.clear()
+          this.remoteHashes.clear()
+          this.resyncs += 1
+        } catch {
+          // 快照不匹配（内核/ROM 不一致）：无法自动恢复，继续由 UI 上报 desync
+        }
         return
       }
       case 'bye':
@@ -296,6 +324,22 @@ export class NetplaySession {
     if (local === remote) return
     this.desyncs += 1
     this.onDesync?.({ frame, localHash: local, remoteHash: remote })
+    /**
+     * 房主发起重同步：在**当前帧**捕获快照发给对端，并把自己的锁步也对齐到同一帧。
+     * 两端随后从这一帧重新跑，输入历史/哈希历史一并清空（旧哈希已不可信）。
+     * resyncInProgress 防止同一 desync 被 publishHash 与收到对端 hash 各触发一次。
+     */
+    if (this.resyncAuthority && !this.resyncInProgress) {
+      this.resyncInProgress = true
+      const snapFrame = this.engine.frame
+      const state = this.emulator.serialize()
+      this.sendMessage({ t: 'snapshot', v: PROTOCOL_VERSION, frame: snapFrame, state: toBase64(state) })
+      this.engine.resyncTo(snapFrame)
+      this.localHashes.clear()
+      this.remoteHashes.clear()
+      this.resyncs += 1
+      this.resyncInProgress = false
+    }
   }
 
   private publishHash(frame: number): void {
@@ -435,6 +479,7 @@ export class NetplaySession {
           : this.recentTicks.filter((simulated) => !simulated).length / this.recentTicks.length,
       desyncs: this.desyncs,
       resends: stats.resends,
+      resyncs: this.resyncs,
       hashesSent: this.hashesSent,
       hashesReceived: this.hashesReceived,
       rttMs: this.rttMs,
@@ -453,6 +498,23 @@ export class NetplaySession {
   }
 }
 
+/** Uint8Array → base64（分块避免展开参数栈溢出；浏览器与 Node 18+ 都有 btoa/atob） */
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const step = 0x8000
+  for (let index = 0; index < bytes.length; index += step) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + step))
+  }
+  return btoa(binary)
+}
+
+function fromBase64(text: string): Uint8Array {
+  const binary = atob(text)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes
+}
+
 function standardDeviation(values: readonly number[]): number {
   if (values.length < 2) return 0
   const mean = values.reduce((sum, value) => sum + value, 0) / values.length
@@ -468,7 +530,7 @@ function median(values: number[]): number {
 
 /** 供 UI 展示的中文状态文案（先说结论，再说人话，最后给一句可行动作） */
 export function describeSession(snapshot: NetplaySnapshot): string {
-  if (snapshot.desyncs > 0) return `画面已不同步（${snapshot.desyncs} 次）· 建议重开一局`
+  if (snapshot.desyncs > snapshot.resyncs) return `画面已不同步（${snapshot.desyncs} 次）· 建议重开一局`
   if (snapshot.remotePaused) {
     return snapshot.remotePausedByBackground
       ? '对方浏览器在后台 · 对局已暂停，切回前台会自动继续'

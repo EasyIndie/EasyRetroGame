@@ -11,10 +11,11 @@
 /**
  * 协议版本。
  *
- * v2（2026-11）：新增"房主 → 受邀方 ROM 直传"三个消息（见下方 ROM handoff 段）。
- * 版本不一致直接拒绝，不做兼容层 —— 直传涉及"字节离开设备"，两端行为必须完全一致。
+ * v2（2026-11）：新增“房主 → 受邀方 ROM 直传”三个消息（见下方 ROM handoff 段）。
+ * v3（2026-12）：新增 `snapshot` 消息（desync 自动重同步 / 断线追帧，见 ADR 0008 阶段 B）。
+ * 版本不一致直接拒绝，不做兼容层 —— 直传涉及“字节离开设备”，两端行为必须完全一致。
  */
-export const PROTOCOL_VERSION = 2 as const
+export const PROTOCOL_VERSION = 3 as const
 
 /** 输入冗余帧数：每包附带宽高最近 3 帧，抵抗丢包/乱序 */
 export const INPUT_REDUNDANCY = 3
@@ -231,6 +232,22 @@ export interface PongMessage {
   at: number
 }
 
+/**
+ * 状态快照（desync 自动重同步 / 断线追帧）。
+ *
+ * `state` 是 `emulator.serialize()` 的 base64（QuickNES 状态约 12.5KB → base64 约 16.7KB）；
+ * 由房主在检测到不同步时签发，受邀方 deserialize + 对齐帧号后继续。
+ * 只含模拟器状态，不含 ROM 字节（ROM 早已在两端各自就位，ADR 0003）。
+ */
+export interface SnapshotMessage {
+  t: 'snapshot'
+  v: number
+  /** 快照对应的帧号：收到后从这一帧继续推进 */
+  frame: number
+  /** base64(emulator.serialize()) */
+  state: string
+}
+
 export type ClientMessage = HelloMessage | ReadyMessage | SignalMessage | PickMessage
 export type ServerMessage =
   RoomMessage | StartMessage | RejectMessage | ByeMessage | SignalMessage | RelayMessage | PongMessage
@@ -241,6 +258,7 @@ export type PeerMessage =
   | RomCompleteMessage
   | InputMessage
   | HashMessage
+  | SnapshotMessage
   | DelayMessage
   | PauseMessage
   | ResumeMessage
@@ -299,7 +317,8 @@ export function decode(raw: string): Message {
     case 'relay': {
       requireString(parsed, 'to')
       requireString(parsed, 'payload')
-      if ((parsed.payload as string).length > 8192) throw new ProtocolError('relay.payload 过大', 'shape')
+      if ((parsed.payload as string).length > 64 * 1024)
+        throw new ProtocolError('relay.payload 过大', 'shape')
       return parsed as unknown as RelayMessage
     }
     case 'signal': {
@@ -340,6 +359,12 @@ export function decode(raw: string): Message {
       requireNumber(parsed, 'frame')
       requireString(parsed, 'hash')
       return parsed as unknown as HashMessage
+    case 'snapshot':
+      requireNumber(parsed, 'frame')
+      requireString(parsed, 'state')
+      // QuickNES 状态约 12.5KB → base64 约 16.7KB；上限放宽到 64KB 足够且留有防御余量
+      if ((parsed.state as string).length > 64 * 1024) throw new ProtocolError('snapshot.state 过大', 'shape')
+      return parsed as unknown as SnapshotMessage
     case 'pause':
     case 'resume':
       requireString(parsed, 'peerId')
