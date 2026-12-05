@@ -235,6 +235,41 @@ describe('netplay session · 单人模式', () => {
   })
 })
 
+describe('netplay quality · 等待窗口', () => {
+  it('只报告自上次取数以来最长的一次等待，不会把开局累计值带进稳态', async () => {
+    const emulator = createMockEmulator()
+    emulator.loadRom(ROM)
+    const session = new NetplaySession({
+      emulator,
+      transport: {
+        kind: 'loopback',
+        send: () => {},
+        onMessage: () => () => {},
+        close: () => {},
+      },
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 2,
+      readInput: () => 0,
+    })
+    expect(session.pump()).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    session.engine.receiveInput({
+      frame: 0,
+      slot: 1,
+      samples: [
+        [0, 0],
+        [1, 0],
+      ],
+    })
+    expect(session.pump()).toBe(true)
+    expect(session.takeRecentMaxStallMs()).toBeGreaterThanOrEqual(10)
+    expect(session.takeRecentMaxStallMs()).toBe(0)
+    session.dispose()
+  })
+})
+
 describe('describeSession · 状态文案', () => {
   const base: NetplaySnapshot = {
     frame: 100,
@@ -247,6 +282,10 @@ describe('describeSession · 状态文案', () => {
     hashesSent: 1,
     hashesReceived: 1,
     rttMs: 20,
+    jitterMs: 2,
+    stallTicks: 0,
+    maxStallMs: 0,
+    simulatedFrames: 100,
     remotePaused: false,
     remotePausedByBackground: false,
   }

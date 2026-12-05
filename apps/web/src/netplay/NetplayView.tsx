@@ -19,6 +19,7 @@ import {
 } from '@erg/input'
 import { type RoomTarget, type Transport, PROTOCOL_VERSION, decode, encode } from '@erg/protocol'
 import type { StoredRomMeta } from '@erg/rom'
+import { summarizeNetplayQuality, type NetplayQualitySample } from '@erg/telemetry'
 import {
   MAX_INPUT_DELAY,
   NetplaySession,
@@ -160,6 +161,22 @@ export function NetplayView(props: NetplayViewProps) {
     rttMs: 0,
   })
 
+  /** 联机质量采样：每秒一次，退出时聚合成 S/A/F 报告（仅开发者模式打印） */
+  const qualityRef = useRef<{
+    samples: NetplayQualitySample[]
+    lastAt: number
+    lastSampleAt: number
+    lastFrame: number
+    logged: boolean
+  }>({
+    samples: [],
+    lastAt: 0,
+    lastSampleAt: 0,
+    lastFrame: 0,
+    logged: false,
+  })
+  const logQualityRef = useRef<() => void>(() => {})
+
   const [live, setLive] = useState<LiveSession | null>(null)
   const [fullscreenActive, setFullscreenActive] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -189,10 +206,33 @@ export function NetplayView(props: NetplayViewProps) {
   const [sessionPeerLeft, setSessionPeerLeft] = useState(false)
   const peerLostAt = lobby.peerLostAt ?? sessionByeAt
   const peerLeft = lobby.peerLeft || sessionPeerLeft
+  /**
+   * 输出本局质量报告。只在开发者模式打印，正式版不产生任何指标日志。
+   * 数据来自 NetplaySession 快照，含帧率/卡顿/延迟/RTT/抖动/desync，不含按键或 ROM。
+   */
+  const logQuality = useCallback((): void => {
+    const quality = qualityRef.current
+    if (!dev || quality.logged || quality.samples.length === 0) return
+    quality.logged = true
+    const mode = quality.samples.some((sample) => sample.path === 'lan') ? 'lan' : 'public'
+    try {
+      console.info(
+        '[netplay-quality]',
+        JSON.stringify(summarizeNetplayQuality(quality.samples, { mode }), null, 0),
+      )
+    } catch {
+      // 报告失败不能影响退出对局
+    }
+  }, [dev])
+  useEffect(() => {
+    logQualityRef.current = logQuality
+  }, [logQuality])
+
   /** 结束对局并释放所有运行时资源（离开与断线到期共用） */
   const endMatch = useCallback((message: string): void => {
     if (endedRef.current) return
     endedRef.current = true
+    logQualityRef.current()
     const entry = runtime.current
     if (entry.raf) cancelAnimationFrame(entry.raf)
     entry.raf = undefined
@@ -688,6 +728,13 @@ export function NetplayView(props: NetplayViewProps) {
       for (const raw of pendingSessionMessages) session.receiveRaw(raw)
       pendingSessionMessages.length = 0
 
+      qualityRef.current = {
+        samples: [],
+        lastAt: 0,
+        lastSampleAt: 0,
+        lastFrame: 0,
+        logged: false,
+      }
       runtime.current = {
         emulator,
         renderer,
@@ -697,7 +744,8 @@ export function NetplayView(props: NetplayViewProps) {
         detachKeyboard,
         session,
         transportLabel: label.value,
-        path: 'unknown',
+        // 中继没有 WebRTC candidate pair 可推断；直接按传输类型标记，质量报告才不会全是 unknown
+        path: label.value === '中继' ? 'relay' : 'unknown',
         clock: new FrameClock({ fps: av.fps || 60, maxCatchUpFrames: 4 }),
         raf: undefined,
         lastHudAt: 0,
@@ -750,6 +798,42 @@ export function NetplayView(props: NetplayViewProps) {
             remotePaused: snapshot.remotePaused,
             remotePausedByBackground: snapshot.remotePausedByBackground,
           })
+          const quality = qualityRef.current
+          if (now - quality.lastAt >= 1000) {
+            const elapsedSec = (now - quality.lastSampleAt) / 1000
+            // 不能用 snapshot.fps：它是从开局累计的平均值，开局几秒的建链慢会一直被算进去。
+            // 质量报告要的是每秒实际推进速度，才能抓到"某一秒明显卡"。
+            const instantFps =
+              quality.lastSampleAt > 0 && elapsedSec > 0
+                ? (snapshot.frame - quality.lastFrame) / elapsedSec
+                : snapshot.fps
+            // 会话里的 stallRatio 是“等待 tick / 总 tick”，会把一次追赶中的失败尝试也算成卡顿；
+            // 质量报告用**帧亏空**（墙钟应推帧数 - 实际推帧数），和 fps 口径一致。
+            // 例：fps=60 时哪怕有一次等待，只要赶上来了，帧亏空仍是 0。
+            const expectedFps = 1000 / (entry.clock?.frameMs ?? 1000 / 60)
+            const expectedFrames = elapsedSec * expectedFps
+            const actualFrames = snapshot.frame - quality.lastFrame
+            const intervalStallRatio =
+              expectedFrames > 0
+                ? Math.min(1, Math.max(0, (expectedFrames - actualFrames) / expectedFrames))
+                : 0
+            quality.lastAt = now
+            quality.lastSampleAt = now
+            quality.lastFrame = snapshot.frame
+            quality.samples.push({
+              atMs: now,
+              frame: snapshot.frame,
+              fps: instantFps,
+              inputDelay: snapshot.inputDelay,
+              stallRatio: intervalStallRatio,
+              maxStallMs: entry.session?.takeRecentMaxStallMs() ?? 0,
+              rttMs: entry.rttMs || snapshot.rttMs,
+              jitterMs: snapshot.jitterMs,
+              desyncs: snapshot.desyncs,
+              resends: snapshot.resends,
+              path: entry.path,
+            })
+          }
         }
         entry.raf = requestAnimationFrame(loop)
       }
@@ -828,6 +912,7 @@ export function NetplayView(props: NetplayViewProps) {
 
   useEffect(() => {
     return () => {
+      logQualityRef.current()
       cancelledRef.current = true
       const entry = runtime.current
       if (entry.raf) cancelAnimationFrame(entry.raf)
@@ -872,7 +957,16 @@ export function NetplayView(props: NetplayViewProps) {
       : peerLostAt !== null
         ? `对方断线了 · 等待重连 ${Math.ceil(graceLeftMs / 1000)}s`
         : live
-          ? describeSession({ ...live, resends: 0, hashesSent: 0, hashesReceived: 0 })
+          ? describeSession({
+              ...live,
+              resends: 0,
+              hashesSent: 0,
+              hashesReceived: 0,
+              jitterMs: 0,
+              stallTicks: 0,
+              maxStallMs: 0,
+              simulatedFrames: 0,
+            })
           : '正在连接…'
   // 观众要明确知道自己看到的是"别人在打"：混进一句"同步正常"会让人以为是自己在打
   const statusText = props.spectator ? `观战中 · ${sessionText}` : sessionText

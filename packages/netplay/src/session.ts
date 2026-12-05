@@ -77,6 +77,14 @@ export interface NetplaySnapshot {
   hashesReceived: number
   /** 估算 RTT（毫秒，基于摘要包往返） */
   rttMs: number
+  /** RTT 抖动（毫秒，最近样本标准差） */
+  jitterMs: number
+  /** 累计因缺输入未推进的 tick 数 */
+  stallTicks: number
+  /** 最长连续等待（毫秒） */
+  maxStallMs: number
+  /** 已模拟帧数（用于计算真实推进速度） */
+  simulatedFrames: number
   /** 对端是否通过 pause 消息暂停了锁步 */
   remotePaused: boolean
   /** 对端暂停是否因为页面隐藏/浏览器切后台 */
@@ -102,6 +110,7 @@ export class NetplaySession {
   private readonly startedAt = Date.now()
   private framesRun = 0
   private rttMs = 0
+  private rttJitterMs = 0
   private lastPingAt = 0
   private readonly role: 'player' | 'spectator'
   private readonly mirrorInput?: NetplaySessionOptions['mirrorInput']
@@ -113,6 +122,9 @@ export class NetplaySession {
   private lastDelayIncreaseAt = 0
   private remotePaused = false
   private remotePausedByBackground = false
+  /** 用于质量报告：本窗口内最长一次等待（毫秒） */
+  private stallStartedAtMs: number | null = null
+  private windowMaxStallMs = 0
 
   constructor(options: NetplaySessionOptions) {
     this.emulator = options.emulator
@@ -207,6 +219,7 @@ export class NetplaySession {
         this.rttSamples.push(rtt)
         if (this.rttSamples.length > 16) this.rttSamples.shift()
         this.rttMs = median(this.rttSamples)
+        this.rttJitterMs = standardDeviation(this.rttSamples)
         return
       }
       case 'ping':
@@ -316,8 +329,13 @@ export class NetplaySession {
     if (this.role === 'player') this.engine.sampleLocalInput(this.readInput())
     const step = this.engine.tryAdvance()
     if (!step) {
+      if (this.stallStartedAtMs === null) this.stallStartedAtMs = Date.now()
       this.pushTick(false)
       return false
+    }
+    if (this.stallStartedAtMs !== null) {
+      this.windowMaxStallMs = Math.max(this.windowMaxStallMs, Date.now() - this.stallStartedAtMs)
+      this.stallStartedAtMs = null
     }
     this.pushTick(true)
 
@@ -385,6 +403,19 @@ export class NetplaySession {
     this.maybeIncreaseDelay()
   }
 
+  /**
+   * 取走"自上次调用以来"的最长单次等待，供质量采样使用。
+   *
+   * 不能用累计 `maxStallMs` 做稳态评级：开局建链时的一次 60ms 等待会永久留在
+   * 累计值里，导致后面 20 秒都很流畅却仍被判 A/F。质量报告按窗口取最大值。
+   */
+  takeRecentMaxStallMs(): number {
+    let value = this.windowMaxStallMs
+    if (this.stallStartedAtMs !== null) value = Math.max(value, Date.now() - this.stallStartedAtMs)
+    this.windowMaxStallMs = 0
+    return value
+  }
+
   private pushTick(simulated: boolean): void {
     this.recentTicks.push(simulated)
     if (this.recentTicks.length > 240) this.recentTicks.shift()
@@ -407,6 +438,10 @@ export class NetplaySession {
       hashesSent: this.hashesSent,
       hashesReceived: this.hashesReceived,
       rttMs: this.rttMs,
+      jitterMs: this.rttJitterMs,
+      stallTicks: stats.stallTicks,
+      maxStallMs: stats.maxStallMs,
+      simulatedFrames: stats.simulatedFrames,
       remotePaused: this.remotePaused,
       remotePausedByBackground: this.remotePausedByBackground,
     }
@@ -416,6 +451,13 @@ export class NetplaySession {
     this.disposed = true
     this.transport.close()
   }
+}
+
+function standardDeviation(values: readonly number[]): number {
+  if (values.length < 2) return 0
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length
+  const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length
+  return Math.sqrt(variance)
 }
 
 function median(values: number[]): number {

@@ -19,3 +19,5 @@ export function percentile(values: readonly number[], p: number): number {
   const weight = rank - lower
   return sorted[lower]! * (1 - weight) + sorted[upper]! * weight
 }
+
+export * from './netplay-quality.ts'

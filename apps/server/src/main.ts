@@ -26,7 +26,7 @@ import { isIP } from 'node:net'
 import { gzipSync } from 'node:zlib'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createSignalingServer } from './signaling.ts'
+import { createSignalingServer, type SignalingServer } from './signaling.ts'
 import { createStunServer, type StunServer } from './stun.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -249,6 +249,9 @@ async function startUnified(): Promise<void> {
     process.exit(1)
   }
 
+  /** 由下面的 startUnified 初始化；`/metrics` 在信令就绪前短暂拿不到 */
+  const signalingRef: { current: SignalingServer | undefined } = { current: undefined }
+
   const requestHandler = (request: IncomingMessage, response: ServerResponse): void => {
     const send404 = () => {
       response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
@@ -263,6 +266,25 @@ async function startUnified(): Promise<void> {
     } catch {
       response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
       response.end('Bad Request')
+      return
+    }
+
+    // 聚合运行指标：给外部探针/看板使用。只暴露计数，不含房间码、peerId 或 ROM 指纹。
+    if (pathname === '/metrics') {
+      const stats = signalingRef.current?.stats()
+      if (!stats) {
+        response.writeHead(503, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+        })
+        response.end(JSON.stringify({ ok: false, error: 'signaling starting' }))
+        return
+      }
+      response.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      })
+      response.end(JSON.stringify({ ok: true, mode: httpMode ? 'http' : 'https', ...stats }))
       return
     }
 
@@ -356,6 +378,8 @@ async function startUnified(): Promise<void> {
       console.info(`[signal] ${event}`, detail ?? '')
     },
   })
+
+  signalingRef.current = signaling
 
   await new Promise<void>((done, fail) => {
     server.once('error', fail)

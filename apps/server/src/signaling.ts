@@ -83,11 +83,31 @@ export interface ServerOptions {
   onLog?: (event: string, detail?: Record<string, unknown>) => void
 }
 
+/**
+ * 服务可用性指标：只暴露聚合计数，不含房间码、peerId、ROM 指纹或任何内容。
+ *
+ * `/metrics` 用它回答"服务是否在正常工作"：
+ * 有没有人在建房、有没有真的开局、中继有没有在转发、拒绝是不是异常升高。
+ */
+export interface SignalingStats {
+  uptimeSeconds: number
+  roomsActive: number
+  peersActive: number
+  sockets: number
+  roomsCreated: number
+  roomsStarted: number
+  relayFrames: number
+  relayBytes: number
+  rejects: number
+}
+
 export interface SignalingServer {
   readonly port: number
   readonly rooms: Map<string, Room>
   /** 手动执行一次房间回收（测试用；生产由内部定时器调用） */
   sweep(): void
+  /** 聚合运行指标（`/metrics` 与外部探针使用） */
+  stats(): SignalingStats
   close(): Promise<void>
 }
 
@@ -139,6 +159,12 @@ export function createSignalingServer(
   const attachPath = options.path ?? '/signal'
 
   const rooms = new Map<string, Room>()
+  const startedAt = Date.now()
+  let roomsCreated = 0
+  let roomsStarted = 0
+  let relayFrames = 0
+  let relayBytes = 0
+  let rejects = 0
   const wss = options.attachTo
     ? new WebSocketServer({ noServer: true, maxPayload: maxBytes })
     : new WebSocketServer({
@@ -167,6 +193,7 @@ export function createSignalingServer(
   }
 
   const reject = (socket: WebSocket, code: RejectMessage['code'], detail: string): void => {
+    rejects += 1
     send(socket, { t: 'reject', v: PROTOCOL_VERSION, code, detail })
   }
 
@@ -245,6 +272,7 @@ export function createSignalingServer(
         target: message.target ?? { romSha1: message.peer.romSha1 },
       }
       rooms.set(code, room)
+      roomsCreated += 1
       log('room.create', { code })
     }
     /**
@@ -355,6 +383,7 @@ export function createSignalingServer(
         players: 2 as const,
       }
       for (const item of room.peers.values()) send(item.socket, start)
+      roomsStarted += 1
       log('room.start', { code: room.code })
     }
   }
@@ -502,6 +531,8 @@ export function createSignalingServer(
           const room = rooms.get(session.room)
           const target = room?.peers.get(message.to)
           if (!target) return
+          relayFrames += 1
+          relayBytes += Buffer.byteLength(message.payload, 'utf8')
           send(target.socket, { ...message, from: session.peerId })
           return
         }
@@ -555,6 +586,22 @@ export function createSignalingServer(
     })
   })
 
+  const stats = (): SignalingStats => {
+    let peersActive = 0
+    for (const room of rooms.values()) peersActive += room.peers.size
+    return {
+      uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+      roomsActive: rooms.size,
+      peersActive,
+      sockets: wss.clients.size,
+      roomsCreated,
+      roomsStarted,
+      relayFrames,
+      relayBytes,
+      rejects,
+    }
+  }
+
   const close = () =>
     new Promise<void>((done) => {
       clearInterval(timer)
@@ -564,14 +611,14 @@ export function createSignalingServer(
 
   // 挂在现有服务器上：没有自己的 listening 事件，立刻可用
   if (options.attachTo) {
-    return Promise.resolve({ port: options.port, rooms, sweep: cleanup, close })
+    return Promise.resolve({ port: options.port, rooms, sweep: cleanup, stats, close })
   }
 
   return new Promise((resolve, rejectPromise) => {
     wss.once('listening', () => {
       const address = wss.address()
       const port = typeof address === 'object' && address ? address.port : options.port
-      resolve({ port, rooms, sweep: cleanup, close })
+      resolve({ port, rooms, sweep: cleanup, stats, close })
     })
     wss.once('error', rejectPromise)
   })

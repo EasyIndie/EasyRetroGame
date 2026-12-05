@@ -9,6 +9,14 @@
 **这一版把"联机要先有 ROM"这件事彻底拿掉了**：受邀方打开链接就在大厅里，双方点准备，
 房主的 ROM 直接传到对方设备上，然后开打。
 
+### 联机质量指标与可用性探针（2026-12）
+
+- 新增 `@erg/telemetry` 联机质量聚合：S/A/F 评级、LAN/公网门槛、帧率/卡顿/RTT/抖动百分位；
+- 联机会话快照补充 `jitterMs`、`stallTicks`、`maxStallMs`、`simulatedFrames`；
+- 开发者模式退出对局时打印 `[netplay-quality]` JSON 报告（不含按键/ROM/画面）；
+- 服务端新增 `GET /metrics` 聚合计数（房间、开局、中继、拒绝），供探针与看板使用；
+- 指标口径与当前基线见 `docs/quality/netplay-quality.md`。
+
 ### P2P 建链可靠性（2026-12）
 
 - 邀请方/受邀方建链前先到的 offer/answer/ICE 按 peer 缓存，传输层注册后回放；

@@ -247,6 +247,46 @@ describe('signaling server', () => {
     guest.close()
   })
 
+  it('聚合指标：房间、玩家、开局、中继转发与拒绝都可计数', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const code = generateRoomCode()
+    host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    await guest.waitFor('room')
+
+    expect(server.stats().roomsCreated).toBe(1)
+    expect(server.stats().roomsActive).toBe(1)
+    expect(server.stats().peersActive).toBe(2)
+
+    host.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    guest.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    await guest.waitFor('start')
+    expect(server.stats().roomsStarted).toBe(1)
+
+    guest.send({ t: 'relay', v: PROTOCOL_VERSION, to: 'host', payload: 'eA' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(server.stats().relayFrames).toBe(1)
+    expect(server.stats().relayBytes).toBe(2)
+
+    // 房间不存在会被拒绝，拒绝计数必须能反映异常（不暴露任何房间内容）
+    const stranger = await connect(server.port)
+    stranger.send({
+      t: 'hello',
+      v: PROTOCOL_VERSION,
+      room: 'ZZZZZZ',
+      peer: peer('stranger'),
+      create: false,
+    })
+    await stranger.waitFor('reject')
+    expect(server.stats().rejects).toBeGreaterThan(0)
+
+    host.close()
+    guest.close()
+    stranger.close()
+  })
+
   it('同一个 peerId 重连：顶掉旧连接，而不是判"房间已满"', async () => {
     const host = await connect(server.port)
     const code = generateRoomCode()
