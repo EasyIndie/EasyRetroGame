@@ -23,6 +23,13 @@
 - `tc netem` 注入 2% 丢包 + 20ms 抖动实测：TURN(UDP) 中继 RTT p95 37–49ms / 卡顿 0.4–1.3%，
   对比 WebSocket(TCP) 中继 71–113ms / 3.7–3.8%，评级从 F 回到 A。
 
+### 快照同步与 desync 自动恢复（2026-12）
+
+- 协议升到 **v3**：新增 `snapshot` 与 `snapshot-request` 消息，relay payload 上限 8KB→64KB；
+- `LockstepEngine.resyncTo()`：跳转到指定帧重新起跑；
+- 房主检测到 desync 后自动发快照，受邀方 deserialize + 对齐帧号继续，不再只能"建议重开一局"（task 037）；
+- 断线重连的追帧原语就绪（`snapshot-request` → 房主回 `snapshot`），WebRTC ICE restart 仍待补（task 038）。
+
 ### 联机质量指标与可用性探针（2026-12）
 
 - 新增 `@erg/telemetry` 联机质量聚合：S/A/F 评级、LAN/公网门槛、帧率/卡顿/RTT/抖动百分位；

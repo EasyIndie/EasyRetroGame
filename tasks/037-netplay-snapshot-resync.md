@@ -1,6 +1,7 @@
-# 037 · 快照同步与 desync 自动恢复（gate，未实现）
+# 037 · 快照同步与 desync 自动恢复
 
-> 状态：**待启动**。前置 gate：task 036 验收通过。本文件只定义 gate 与方向，不写实现。
+> 状态：**已实现**（`9f489c4`）。协议 v3 新增 `snapshot` 消息；LockstepEngine.resyncTo；
+> NetplaySession 在 desync 时由房主发快照、受邀方自动对齐。单测 + e2e 全绿。
 
 ## 目标（方向）
 
