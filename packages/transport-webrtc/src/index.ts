@@ -201,6 +201,41 @@ export function parseIceServers(spec: string | null, extra: RTCIceServer[] = [])
   return servers
 }
 
+export interface TurnCredentialResponse {
+  urls: string[]
+  username: string
+  credential: string
+  ttl: number
+}
+
+/**
+ * 从同源服务获取短时 TURN 凭证（coturn REST API 格式），转成 RTCIceServer。
+ *
+ * 失败（未配置 TURN / 网络问题 / 非预期响应）返回空数组：TURN 是增强，不是必需。
+ * 用可注入的 fetchImpl 便于单测（Node 环境无浏览器 fetch）。
+ */
+export async function fetchTurnIceServers(
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<RTCIceServer[]> {
+  try {
+    const response = await fetchImpl('/turn-cred', { cache: 'no-store' })
+    if (!response.ok) return []
+    const data = (await response.json()) as Partial<TurnCredentialResponse>
+    if (
+      !Array.isArray(data.urls) ||
+      typeof data.username !== 'string' ||
+      typeof data.credential !== 'string'
+    ) {
+      return []
+    }
+    const urls = data.urls.filter((url): url is string => typeof url === 'string' && url.startsWith('turn:'))
+    if (urls.length === 0) return []
+    return [{ urls, username: data.username, credential: data.credential }]
+  } catch {
+    return []
+  }
+}
+
 export function createWebRtcTransport(options: WebRtcTransportOptions): WebRtcTransport {
   const createConnection =
     options.createConnection ?? ((config: RTCConfiguration) => new RTCPeerConnection(config))

@@ -31,6 +31,7 @@ import {
 import {
   createRelayTransport,
   createWebRtcTransport,
+  fetchTurnIceServers,
   localStunServer,
   parseIceServers,
   type ConnectionPath,
@@ -438,6 +439,15 @@ export function NetplayView(props: NetplayViewProps) {
         ? [hostPeer].filter((item): item is NonNullable<typeof item> => Boolean(item))
         : [...players.filter((item) => item.peerId !== lobbyPeerId), ...(lobbyIsHost ? spectators : [])]
 
+      /**
+       * TURN 短时凭证：从同源 /turn-cred 拉取（未配置 TURN 时返回空数组）。
+       * 这是增强路径，失败不阻塞开局；`?ice=none` 显式禁用一切 ICE 服务器时也跳过。
+       */
+      const iceSpec = params.get('ice')
+      const baseIceServers = parseIceServers(iceSpec, localStunServer(globalThis.location?.hostname))
+      const turnServers = iceSpec === 'none' ? [] : await fetchTurnIceServers()
+      const iceServers = [...baseIceServers, ...turnServers]
+
       const connectPair = async (peerId: string): Promise<Transport> => {
         if (mode === 'relay') {
           kinds.push('中继')
@@ -451,7 +461,7 @@ export function NetplayView(props: NetplayViewProps) {
             // 房主对所有连接都扮演 host（由房主发起 offer 更简单，也避免双 offer 冲突）
             role: lobbyIsHost ? 'host' : 'guest',
             signaling: lobbySignalingChannel(peerId),
-            iceServers: parseIceServers(params.get('ice'), localStunServer(globalThis.location?.hostname)),
+            iceServers,
             connectTimeoutMs: 8000,
             onQuality: (quality) => {
               runtime.current.rttMs = quality.rttMs

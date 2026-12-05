@@ -28,6 +28,7 @@ import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createSignalingServer, type SignalingServer } from './signaling.ts'
 import { createStunServer, type StunServer } from './stun.ts'
+import { createTurnCredentialIssuer, type TurnCredentialIssuer } from './turn-credentials.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
@@ -61,6 +62,20 @@ const stunEnabled = process.env.ERG_STUN !== '0'
 const stunPort = Number(process.env.ERG_STUN_PORT ?? 3478)
 const stunHost = process.env.ERG_STUN_HOST ?? '0.0.0.0'
 let stunServer: StunServer | undefined
+
+/**
+ * TURN 短时凭证：只有 ERG_TURN_SECRET 与 ERG_TURN_URLS 同时配置时才开启 /turn-cred。
+ * secret 是 coturn 的 `static-auth-secret`；urls 是浏览器可访问的 TURN 地址（逗号分隔）。
+ */
+const turnSecret = process.env.ERG_TURN_SECRET?.trim() ?? ''
+const turnUrls = (process.env.ERG_TURN_URLS ?? '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean)
+const turnTtlMs = Number(process.env.ERG_TURN_TTL_MS ?? 3_600_000)
+const turnIssuer: TurnCredentialIssuer | undefined = turnSecret
+  ? createTurnCredentialIssuer(turnSecret)
+  : undefined
 
 async function startStunIfEnabled(): Promise<void> {
   if (!stunEnabled) return
@@ -304,6 +319,35 @@ async function startUnified(): Promise<void> {
       return
     }
 
+    // TURN 短时凭证：给前端 ICE 配置用的短时口令（coturn use-auth-secret）。
+    // 只签发带时效的口令，不含房间/用户身份；未配置 TURN 时返回 404（前端按"无 TURN"处理）。
+    if (pathname === '/turn-cred') {
+      if (!turnIssuer || turnUrls.length === 0) {
+        response.writeHead(404, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+        })
+        response.end(JSON.stringify({ ok: false, error: 'TURN not configured' }))
+        return
+      }
+      const { username, credential, expiresAt } = turnIssuer.issue('erg', turnTtlMs)
+      response.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      })
+      response.end(
+        JSON.stringify({
+          ok: true,
+          urls: turnUrls,
+          username,
+          credential,
+          ttl: turnTtlMs,
+          expiresAt,
+        }),
+      )
+      return
+    }
+
     // 规范化路径，杜绝 `..` 穿越到 dist 之外
     const relative = normalize(pathname).replace(/^([/\\])+/, '')
     let filePath = join(DIST, relative)
@@ -399,6 +443,9 @@ async function startUnified(): Promise<void> {
     console.info(`  信令：   ${wsScheme}://${lanAddress()}:${port}/signal`)
   }
   console.info(`  健康检查：${scheme}://127.0.0.1:${port}/healthz`)
+  if (turnIssuer && turnUrls.length > 0) {
+    console.info(`  TURN：    ${turnUrls.join(' ')}（短时凭证，TTL ${Math.round(turnTtlMs / 1000)}s）`)
+  }
   console.info('')
 
   let stopping = false
