@@ -1,7 +1,8 @@
 # 038 · 断线重连与追帧
 
-> 状态：**部分完成**。协议 + 会话层追帧原语已就绪（`2501244`：`snapshot-request` → 房主回 `snapshot`）；
-> WebRTC 的 ICE restart / DataChannel 重建尚未实现（中继路径的信令自动重连 + 暂停/恢复已在位）。
+> 状态：**已实现**（`2501244` + `cce13d4`）。追帧原语（snapshot-request → snapshot）+ WebRTC ICE restart
+> （`WebRtcTransport.restart()`：房主重建 DataChannel 带 `iceRestart:true` 重新 offer）+ NetplayView 自动重连/追帧接线。
+> 真实跨网络（WiFi↔4G）验证待真实 P2P 环境；单测 + e2e-netplay 已绿。
 
 ## 目标（方向）
 
