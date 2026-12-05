@@ -44,15 +44,18 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: 安装 pnpm
+        # 必须排在 setup-node 之前：setup-node 的 `cache: pnpm` 会调用 pnpm 去算依赖缓存 key，
+        # 而 runner 默认没有 pnpm。之前把 corepack enable 放在 setup-node 后面，
+        # 导致每次都在 setup-node 这一步就 "Unable to locate executable file: pnpm"（8~20s 秒挂）。
+        # 版本从 package.json 的 `packageManager` 字段读，和本地/CI 保持一致。
+        uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
-      - name: 启用 pnpm (corepack)
-        run: |
-          corepack enable pnpm
-          corepack prepare pnpm@12.23.0 --activate
-          pnpm --version
+      - name: pnpm 版本（排查锁文件与 CI 不一致用）
+        run: pnpm --version
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
       - name: 安装 Playwright chromium
