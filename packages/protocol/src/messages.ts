@@ -248,6 +248,18 @@ export interface SnapshotMessage {
   state: string
 }
 
+/**
+ * 断线重连 / 追帧：对端请求房主发一份当前快照。
+ *
+ * 由重连方发起（它知道自己断过、需要对齐）；房主收到后回 `snapshot`。
+ * `frame` 是请求者最后推进到的帧号（仅供房主诊断，房主总是按自己的当前帧发快照）。
+ */
+export interface SnapshotRequestMessage {
+  t: 'snapshot-request'
+  v: number
+  frame: number
+}
+
 export type ClientMessage = HelloMessage | ReadyMessage | SignalMessage | PickMessage
 export type ServerMessage =
   RoomMessage | StartMessage | RejectMessage | ByeMessage | SignalMessage | RelayMessage | PongMessage
@@ -259,6 +271,7 @@ export type PeerMessage =
   | InputMessage
   | HashMessage
   | SnapshotMessage
+  | SnapshotRequestMessage
   | DelayMessage
   | PauseMessage
   | ResumeMessage
@@ -365,6 +378,9 @@ export function decode(raw: string): Message {
       // QuickNES 状态约 12.5KB → base64 约 16.7KB；上限放宽到 64KB 足够且留有防御余量
       if ((parsed.state as string).length > 64 * 1024) throw new ProtocolError('snapshot.state 过大', 'shape')
       return parsed as unknown as SnapshotMessage
+    case 'snapshot-request':
+      requireNumber(parsed, 'frame')
+      return parsed as unknown as SnapshotRequestMessage
     case 'pause':
     case 'resume':
       requireString(parsed, 'peerId')

@@ -128,6 +128,41 @@ describe('netplay session · loopback', () => {
     sessionB.dispose()
   })
 
+  it('断线重连后受邀方可主动请求快照追帧', () => {
+    const pair = createLoopbackPair()
+    const emulatorA = createMockEmulator()
+    const emulatorB = createMockEmulator()
+    emulatorA.loadRom(ROM)
+    emulatorB.loadRom(ROM)
+    const sessionA = new NetplaySession({
+      emulator: emulatorA,
+      transport: pair.a,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      resyncAuthority: true,
+      readInput: () => 0,
+    })
+    const sessionB = new NetplaySession({
+      emulator: emulatorB,
+      transport: pair.b,
+      localSlot: 1,
+      players: 2,
+      coreBuildId: 'mock',
+      readInput: () => 0,
+    })
+    for (let index = 0; index < 30; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    // 受邀方请求追帧 → 房主回快照 → 受邀方应用并计数
+    sessionB.requestSnapshot()
+    expect(sessionA.snapshot().resyncs).toBe(1)
+    expect(sessionB.snapshot().resyncs).toBe(1)
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
   it('desync 后房主发快照、受邀方自动恢复（resyncAuthority）', () => {
     const pair = createLoopbackPair()
     const emulatorA = createMockEmulator()

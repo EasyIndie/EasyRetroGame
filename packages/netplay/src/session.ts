@@ -239,6 +239,10 @@ export class NetplaySession {
         }
         return
       }
+      case 'snapshot-request':
+        // 房主收到重连方的追帧请求 → 回一份当前快照
+        if (this.resyncAuthority) this.emitSnapshot()
+        return
       case 'bye':
         this.onRemoteBye?.(message.reason)
         return
@@ -324,22 +328,31 @@ export class NetplaySession {
     if (local === remote) return
     this.desyncs += 1
     this.onDesync?.({ frame, localHash: local, remoteHash: remote })
-    /**
-     * 房主发起重同步：在**当前帧**捕获快照发给对端，并把自己的锁步也对齐到同一帧。
-     * 两端随后从这一帧重新跑，输入历史/哈希历史一并清空（旧哈希已不可信）。
-     * resyncInProgress 防止同一 desync 被 publishHash 与收到对端 hash 各触发一次。
-     */
-    if (this.resyncAuthority && !this.resyncInProgress) {
-      this.resyncInProgress = true
-      const snapFrame = this.engine.frame
-      const state = this.emulator.serialize()
-      this.sendMessage({ t: 'snapshot', v: PROTOCOL_VERSION, frame: snapFrame, state: toBase64(state) })
-      this.engine.resyncTo(snapFrame)
-      this.localHashes.clear()
-      this.remoteHashes.clear()
-      this.resyncs += 1
-      this.resyncInProgress = false
-    }
+    /** 房主发起重同步（见 emitSnapshot）；resyncInProgress 防止同一 desync 被触发两次 */
+    if (this.resyncAuthority && !this.resyncInProgress) this.emitSnapshot()
+  }
+
+  /**
+   * 房主：捕获当前帧快照发给对端，并把本地锁步也对齐到同一帧。
+   * 两端随后从这一帧重新跑，输入历史/哈希历史一并清空（旧哈希已不可信）。
+   */
+  private emitSnapshot(): void {
+    if (this.resyncInProgress) return
+    this.resyncInProgress = true
+    const snapFrame = this.engine.frame
+    const state = this.emulator.serialize()
+    this.sendMessage({ t: 'snapshot', v: PROTOCOL_VERSION, frame: snapFrame, state: toBase64(state) })
+    this.engine.resyncTo(snapFrame)
+    this.localHashes.clear()
+    this.remoteHashes.clear()
+    this.resyncs += 1
+    this.resyncInProgress = false
+  }
+
+  /** 断线重连后请求房主发一份快照追帧（仅受邀方调用；房主自己是快照权威，不会请求） */
+  requestSnapshot(frame: number = this.engine.frame): void {
+    if (this.resyncAuthority) return
+    this.sendMessage({ t: 'snapshot-request', v: PROTOCOL_VERSION, frame })
   }
 
   private publishHash(frame: number): void {
