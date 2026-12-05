@@ -28,7 +28,14 @@
 - 协议升到 **v3**：新增 `snapshot` 与 `snapshot-request` 消息，relay payload 上限 8KB→64KB；
 - `LockstepEngine.resyncTo()`：跳转到指定帧重新起跑；
 - 房主检测到 desync 后自动发快照，受邀方 deserialize + 对齐帧号继续，不再只能"建议重开一局"（task 037）；
-- 断线重连的追帧原语就绪（`snapshot-request` → 房主回 `snapshot`），WebRTC ICE restart 仍待补（task 038）。
+- 断线重连：`WebRtcTransport.restart()` ICE restart + 快照追帧（task 038）。
+
+### Rollback 回滚网络（2026-12）
+
+- 新增 `RollbackEngine`（GGPO 风格）：本地输入立即生效，对端输入用"最近已知值"预测，
+  真实输入迟到且与预测不符时回滚重模拟；每帧快照环形缓冲（12 帧窗口）复用 serialize/deserialize；
+- `NetplaySession` 增加 `rollback` 模式，前端用 `?rollback=1` 开启（观战不支持）；
+- 仿真网络验证：同城/跨城/丢包下 300 帧两端内核状态完全一致，回滚次数 >0 说明预测纠正生效（task 039/040）。
 
 ### 联机质量指标与可用性探针（2026-12）
 
