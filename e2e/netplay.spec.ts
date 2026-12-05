@@ -182,7 +182,9 @@ test.describe('netplay · 中继传输（无 P2P）', () => {
 
     // 房主再准备 → 开局
     await host.getByTestId('lobby-ready').click()
-    await expect(host.getByTestId('netplay-sync')).toBeVisible({ timeout: 20000 })
+    // 等 session 真正跑起来（“同步正常”来自 describeSession，只有 live 非空才会出现），
+    // 而不是只等状态条可见（状态条在“正在连接”阶段就已渲染，此时 transport 标签还未确定）。
+    await expect(host.getByTestId('netplay-sync')).toContainText('同步正常', { timeout: 20000 })
     await expect(host.getByTestId('netplay-transport')).toContainText('中继')
 
     const frameOf = async (page: Page): Promise<number> => {

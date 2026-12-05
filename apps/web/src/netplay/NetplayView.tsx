@@ -515,6 +515,13 @@ export function NetplayView(props: NetplayViewProps) {
         transport = connected.length === 1 ? connected[0]!.transport : createFanoutTransport(connected)
       }
       label.value = kinds.includes('中继') ? '中继' : (kinds[0] ?? 'P2P')
+      /**
+       * 提前写进 runtime：netplay-sync 状态条在 session 建立前的“准备对局”阶段就已经渲染，
+       * 若此时 runtime.current.transportLabel 仍是初始的 'P2P'，会短暂显示错链路。
+       * 这里在链路确定后立刻更新，后续 setTransfer/setLive 的重渲染就会显示正确文案。
+       */
+      runtime.current.transportLabel = label.value
+      runtime.current.path = label.value === '中继' ? 'relay' : 'unknown'
       const link = transport
 
       /**
