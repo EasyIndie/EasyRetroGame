@@ -33,3 +33,10 @@ coturn 可以提供 UDP 中继候选，减少 TCP 头阻塞。
 - TURN 仍是中继，RTT 不一定优于同城 WebSocket 中继，需用质量报告对比；
 - 多一个服务可用性和凭证管理面；
 - 不改变 `PROTOCOL_VERSION`，不改变 SIM 逻辑。
+
+## 更新（2026-12）
+
+- 静态 `user=` 凭证已替换为短时凭证：服务端 `/turn-cred` 签发 `username=<expiry>:erg` +
+  `credential=base64(HMAC-SHA1(secret, username))`，coturn 改用 `use-auth-secret` +
+  `static-auth-secret`（见 task 036、`apps/server/src/turn-credentials.ts`）。
+- 前端默认拉取 `/turn-cred` 并在未配置 TURN 时静默降级为无 TURN；`?ice=none` 仍会禁用。

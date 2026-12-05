@@ -1,5 +1,7 @@
 # 036 · 中继去 TCP：TURN 转正 + WebTransport datagram（可选）
 
+> 状态：TURN 短时凭证已实现（`5b9a971`）；WebTransport 可选路径待启动；跨城/丢包性能验证待真实异地环境。
+
 ## 目标
 
 把"WebRTC 打不通时的降级中继"从 TCP WebSocket 升级为 UDP 承载：
