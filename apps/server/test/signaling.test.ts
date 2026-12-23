@@ -490,6 +490,54 @@ describe('signaling server', () => {
     guest.close()
   })
 
+  it('开局后掉线重连：原 peerId 回到原槽位并收到 start；缺席时新玩家可补位', async () => {
+    const host = await connect(server.port)
+    const guest = await connect(server.port)
+    const code = generateRoomCode()
+
+    host.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('host'), create: true })
+    await host.waitFor('room')
+    guest.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    await guest.waitFor('room')
+    host.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    guest.send({ t: 'ready', v: PROTOCOL_VERSION, ready: true })
+    await guest.waitFor('start')
+
+    // 受邀方断线（连接关闭）→ 房主收到 bye；房间仍在且保留 started
+    guest.close()
+    const bye = await host.waitFor('bye')
+    expect(bye.peerId).toBe('guest')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    // 同一 peerId 重连：允许进入已开局房间，回到原槽位 1，且补发 start
+    const guestAgain = await connect(server.port)
+    const hostMarker = host.messages.length
+    guestAgain.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('guest'), create: false })
+    const rejoinedRoom = await guestAgain.waitFor('room')
+    if (rejoinedRoom.t !== 'room') throw new Error('重连被拒绝')
+    expect(rejoinedRoom.slots.guest).toBe(1)
+    expect(rejoinedRoom.state).toBe('playing')
+    const startAgain = await guestAgain.waitFor('start')
+    expect(startAgain.players).toBe(2)
+    // 房主看到对端回来（peers 重新变成 2，掉线标记可清除）
+    const back = await waitForNewRoom(host, hostMarker)
+    expect(back.peers.map((item) => item.peerId).sort()).toEqual(['guest', 'host'])
+
+    // 再断线换一个全新 peerId（新标签页）：缺席一个玩家时可补位到空槽
+    guestAgain.close()
+    await host.waitFor('bye')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const replacement = await connect(server.port)
+    replacement.send({ t: 'hello', v: PROTOCOL_VERSION, room: code, peer: peer('newbie'), create: false })
+    const replacedRoom = await replacement.waitFor('room')
+    if (replacedRoom.t !== 'room') throw new Error('补位被拒绝')
+    expect(replacedRoom.slots.newbie).toBe(1)
+    await replacement.waitFor('start')
+
+    host.close()
+    replacement.close()
+  })
+
   it('观战者：不占玩家位、不影响开局判定，且可以中途进来看', async () => {
     const host = await connect(server.port)
     const guest = await connect(server.port)

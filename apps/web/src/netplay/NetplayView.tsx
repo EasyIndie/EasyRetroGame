@@ -46,7 +46,7 @@ import { KeyHints } from '../ui/KeyHints.tsx'
 import { ThemeToggle } from '../ui/ThemeToggle.tsx'
 import { FullscreenToggle } from '../ui/FullscreenToggle.tsx'
 import { FullscreenExitButton } from '../ui/FullscreenExitButton.tsx'
-import { IconClose, IconKeyboard } from '../ui/icons.tsx'
+import { IconClose, IconKeyboard, IconReset } from '../ui/icons.tsx'
 import { useDevMode } from '../dev/useDevMode.ts'
 import { useLobby } from './useLobby.ts'
 
@@ -149,6 +149,10 @@ export function NetplayView(props: NetplayViewProps) {
     raf: number | undefined
     lastHudAt: number
     rttMs: number
+    /** 音频是否已因暂停/长时间等输入而静音（恢复时要先预填再 pump） */
+    audioPaused: boolean
+    /** 连续没有推进任何模拟帧的起点（用于识别锁步等待，避免空 pump 产生断续爆音） */
+    stallSinceMs: number | null
   }>({
     emulator: undefined,
     renderer: undefined,
@@ -163,6 +167,8 @@ export function NetplayView(props: NetplayViewProps) {
     raf: undefined,
     lastHudAt: 0,
     rttMs: 0,
+    audioPaused: false,
+    stallSinceMs: null,
   })
 
   /** 联机质量采样：每秒一次，退出时聚合成 S/A/F 报告（仅开发者模式打印） */
@@ -196,8 +202,18 @@ export function NetplayView(props: NetplayViewProps) {
   const startGuard = useRef(false)
   /** 组件已卸载：异步的建链/加载必须停下来，否则会在卸载后重新挂上 rAF 和 session */
   const cancelledRef = useRef(false)
-  /** 宽限到期只结束一次（避免每 500ms 重复 dispose） */
+  /** 主动离开/错误结束只执行一次（避免每 500ms 重复 dispose） */
   const endedRef = useRef(false)
+  /** 对局代数：重建/恢复时递增，异步回调（音频/传输状态）只认自己那一代 */
+  const generationRef = useRef(0)
+  /** 恢复对局时暂存的房主/本端内核快照（重建内核后 deserialize 回同一帧） */
+  const restoreStateRef = useRef<{ state: Uint8Array; frame: number } | undefined>(undefined)
+  /** 已经处理过的 resumeSeq，避免同一事件重复重建 */
+  const resumeHandledSeq = useRef(0)
+  /** 本次恢复是否需要向对端要快照（刷新/新标签页进来时本地状态为空） */
+  const needsCatchUpRef = useRef(false)
+  /** 本端恢复时没能保住内核状态（例如 serialize 失败），也必须向对端要快照 */
+  const forceCatchUpRef = useRef(false)
   /**
    * 对端掉线时间戳（宽限期起点）；null = 正常。
    *
@@ -232,11 +248,9 @@ export function NetplayView(props: NetplayViewProps) {
     logQualityRef.current = logQuality
   }, [logQuality])
 
-  /** 结束对局并释放所有运行时资源（离开与断线到期共用） */
-  const endMatch = useCallback((message: string): void => {
-    if (endedRef.current) return
-    endedRef.current = true
-    logQualityRef.current()
+  /** 释放所有运行时资源（主动离开、错误结束、恢复重建共用） */
+  const disposeRuntime = useCallback((): void => {
+    generationRef.current += 1
     const entry = runtime.current
     if (entry.raf) cancelAnimationFrame(entry.raf)
     entry.raf = undefined
@@ -252,9 +266,21 @@ export function NetplayView(props: NetplayViewProps) {
     void entry.audio?.dispose()
     entry.audio = undefined
     entry.audioRing = undefined
+    entry.clock = undefined
     setLive(null)
-    setError(message)
   }, [])
+
+  /** 结束对局并释放所有运行时资源 */
+  const endMatch = useCallback(
+    (message: string): void => {
+      if (endedRef.current) return
+      endedRef.current = true
+      logQualityRef.current()
+      disposeRuntime()
+      setError(message)
+    },
+    [disposeRuntime],
+  )
 
   /** 宽限倒计时用的"现在"：每 500ms 走一格（只在掉线时才转） */
   const [now, setNow] = useState(() => Date.now())
@@ -264,11 +290,21 @@ export function NetplayView(props: NetplayViewProps) {
     return () => clearInterval(timer)
   }, [peerLeft, peerLostAt])
 
-  /** 掉线/主动离开都先暂停锁步（一方继续推进会 desync） */
+  /** 掉线/主动离开都先暂停锁步（一方继续推进会 desync），音频同时静音避免残留/爆音 */
   useEffect(() => {
     const paused = peerLeft || peerLostAt !== null
     networkPausedRef.current = paused
-    const session = runtime.current.session
+    const entry = runtime.current
+    if (paused && entry.audio && !entry.audioPaused) {
+      entry.audio.pause()
+      entry.audio.trimToTarget()
+      entry.audioPaused = true
+      entry.stallSinceMs = null
+    } else if (!paused && entry.audio && entry.audioPaused) {
+      entry.audioPaused = false
+      void entry.audio.resume()
+    }
+    const session = entry.session
     if (!session) return
     session.setPaused(paused)
   }, [peerLeft, peerLostAt])
@@ -282,11 +318,19 @@ export function NetplayView(props: NetplayViewProps) {
    */
   useEffect(() => {
     const onVisibility = (): void => {
-      const session = runtime.current.session
+      const entry = runtime.current
+      const session = entry.session
       if (!session) return
       if (document.visibilityState === 'hidden') {
         backgroundPausedRef.current = true
         session.setPaused(true, 'background')
+        // rAF 在后台会被停掉/节流，不能等循环来静音：直接暂停音频并清空队列
+        if (entry.audio && !entry.audioPaused) {
+          entry.audio.pause()
+          entry.audio.trimToTarget()
+          entry.audioPaused = true
+          entry.stallSinceMs = null
+        }
         return
       }
       if (!backgroundPausedRef.current) return
@@ -304,12 +348,12 @@ export function NetplayView(props: NetplayViewProps) {
     endMatch('对方已离开对局 · 本局结束')
   }, [endMatch, peerLeft])
 
-  /** 宽限到期：真正结束对局，而不是只把状态文字改成「对局结束」 */
-  useEffect(() => {
-    if (peerLeft || peerLostAt === null) return
-    if (now - peerLostAt < PEER_GRACE_MS) return
-    endMatch('对方已断开 · 对局结束（返回大厅后可以重开）')
-  }, [endMatch, now, peerLeft, peerLostAt])
+  /**
+   * 宽限到期后**不再销毁对局**：保持暂停并继续等待对方回来。
+   *
+   * 之前到期就 dispose 会话与内核，用户只能退出重开房间；现在对局状态留在内存里，
+   * 对方重连/刷新回来后由 resumeSeq 触发传输与会话重建并追帧恢复。
+   */
   /**
    * ROM 传输进度（自动进行，不需要用户操作）。
    *
@@ -326,6 +370,8 @@ export function NetplayView(props: NetplayViewProps) {
   const onRomReceived = props.onRomReceived
   const isSpectatorProp = props.spectator === true
   const remotePeerId = lobby.peers.find((peer) => peer.peerId !== lobby.peerId)?.peerId
+  needsCatchUpRef.current = lobby.needsCatchUp === true
+  const resumeSeq = lobby.resumeSeq ?? 0
 
   /**
    * 把 lobby 的字段解构成局部量：回调里只认这些值，依赖数组才写得准。
@@ -344,6 +390,7 @@ export function NetplayView(props: NetplayViewProps) {
     roles: lobbyRoles,
     isSpectator: lobbyIsSpectator,
     host: lobbyHostPeerId,
+    sendSignal: lobbySendSignal,
   } = lobby
 
   /**
@@ -380,6 +427,8 @@ export function NetplayView(props: NetplayViewProps) {
     // StrictMode 的“挂载→卸载→再挂载”会把 cancelledRef 置为 true；本次调用表示要重新开始
     cancelledRef.current = false
     startGuard.current = true
+    const generation = ++generationRef.current
+    const isCurrent = (): boolean => generation === generationRef.current && !cancelledRef.current
     setStarting(true)
     setError(undefined)
     /** 失败/取消时回收已经建好的资源（否则每一次重试都会漏一条传输 + 一组回调） */
@@ -470,11 +519,12 @@ export function NetplayView(props: NetplayViewProps) {
             iceServers,
             connectTimeoutMs: 8000,
             onQuality: (quality) => {
+              if (!isCurrent()) return
               runtime.current.rttMs = quality.rttMs
               runtime.current.path = quality.path
             },
             onStateChange: (state) => {
-              if (!linkState.active) return
+              if (!isCurrent() || !linkState.active) return
               if (state === 'connected') {
                 setSessionByeAt(null)
                 restartAttempted = false
@@ -487,7 +537,7 @@ export function NetplayView(props: NetplayViewProps) {
               if (state === 'failed' || state === 'disconnected') {
                 wasDisconnected = true
                 setSessionByeAt((previous) => previous ?? Date.now())
-                // 只重试一次：重连失败则宽限到期自然结束；避免在断线期间反复重连打满日志/句柄
+                // 每次断线只尝试一次 ICE restart；重连失败会保持暂停等对方回来/手动重开
                 if (!restartAttempted && p2p) {
                   restartAttempted = true
                   void p2p.restart().catch(() => {
@@ -614,8 +664,8 @@ export function NetplayView(props: NetplayViewProps) {
               })
             })
 
-      // 建链期间用户可能已经退出：不要继续加载内核/启动 rAF
-      if (cancelledRef.current) {
+      // 建链期间用户可能已经退出/换了一局：不要继续加载内核/启动 rAF
+      if (!isCurrent()) {
         cleanupPartial()
         return
       }
@@ -668,7 +718,7 @@ export function NetplayView(props: NetplayViewProps) {
           rom = await receiveRom(link, {
             onProgress: (done, total) => reportTransfer('receiving', done, total),
           })
-          if (cancelledRef.current) {
+          if (!isCurrent()) {
             cleanupPartial()
             return
           }
@@ -689,17 +739,33 @@ export function NetplayView(props: NetplayViewProps) {
       emulator = await loadEmulator({
         coreId: props.coreId,
         onAudio: (chunk) => {
+          if (!isCurrent()) return
           const currentPlayer = runtime.current.audio
           if (currentPlayer) currentPlayer.push(chunk)
           else audioRing.write(chunk)
         },
       })
-      if (cancelledRef.current) {
+      if (!isCurrent()) {
         cleanupPartial()
         return
       }
       if (!rom) throw new Error('还没有 ROM：请让房主发送，或自己选一份文件')
       const av = emulator.loadRom(rom.bytes)
+      /**
+       * 恢复（断线重连/刷新回来）时把内核状态还原到断线前的帧：
+       * 房主保留了进度 → 受邀方通过快照追上来；受邀方保留了进度、房主刷新 →
+       * 房主这边没有快照，交由追帧请求从受邀方拿回来。
+       */
+      const restore = restoreStateRef.current
+      let startFrame: number | undefined
+      if (restore) {
+        try {
+          emulator.deserialize(restore.state)
+          startFrame = restore.frame
+        } catch {
+          startFrame = undefined
+        }
+      }
 
       const canvas = canvasRef.current
       if (!canvas) throw new Error('canvas 未就绪')
@@ -724,6 +790,8 @@ export function NetplayView(props: NetplayViewProps) {
         coreBuildId: props.coreBuildId,
         inputDelay: negotiatedDelay,
         initialRttMs: label.value === '中继' ? lobbyRttMs * 2 : 0,
+        // 恢复对局：内核已 deserialize 到 restore.frame，引擎从同一帧继续
+        ...(startFrame !== undefined && startFrame > 0 ? { startFrame } : {}),
         // 回滚模式：用 ?rollback=1 开启（观战不支持回滚，需两个玩家输入都预测）
         ...(params.get('rollback') === '1' && !spectator ? { rollback: true } : {}),
         ...(lobbyIsHost && !spectator ? { adjustInputDelay: true, resyncAuthority: true } : {}),
@@ -747,8 +815,11 @@ export function NetplayView(props: NetplayViewProps) {
           const frame = runtime.current.session?.engine.sampleFrame ?? 0
           return applyTurbo(port0, frame, turboRef.current)
         },
-        onDesync: ({ frame }) => setNotice(`第 ${frame} 帧检测到不同步，正在自动恢复…`),
+        onDesync: ({ frame }) => {
+          if (isCurrent()) setNotice(`第 ${frame} 帧检测到不同步，正在自动恢复…`)
+        },
         onRemoteBye: (reason) => {
+          if (!isCurrent()) return
           // 主动离开是“人走了”，不是网络抖动：立即结束，不进入重连宽限。
           if (reason === 'left') setSessionPeerLeft(true)
           else setSessionByeAt((previous) => previous ?? Date.now())
@@ -757,6 +828,7 @@ export function NetplayView(props: NetplayViewProps) {
 
       // 先摘掉缓存 handler，再按到达顺序回放；构造 session 与回放之间没有 await，
       // 因此不会出现“回放顺序和真实到达顺序不一致”。
+      const resyncsBeforeReplay = session.snapshot().resyncs
       offPendingSessionMessages?.()
       offPendingSessionMessages = undefined
       // 房主继续重发 delay 两秒：受邀方可能比我们晚挂上 listener。
@@ -793,7 +865,48 @@ export function NetplayView(props: NetplayViewProps) {
         raf: undefined,
         lastHudAt: 0,
         rttMs: 0,
+        audioPaused: false,
+        stallSinceMs: null,
       }
+      // 恢复快照已被本次成功的会话消费；失败重试时保留以便重新还原
+      restoreStateRef.current = undefined
+      /**
+       * 本机刚回到已开局房间（刷新/新标签页）：向还在场的对端请求快照追帧。
+       *
+       * 广播/中继链路没有可靠的建链握手，首次请求可能比对方会话先到而丢失，
+       * 因此每 500ms 重试一次，直到收到快照（resyncs 增长）或超时 5 秒。
+       */
+      // 刷新的一侧、或同一页网络抖动后重建的受邀方，都主动找房主要一次快照对齐；
+      // 房主保留状态会推快照，这里双保险（重连窗口里消息可能早于本端会话就绪而丢掉）。
+      const resumedGuest = !lobbyIsHost && !spectator && startFrame !== undefined
+      const catchUpNeeded = needsCatchUpRef.current || forceCatchUpRef.current || resumedGuest
+      if (catchUpNeeded && session.snapshot().resyncs === resyncsBeforeReplay) {
+        const baseline = session.snapshot().resyncs
+        const request = (): boolean => {
+          if (runtime.current.session !== session) return false
+          if (session.snapshot().resyncs > baseline) return false
+          session.requestSnapshot()
+          return true
+        }
+        if (request()) {
+          const timer = setInterval(() => {
+            if (!request()) clearInterval(timer)
+          }, 500)
+          setTimeout(() => clearInterval(timer), 5000)
+        }
+      }
+      /**
+       * 房主保留了中断前的进度：主动推一份当前快照，让对端（无论新开还是同页重连）
+       * 都对齐到同一帧。广播链路可能比对方会话先就绪，再补推一次覆盖建链窗口。
+       */
+      if (lobbyIsHost && !spectator && startFrame !== undefined) {
+        session.pushSnapshot()
+        setTimeout(() => {
+          if (runtime.current.session === session) session.pushSnapshot()
+        }, 600)
+      }
+      if (catchUpNeeded) forceCatchUpRef.current = false
+      if (startFrame !== undefined) setNotice('对局已恢复')
       // 如果建链/加载 ROM 期间页面已经切到后台，会话一创建就通知对端暂停
       if (globalThis.document?.visibilityState === 'hidden') {
         backgroundPausedRef.current = true
@@ -802,6 +915,7 @@ export function NetplayView(props: NetplayViewProps) {
       linkState.active = true
 
       const loop = (): void => {
+        if (!isCurrent()) return
         const entry = runtime.current
         if (!entry.session || !entry.renderer || !entry.emulator) return
 
@@ -821,7 +935,39 @@ export function NetplayView(props: NetplayViewProps) {
           entry.clock?.restoreFrames(budget - advancedCount)
         }
         if (advancedCount > 0) entry.renderer.draw(entry.emulator.lastFrame)
-        entry.audio?.pump(advancedCount)
+        /**
+         * 音频节拍：只在真的推进了模拟帧时 pump，和单机版一致。
+         *
+         * 之前每个 rAF 都调 `pump(advancedCount)`（包括 advancedCount=0）：
+         * - rAF 抖动导致某次预算 0 帧时，pump 会立刻补一段静音（爆音/断续来源）；
+         * - 锁步等对端输入本来就没产出音频，却按墙钟推静音，恢复后又把追赶多帧
+         *   的音频一次性塞进环形缓冲，触发 ringDrop/queueTrim（破音/抽一下）。
+         * 现在 0 帧 tick 只跳过，让 AudioPlayer 的 framesDue 累积到下次有帧时一次补齐；
+         * 长时间等输入/暂停则直接静音（pause→resume 预填），恢复时不会有旧队列残留。
+         */
+        const tickNow = performance.now()
+        if (entry.session.isPaused) {
+          entry.stallSinceMs = null
+          if (entry.audio && !entry.audioPaused) {
+            entry.audio.pause()
+            entry.audio.trimToTarget()
+            entry.audioPaused = true
+          }
+        } else if (advancedCount > 0) {
+          entry.stallSinceMs = null
+          if (entry.audio && entry.audioPaused) {
+            entry.audioPaused = false
+            void entry.audio.resume()
+          }
+          entry.audio?.pump(advancedCount)
+        } else {
+          if (entry.stallSinceMs === null) entry.stallSinceMs = tickNow
+          else if (entry.audio && !entry.audioPaused && tickNow - entry.stallSinceMs >= 80) {
+            entry.audio.pause()
+            entry.audio.trimToTarget()
+            entry.audioPaused = true
+          }
+        }
 
         // HUD 必须节流：每帧 setState 会以 60Hz 触发 React 渲染，把主线程压垮，
         // 反而制造卡顿（单机版做了 250ms 节流，联机版曾漏掉）。
@@ -884,34 +1030,34 @@ export function NetplayView(props: NetplayViewProps) {
       }
       runtime.current.raf = requestAnimationFrame(loop)
 
-      // 音频播放器**不阻塞开局**：无音频设备的环境（CI/headless）里 addModule 会等满超时，
-      // 早期把它放在会话启动之前，导致点"准备"后要卡 2 秒以上才出画面。
-      // 就绪前的音频先由 AudioRingBuffer 接住，之后再灌入播放器。
-      void Promise.race([
-        createAudioPlayer({ sampleRate: av.sampleRate || 48_000, videoFps: av.fps || 60 }).catch(
-          () => undefined,
-        ),
-        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2000)),
-      ]).then((created) => {
-        const entry = runtime.current
-        // 组件卸载 / 已结束 / 已换了一局：这个播放器不再属于任何会话
-        if (!created || cancelledRef.current || !entry.session) {
-          void created?.dispose()
-          return
-        }
-        const backlog = entry.audioRing
-        if (backlog) {
-          const data = backlog.drain(backlog.level)
-          if (data.length > 0) created.push(data)
-        }
-        entry.audio = created
-        player = created
-      })
+      // 音频播放器**不阻塞开局**：无音频设备的环境（CI/headless）里 addModule 可能一直等，
+      // 所以状态推进/画面上屏不等它；就绪后直接用播放器自带的预填水位开始播放。
+      // 不把启动期间积压的整段音频一次灌进去：那会撑爆播放器环形缓冲/触发队列修剪，
+      // 听感就是开局的"破音/抽一下"。旧积压直接丢弃，从当前实时点开始发声。
+      void createAudioPlayer({ sampleRate: av.sampleRate || 48_000, videoFps: av.fps || 60 })
+        .then((created) => {
+          const entry = runtime.current
+          // 组件卸载 / 已结束 / 已换了一局：这个播放器不再属于任何会话
+          if (!isCurrent() || !entry.session) {
+            void created.dispose()
+            return
+          }
+          entry.audioRing?.clear()
+          entry.audio = created
+          entry.audioPaused = false
+          entry.stallSinceMs = null
+          player = created
+        })
+        .catch((cause: unknown) => {
+          // 无音频设备的环境（headless）不影响画面；记录原因便于排查
+          console.warn('[netplay] 音频初始化失败：', cause)
+        })
     } catch (cause) {
       cleanupPartial()
-      if (!cancelledRef.current) setError(cause instanceof Error ? cause.message : String(cause))
+      if (isCurrent()) setError(cause instanceof Error ? cause.message : String(cause))
+      // 恢复重建失败：把暂存快照放回去，用户点「重试连接」还能继续尝试
     } finally {
-      setStarting(false)
+      if (isCurrent()) setStarting(false)
     }
   }, [
     lobbyStart,
@@ -940,6 +1086,76 @@ export function NetplayView(props: NetplayViewProps) {
     if (lobby.start && remotePeerId && !runtime.current.session && !startGuard.current) void startMatch()
   }, [lobby.start, remotePeerId, startMatch])
 
+  /**
+   * 断线恢复：对局中对方重新回到房间（room 从非进行中变为 playing 且两名玩家在场）。
+   *
+   * 双方都会收到这次 room 广播；已有会话的一侧把内核状态序列化暂存后重建传输/会话，
+   * 让锁步重新连上（房主保留状态会主动推快照；刷新的一侧向对端请求快照）。
+   */
+  useEffect(() => {
+    if (resumeSeq === resumeHandledSeq.current) return
+    resumeHandledSeq.current = resumeSeq
+    const session = runtime.current.session
+    const emulator = runtime.current.emulator
+    if (!session || !emulator) {
+      // 本局之前因为“对方主动离开”被销毁：对方重新进房时重新开一局
+      if (endedRef.current && lobby.start && remotePeerId) {
+        endedRef.current = false
+        startGuard.current = false
+        restoreStateRef.current = undefined
+        forceCatchUpRef.current = true
+        setSessionByeAt(null)
+        setSessionPeerLeft(false)
+        setError(undefined)
+        void startMatch()
+      }
+      return
+    }
+    let saved: { state: Uint8Array; frame: number } | undefined
+    try {
+      saved = { state: emulator.serialize(), frame: session.engine.frame }
+    } catch {
+      saved = undefined
+    }
+    restoreStateRef.current = saved
+    if (!saved) forceCatchUpRef.current = true
+    logQualityRef.current()
+    setSessionByeAt(null)
+    setSessionPeerLeft(false)
+    setNotice('对方已回到对局，正在恢复…')
+    disposeRuntime()
+    startGuard.current = false
+    endedRef.current = false
+    setError(undefined)
+    if (lobby.start && remotePeerId) void startMatch()
+  }, [resumeSeq, lobby.start, remotePeerId, startMatch, disposeRuntime])
+
+  /** 受邀方点「重开游戏」：通过现有 signal(restart) 请房主执行（不新增协议消息） */
+  useEffect(() => {
+    if (!lobbyStart || !lobbyIsHost || isSpectatorProp || !remotePeerId) return
+    return lobbySignalingChannel(remotePeerId).onSignal((payload) => {
+      if (payload.kind !== 'restart') return
+      const session = runtime.current.session
+      if (!session) return
+      session.restartMatch()
+      setNotice('已重开游戏')
+    })
+  }, [lobbyStart, lobbyIsHost, isSpectatorProp, remotePeerId, lobbySignalingChannel])
+
+  /** 重开游戏：房主直接重置两端，受邀方请求房主执行 */
+  const requestRestart = useCallback((): void => {
+    const session = runtime.current.session
+    if (!session) return
+    if (lobbyIsHost) {
+      session.restartMatch()
+      setNotice('已重开游戏')
+      return
+    }
+    if (!lobbyHostPeerId) return
+    lobbySendSignal(lobbyHostPeerId, { kind: 'restart' })
+    setNotice('已请求房主重开游戏')
+  }, [lobbyHostPeerId, lobbyIsHost, lobbySendSignal])
+
   // 改键、改连发频率都**不重开一局**：只更新运行时对象
   useEffect(() => {
     runtime.current.keyboard?.setProfile(props.profile)
@@ -959,13 +1175,19 @@ export function NetplayView(props: NetplayViewProps) {
     return () => {
       logQualityRef.current()
       cancelledRef.current = true
+      generationRef.current += 1
       const entry = runtime.current
       if (entry.raf) cancelAnimationFrame(entry.raf)
+      entry.raf = undefined
       entry.detachKeyboard?.()
       entry.session?.dispose()
+      entry.session = undefined
       entry.renderer?.dispose()
+      entry.renderer = undefined
       void entry.audio?.dispose()
+      entry.audio = undefined
       entry.emulator?.destroy()
+      entry.emulator = undefined
     }
   }, [])
 
@@ -998,7 +1220,7 @@ export function NetplayView(props: NetplayViewProps) {
   const sessionText = peerLeft
     ? '对方已离开对局 · 本局结束'
     : graceExpired
-      ? '对方已断开 · 对局结束'
+      ? '对方已断开 · 对局已暂停，等待对方重新连接…'
       : peerLostAt !== null
         ? `对方断线了 · 等待重连 ${Math.ceil(graceLeftMs / 1000)}s`
         : live
@@ -1036,6 +1258,22 @@ export function NetplayView(props: NetplayViewProps) {
             onActiveChange={setFullscreenActive}
           />
           <ThemeToggle />
+          {!props.spectator && (
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={requestRestart}
+              disabled={!live || peerLostAt !== null || peerLeft}
+              data-testid="netplay-restart"
+              aria-label="重开游戏"
+              title={lobbyIsHost ? '重开游戏（双方回到开局）' : '请房主重开游戏（双方回到开局）'}
+            >
+              <span className="btn-icon">
+                <IconReset />
+              </span>
+              <span className="btn-label">重开游戏</span>
+            </button>
+          )}
           <button
             type="button"
             className="btn-ghost"

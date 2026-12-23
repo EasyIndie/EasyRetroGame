@@ -292,6 +292,11 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       // 而且恢复后队列是空的，会连续 underrun。只让 worklet 停声即可。
       node.port.postMessage({ type: 'pause' })
       ring.clear()
+      // 暂停期间不 pump；把节拍基准清零，恢复后从"当前时刻"重新累积，
+      // 否则第一次 pump 会把整段暂停时长算成待补推送量 → 队列暴涨/修剪爆音。
+      framesDue = 0
+      lastPumpMs = 0
+      workletQueuedFrames = 0
       // 注意：**不要**把 playedFrames 归零。worklet 内部的 played 在暂停期间冻结但不重置，
       // 主线程若先归零，恢复后下一次 stats 上报会把目标帧号跳回暂停前 → 画面快进/冻住。
       stats.level = 0
@@ -308,6 +313,11 @@ export async function createAudioPlayer(options: AudioPlayerOptions): Promise<Au
       // playedFrames 保持单调（见 pause()）：调用方负责在恢复时重新对齐帧节拍
       stats.producedFrames = fill
       ring.clear()
+      framesDue = 0
+      lastPumpMs = 0
+      playbackStartedAt = 0
+      workletQueuedFrames = fill
+      stats.level = 0
     },
 
     async dispose() {

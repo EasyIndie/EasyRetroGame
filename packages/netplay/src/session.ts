@@ -42,6 +42,13 @@ export interface NetplaySessionOptions {
   /** 初始输入延迟（帧）；不传则用默认值 */
   inputDelay?: number
   /**
+   * 恢复/重连时的起始帧号（默认 0）。
+   *
+   * 调用方负责把 emulator 恢复成同一帧的状态（deserialize 快照）；引擎从该帧继续，
+   * 并像开局一样预填 `inputDelay` 帧输入，避免从半路恢复时缺输入卡死。
+   */
+  startFrame?: number
+  /**
    * 是否允许运行中自适应提高输入延迟（只增不减）。
    * 只应由房主开启；其它端通过 delay 消息跟随。
    */
@@ -138,6 +145,10 @@ export class NetplaySession {
   /** 防止同一帧的 desync 触发多次重同步 */
   private resyncInProgress = false
   private resyncs = 0
+  /** 本端发起 snapshot-request 后，允许接收并应用一次对端快照（房主重连追帧也需要） */
+  private snapshotRequested = false
+  /** 对端曾请求过追帧快照（用于识别“对端刚重连、状态很旧”时发来的低帧号快照） */
+  private peerRequestedSnapshot = false
   /** RTT 采样（取中位数抗抖动） */
   private readonly rttSamples: number[] = []
   /** 双方约定在未来某个帧号同时提高延迟 */
@@ -175,6 +186,7 @@ export class NetplaySession {
       this.sendMessage(message)
     }
 
+    const startFrame = options.startFrame ?? 0
     if (this.rollback) {
       // 回滚模式：本地输入立即生效，对端输入预测 + 回滚。观战不支持回滚（需两个玩家输入都预测）。
       this.engine = new RollbackEngine(this.emulator, {
@@ -182,6 +194,7 @@ export class NetplaySession {
         players: options.players,
         send: sendInput,
       })
+      if (startFrame > 0) this.engine.resyncTo(startFrame)
     } else {
       // 初始延迟：优先用调用方给的值（已按实测 RTT/传输方式算过），否则按保守值起步
       const inputDelay = Math.max(
@@ -192,6 +205,7 @@ export class NetplaySession {
         localSlot: options.localSlot,
         players: options.players,
         inputDelay,
+        startFrame,
         spectator: this.role === 'spectator',
         send: sendInput,
       })
@@ -247,14 +261,24 @@ export class NetplaySession {
         return
       }
       case 'snapshot': {
-        // 受邀方应用房主快照：deserialize + 对齐帧号。房主不应用（自己是快照权威）。
-        if (this.resyncAuthority) return
+        // 受邀方应用房主快照；房主只有在主动发起过追帧请求（自己刚重连、状态落后）时才应用，
+        // 否则忽略主动塞来的快照（快照权威仍在房主）。
+        if (this.resyncAuthority && !this.snapshotRequested) return
+        /**
+         * 重连恢复时双方可能都在线并各自保留了进度；如果房主刚刷新（从 0 帧）而受邀方
+         * 还停在半路，房主响应请求发出的 frame=0 快照不能把受邀方倒退回开局。
+         * 判断依据：帧号落后超过 120 帧且本端没有处于重开暂停态（重开会先 pause）。
+         */
+        if (!this.resyncAuthority && !this.paused && message.frame + 120 < this.engine.frame) return
         try {
           const state = fromBase64(message.state)
           this.emulator.deserialize(state)
           this.engine.resyncTo(message.frame)
           this.localHashes.clear()
           this.remoteHashes.clear()
+          this.lastHashFrame = -1
+          this.pendingDelay = null
+          this.snapshotRequested = false
           this.resyncs += 1
         } catch {
           // 快照不匹配（内核/ROM 不一致）：无法自动恢复，继续由 UI 上报 desync
@@ -262,8 +286,10 @@ export class NetplaySession {
         return
       }
       case 'snapshot-request':
-        // 房主收到重连方的追帧请求 → 回一份当前快照
-        if (this.resyncAuthority) this.emitSnapshot()
+        this.peerRequestedSnapshot = true
+        // 重连方请求追帧：谁手上有当前状态谁就回一份（观众不参与，避免多份快照竞争）
+        if (this.role === 'spectator') return
+        this.emitSnapshot()
         return
       case 'bye':
         this.onRemoteBye?.(message.reason)
@@ -357,7 +383,7 @@ export class NetplaySession {
   }
 
   /**
-   * 房主：捕获当前帧快照发给对端，并把本地锁步也对齐到同一帧。
+   * 捕获当前帧快照发给对端，并把本地锁步也对齐到同一帧。
    * 两端随后从这一帧重新跑，输入历史/哈希历史一并清空（旧哈希已不可信）。
    */
   private emitSnapshot(): void {
@@ -369,14 +395,54 @@ export class NetplaySession {
     this.engine.resyncTo(snapFrame)
     this.localHashes.clear()
     this.remoteHashes.clear()
+    this.lastHashFrame = -1
+    this.pendingDelay = null
     this.resyncs += 1
     this.resyncInProgress = false
   }
 
-  /** 断线重连后请求房主发一份快照追帧（仅受邀方调用；房主自己是快照权威，不会请求） */
+  /**
+   * 断线重连/重新进入对局后请求对端发一份快照追帧。
+   *
+   * 房主也可能需要（房主刷新/换标签页后本机状态归零，而受邀方还保留着进度），
+   * 因此不再限制只有受邀方能请求；收到快照时用 `snapshotRequested` 防止被随意覆盖。
+   */
   requestSnapshot(frame: number = this.engine.frame): void {
-    if (this.resyncAuthority) return
+    this.snapshotRequested = true
     this.sendMessage({ t: 'snapshot-request', v: PROTOCOL_VERSION, frame })
+  }
+
+  /**
+   * 房主恢复对局时主动推送当前快照（本地保留了进度、对端刚重连）。
+   * 只在房主（resyncAuthority）调用；会把本地也 resync 到当前帧并广播给所有连接。
+   */
+  pushSnapshot(): void {
+    if (this.disposed || !this.resyncAuthority) return
+    this.emitSnapshot()
+  }
+
+  /**
+   * 重开游戏（仅房主调用）：两端回到第 0 帧重新开始，不退出房间、不重传 ROM。
+   *
+   * 复用现有 pause/snapshot/resume：先暂停对端，重置本地内核并把复位后的状态作为帧 0 快照发给对端，
+   * 最后恢复。对端收到 snapshot 后会 deserialize + engine.resyncTo(0)，与本地同帧重新起跑。
+   */
+  restartMatch(): void {
+    if (this.disposed || !this.resyncAuthority) return
+    this.setPaused(true)
+    this.emulator.reset()
+    this.localHashes.clear()
+    this.remoteHashes.clear()
+    this.lastHashFrame = -1
+    this.pendingDelay = null
+    this.snapshotRequested = false
+    this.resyncs += 1
+    const state = this.emulator.serialize()
+    // 先重置本端锁步（会预填并发出帧 0 起的输入），再发快照：
+    // 对端收到快照后也会 resyncTo(0) 并回填自己的输入，本端才不会把它清掉。
+    this.engine.resyncTo(0)
+    this.sendMessage({ t: 'snapshot', v: PROTOCOL_VERSION, frame: 0, state: toBase64(state) })
+    this.setPaused(false)
   }
 
   private publishHash(frame: number): void {

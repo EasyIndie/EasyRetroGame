@@ -84,6 +84,9 @@ export function useLobby(options: UseLobbyOptions): UseLobbyResult {
     target: undefined,
     roles: {},
     isSpectator: options.spectator === true,
+    playingActive: false,
+    resumeSeq: 0,
+    needsCatchUp: false,
   })
 
   const clientRef = useRef<ReturnType<typeof createSignalingClient> | null>(null)

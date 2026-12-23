@@ -9,7 +9,7 @@ import type { NetplaySnapshot } from '../src/session.ts'
 const ROM = buildTestRom()
 
 /** 两套 mock 内核 + 一条 loopback 直连，模拟"同机双人"的确定性链路 */
-function createPair(options: { players?: 1 | 2; hashInterval?: number } = {}) {
+function createPair(options: { players?: 1 | 2; hashInterval?: number; resyncAuthority?: boolean } = {}) {
   const pair = createLoopbackPair()
   const emulatorA = createMockEmulator()
   const emulatorB = createMockEmulator()
@@ -29,6 +29,7 @@ function createPair(options: { players?: 1 | 2; hashInterval?: number } = {}) {
     coreBuildId: 'mock',
     inputDelay: 3,
     hashInterval: options.hashInterval ?? 30,
+    ...(options.resyncAuthority ? { resyncAuthority: true } : {}),
     readInput: (): number => scriptA(sessionA.engine.frame),
     onDesync: (info) => desyncs.push(info),
   })
@@ -198,6 +199,224 @@ describe('netplay session · loopback', () => {
     expect(sessionB.snapshot().resyncs).toBe(1)
     sessionA.dispose()
     sessionB.dispose()
+  })
+
+  it('房主重开游戏：两端回到第 0 帧重新推进且无 desync', () => {
+    const { sessionA, sessionB, desyncs } = createPair({ resyncAuthority: true })
+    for (let index = 0; index < 180; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    expect(sessionA.snapshot().frame).toBeGreaterThan(120)
+    expect(sessionB.snapshot().frame).toBeGreaterThan(120)
+
+    sessionA.restartMatch()
+    // 重开后两端的帧号都归零（不以重开前的大帧号继续）
+    expect(sessionA.snapshot().frame).toBe(0)
+    expect(sessionB.snapshot().frame).toBe(0)
+
+    for (let index = 0; index < 240; index += 1) {
+      sessionA.pump()
+      sessionB.pump()
+    }
+    expect(sessionA.snapshot().frame).toBeGreaterThan(150)
+    expect(sessionB.snapshot().frame).toBeGreaterThan(150)
+    expect(Math.abs(sessionA.snapshot().frame - sessionB.snapshot().frame)).toBeLessThanOrEqual(3)
+    expect(desyncs).toHaveLength(0)
+    sessionA.dispose()
+    sessionB.dispose()
+  })
+
+  it('受邀方请求快照追帧时，受邀方一侧也能作为状态来源（房主刷新后恢复）', () => {
+    const pair = createLoopbackPair()
+    const emulatorA = createMockEmulator()
+    const emulatorB = createMockEmulator()
+    emulatorA.loadRom(ROM)
+    emulatorB.loadRom(ROM)
+    // B 是老成员（保留进度），A 是刷新后的新会话（从 0 帧开始、带 resyncAuthority）
+    const sessionB = new NetplaySession({
+      emulator: emulatorB,
+      transport: pair.b,
+      localSlot: 1,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      resyncAuthority: false,
+      readInput: () => 0,
+    })
+    // 先让旧 A 与 B 跑一段拿到进度，然后丢弃旧 A（模拟房主刷新丢了会话）
+    const sessionAOld = new NetplaySession({
+      emulator: emulatorA,
+      transport: pair.a,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      resyncAuthority: true,
+      readInput: () => 0,
+    })
+    for (let index = 0; index < 120; index += 1) {
+      sessionAOld.pump()
+      sessionB.pump()
+    }
+    const frameBefore = sessionB.snapshot().frame
+    expect(frameBefore).toBeGreaterThan(80)
+    sessionAOld.dispose()
+    sessionB.dispose()
+
+    // 刷新后的房主：全新内核 + 从 0 帧开始，主动向还在场的受邀方请求快照
+    const freshPair = createLoopbackPair()
+    const emulatorFresh = createMockEmulator()
+    emulatorFresh.loadRom(ROM)
+    const sessionAFresh = new NetplaySession({
+      emulator: emulatorFresh,
+      transport: freshPair.a,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      resyncAuthority: true,
+      readInput: () => 0,
+    })
+    // 把 B 重新挂到 freshPair.b 上模拟重连后的传输（同一内核状态）
+    const sessionBReconnected = new NetplaySession({
+      emulator: emulatorB,
+      transport: freshPair.b,
+      localSlot: 1,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      startFrame: frameBefore,
+      readInput: () => 0,
+    })
+    sessionAFresh.requestSnapshot()
+    expect(sessionAFresh.snapshot().resyncs).toBe(1)
+    expect(sessionAFresh.snapshot().frame).toBe(frameBefore)
+    expect(sessionBReconnected.snapshot().resyncs).toBeGreaterThan(0)
+    sessionAFresh.dispose()
+    sessionBReconnected.dispose()
+  })
+
+  it('双方都保留状态重连：房主首份快照丢了，受邀方再请求一次仍能对齐推进', () => {
+    const pair = createLoopbackPair()
+    const emulatorA = createMockEmulator()
+    const emulatorB = createMockEmulator()
+    emulatorA.loadRom(ROM)
+    emulatorB.loadRom(ROM)
+    const oldA = new NetplaySession({
+      emulator: emulatorA,
+      transport: pair.a,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      resyncAuthority: true,
+      readInput: () => 0,
+    })
+    const oldB = new NetplaySession({
+      emulator: emulatorB,
+      transport: pair.b,
+      localSlot: 1,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      readInput: () => 0,
+    })
+    for (let index = 0; index < 120; index += 1) {
+      oldA.pump()
+      oldB.pump()
+    }
+    // 让两端恢复时的帧号本来就不一致（锁步预填允许少量领先）
+    for (let index = 0; index < 3; index += 1) oldA.pump()
+    const frameA = oldA.snapshot().frame
+    const frameB = oldB.snapshot().frame
+    expect(frameA).toBeGreaterThan(frameB)
+    const stateA = emulatorA.serialize()
+    const stateB = emulatorB.serialize()
+    oldA.dispose()
+    oldB.dispose()
+
+    const pair2 = createLoopbackPair()
+    const emulatorA2 = createMockEmulator()
+    const emulatorB2 = createMockEmulator()
+    emulatorA2.loadRom(ROM)
+    emulatorB2.loadRom(ROM)
+    emulatorA2.deserialize(stateA)
+    emulatorB2.deserialize(stateB)
+    const newA = new NetplaySession({
+      emulator: emulatorA2,
+      transport: pair2.a,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      startFrame: frameA,
+      resyncAuthority: true,
+      readInput: () => 0,
+    })
+    // 房主先推的快照落在对端会话还没建立时（丢失）
+    newA.pushSnapshot()
+    for (let index = 0; index < 20; index += 1) newA.pump()
+    const newB = new NetplaySession({
+      emulator: emulatorB2,
+      transport: pair2.b,
+      localSlot: 1,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      startFrame: frameB,
+      readInput: () => 0,
+    })
+    // 受邀方重建后主动再请求快照，必须把两端拉回同一帧
+    newB.requestSnapshot()
+    for (let index = 0; index < 120; index += 1) {
+      newA.pump()
+      newB.pump()
+    }
+    expect(newA.snapshot().frame).toBeGreaterThan(frameA + 60)
+    expect(Math.abs(newA.snapshot().frame - newB.snapshot().frame)).toBeLessThanOrEqual(3)
+    expect(newA.snapshot().desyncs + newB.snapshot().desyncs).toBe(0)
+    newA.dispose()
+    newB.dispose()
+  })
+
+  it('房主刷新后发来的 frame=0 快照不会把对局中的受邀方倒退回开局', () => {
+    const pair = createLoopbackPair()
+    const emulatorA = createMockEmulator()
+    const emulatorB = createMockEmulator()
+    emulatorA.loadRom(ROM)
+    emulatorB.loadRom(ROM)
+    const host = new NetplaySession({
+      emulator: emulatorA,
+      transport: pair.a,
+      localSlot: 0,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      readInput: () => 0,
+    })
+    const guest = new NetplaySession({
+      emulator: emulatorB,
+      transport: pair.b,
+      localSlot: 1,
+      players: 2,
+      coreBuildId: 'mock',
+      inputDelay: 3,
+      readInput: () => 0,
+    })
+    for (let index = 0; index < 200; index += 1) {
+      host.pump()
+      guest.pump()
+    }
+    const before = guest.snapshot().frame
+    expect(before).toBeGreaterThan(150)
+    const fresh = createMockEmulator()
+    fresh.loadRom(ROM)
+    const base64State = Buffer.from(fresh.serialize()).toString('base64')
+    pair.b.send(JSON.stringify({ t: 'snapshot', v: PROTOCOL_VERSION, frame: 0, state: base64State }))
+    expect(guest.snapshot().frame).toBe(before)
+    host.dispose()
+    guest.dispose()
   })
 
   it('desync 后房主发快照、受邀方自动恢复（resyncAuthority）', () => {

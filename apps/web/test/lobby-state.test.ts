@@ -225,6 +225,62 @@ describe('离开 / 拒绝 / 对端离开', () => {
   })
 })
 
+describe('断线恢复事件（resumeSeq / needsCatchUp）', () => {
+  const twoPeers = [peer('p1'), peer('p2')]
+
+  it('初次开局（服务端只发 ready 再发 start）：不触发恢复事件', () => {
+    const readyRoom = applyRoom(
+      baseState(),
+      room({ peers: twoPeers, state: 'ready', slots: { p1: 0, p2: 1 }, ready: { p1: true, p2: true } }),
+      invite,
+    )
+    const started = applyStart(readyRoom, { startFrame: 0, inputDelay: 4, players: 2 })
+    expect(started.resumeSeq ?? 0).toBe(0)
+    expect(started.needsCatchUp).not.toBe(true)
+  })
+
+  it('对局中对方掉线再回来：playingActive 从 false -> true 触发一次恢复事件', () => {
+    const started = applyStart(applyRoom(baseState(), room({ peers: twoPeers, state: 'ready' }), invite), {
+      startFrame: 0,
+      inputDelay: 4,
+      players: 2,
+    })
+    // 对端掉线 → 服务端广播只剩 1 人（state 仍 playing）→ 回来变成 2 人
+    const lost = applyRoom(started, room({ peers: [peer('p1')], state: 'playing' }), invite)
+    expect(lost.playingActive).toBe(false)
+    expect(lost.resumeSeq ?? 0).toBe(0)
+    const back = applyRoom(lost, room({ peers: twoPeers, state: 'playing' }), invite)
+    expect(back.playingActive).toBe(true)
+    expect(back.resumeSeq ?? 0).toBe(1)
+    // 老成员本地有状态（start 还在），不需要向对端要快照
+    expect(back.needsCatchUp).toBe(false)
+    // 同一批重复广播不重复触发
+    const again = applyRoom(back, room({ peers: twoPeers, state: 'playing' }), invite)
+    expect(again.resumeSeq ?? 0).toBe(1)
+  })
+
+  it('刷新/新进已开局房间：触发恢复事件且需要追帧（start 还没有）', () => {
+    const fresh = applyRoom(
+      baseState(),
+      room({ peers: twoPeers, state: 'playing', slots: { p1: 0, p2: 1 } }),
+      invite,
+    )
+    expect(fresh.resumeSeq ?? 0).toBe(1)
+    expect(fresh.needsCatchUp).toBe(true)
+    // 随后收到补发的 start，不应把追帧标记清掉
+    const started = applyStart(fresh, { startFrame: 0, inputDelay: 4, players: 2 })
+    expect(started.needsCatchUp).toBe(true)
+  })
+
+  it('主动离开重置恢复状态，重新进房时重新需要追帧', () => {
+    const fresh = applyRoom(baseState(), room({ peers: twoPeers, state: 'playing' }), invite)
+    const left = resetForLeave(fresh)
+    expect(left.resumeSeq ?? 0).toBe(0)
+    expect(left.playingActive).toBe(false)
+    expect(left.needsCatchUp).toBe(false)
+  })
+})
+
 describe('建房/加入', () => {
   it('先进入 connecting（真正进房间等服务端快照，不本地假装已就绪）', () => {
     const next = beginJoin(baseState(), 'ABC123', true, inviteLink('ABC123', invite.romSha1))

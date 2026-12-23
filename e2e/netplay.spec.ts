@@ -111,6 +111,94 @@ test.describe('netplay · 本机双标签（广播传输）', () => {
     await context.close()
   })
 
+  test('对局中重开游戏：房主点重开，两端帧号归零后继续同步推进', async ({ browser }) => {
+    const context = await browser.newContext()
+    const host = await context.newPage()
+    const guest = await context.newPage()
+    await host.goto('/?core=mock&transport=broadcast')
+    const roomCode = await hostRoom(host)
+    await guest.goto(`/?core=mock&room=${roomCode}&rom=${FIXTURE_SHA1}&transport=broadcast`)
+    await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
+    await host.getByTestId('lobby-ready').click()
+    await guest.getByTestId('lobby-ready').click()
+    await expect(host.getByTestId('netplay-sync')).toContainText('同步正常', { timeout: 20000 })
+
+    const frameOf = async (page: Page): Promise<number> => {
+      const text = await page.getByTestId('netplay-sync').innerText()
+      const match = text.match(/帧\s*(\d+)/)
+      return match ? Number(match[1]) : 0
+    }
+    await expect.poll(async () => frameOf(host), { timeout: 25000 }).toBeGreaterThan(120)
+    await expect.poll(async () => frameOf(guest), { timeout: 25000 }).toBeGreaterThan(120)
+
+    await expect(host.getByTestId('netplay-restart')).toBeEnabled({ timeout: 5000 })
+    await host.getByTestId('netplay-restart').click()
+    // 重开后帧号应回到低位（HUD 250ms 节流，用 poll 等它反映出来）
+    await expect.poll(async () => frameOf(host), { timeout: 10000 }).toBeLessThan(60)
+    await expect.poll(async () => frameOf(guest), { timeout: 10000 }).toBeLessThan(60)
+    // 然后继续同步推进
+    await expect.poll(async () => frameOf(host), { timeout: 20000 }).toBeGreaterThan(60)
+    await expect.poll(async () => frameOf(guest), { timeout: 20000 }).toBeGreaterThan(60)
+    const [hostFrame, guestFrame] = await Promise.all([frameOf(host), frameOf(guest)])
+    expect(Math.abs(hostFrame - guestFrame)).toBeLessThanOrEqual(30)
+    await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
+    await expect(guest.getByTestId('netplay-sync')).toContainText('不同步 0')
+
+    // 受邀方也能请求重开（经信令发 restart 给房主执行）
+    await expect(guest.getByTestId('netplay-restart')).toBeEnabled({ timeout: 5000 })
+    await guest.getByTestId('netplay-restart').click()
+    await expect.poll(async () => frameOf(guest), { timeout: 10000 }).toBeLessThan(60)
+    await expect.poll(async () => frameOf(host), { timeout: 10000 }).toBeLessThan(60)
+    await expect.poll(async () => frameOf(host), { timeout: 20000 }).toBeGreaterThan(60)
+    await expect.poll(async () => frameOf(guest), { timeout: 20000 }).toBeGreaterThan(60)
+    await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
+    await expect(guest.getByTestId('netplay-sync')).toContainText('不同步 0')
+    await context.close()
+  })
+
+  test('受邀方掉线后重新打开邀请链接：自动回到中断的对局并追帧同步', async ({ browser }) => {
+    const context = await browser.newContext()
+    const host = await context.newPage()
+    const guest = await context.newPage()
+    await host.goto('/?core=mock&transport=broadcast')
+    const roomCode = await hostRoom(host)
+    const invite = `/?core=mock&room=${roomCode}&rom=${FIXTURE_SHA1}&transport=broadcast`
+    await guest.goto(invite)
+    await expect(guest.getByTestId('lobby-ready')).toBeEnabled({ timeout: 15000 })
+    await host.getByTestId('lobby-ready').click()
+    await guest.getByTestId('lobby-ready').click()
+    await expect(host.getByTestId('netplay-sync')).toContainText('同步正常', { timeout: 20000 })
+
+    const frameOf = async (page: Page): Promise<number> => {
+      const text = await page.getByTestId('netplay-sync').innerText()
+      const match = text.match(/帧\s*(\d+)/)
+      return match ? Number(match[1]) : 0
+    }
+    await expect.poll(async () => frameOf(host), { timeout: 25000 }).toBeGreaterThan(120)
+    await expect.poll(async () => frameOf(guest), { timeout: 25000 }).toBeGreaterThan(120)
+    const hostFrameBefore = await frameOf(host)
+
+    // 模拟掉线：直接关掉受邀方标签页
+    await guest.close()
+    // 房主保持对局暂停等待（不销毁），听到对方断线提示
+    await expect(host.getByTestId('netplay-sync')).toContainText('对方', { timeout: 10000 })
+
+    // 重新打开邀请链接（同一 context 共享 ROM 库，新标签页会拿到新 peerId 补位）
+    const guestAgain = await context.newPage()
+    await guestAgain.goto(invite)
+    await expect(guestAgain.getByTestId('netplay-view')).toBeVisible({ timeout: 20000 })
+    await expect(guestAgain.getByTestId('netplay-sync')).toContainText('同步正常', { timeout: 25000 })
+
+    // 房主没有从头重开：帧号在掉线前的基础上继续推进
+    await expect.poll(async () => frameOf(host), { timeout: 20000 }).toBeGreaterThan(hostFrameBefore)
+    await expect.poll(async () => frameOf(guestAgain), { timeout: 20000 }).toBeGreaterThan(120)
+    const [hostFrame, guestFrame] = await Promise.all([frameOf(host), frameOf(guestAgain)])
+    expect(Math.abs(hostFrame - guestFrame)).toBeLessThanOrEqual(40)
+    await expect(host.getByTestId('netplay-sync')).toContainText('不同步 0')
+    await expect(guestAgain.getByTestId('netplay-sync')).toContainText('不同步 0')
+    await context.close()
+  })
+
   test('对方浏览器切到后台时，状态说明是后台而不是网络问题', async ({ browser }) => {
     const context = await browser.newContext()
     const host = await context.newPage()

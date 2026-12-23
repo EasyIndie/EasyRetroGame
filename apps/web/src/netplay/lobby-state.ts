@@ -55,6 +55,15 @@ export interface LobbyState {
    * 不能和网络断线共用同一套宽限文案。
    */
   peerLeft: boolean
+  /**
+   * 当前房间是否处于“已开局且两名玩家都在场”（用于检测断线后重新回到房间的事件）。
+   * 可选字段：保持纯函数旧测试构造的状态对象仍然类型兼容。
+   */
+  playingActive?: boolean
+  /** 「对局中有人重新回到房间」的事件序号：每次从非进行中变为进行中 +1 */
+  resumeSeq?: number
+  /** 本次恢复是否由本机发起的追帧请求（本机新进已开局房间/刷新后状态为空） */
+  needsCatchUp?: boolean
 }
 
 /** 掉线宽限：超过这个时间才算真的断了 */
@@ -104,6 +113,17 @@ export function applyRoom(previous: LobbyState, room: RoomMessage, invite: Invit
    */
   const target = room.target ?? previous.target
   const inviteRom = target?.romSha1 ?? invite.romSha1
+  const roles = room.roles ?? {}
+  const activePlayers = room.peers.filter((peer) => (roles[peer.peerId] ?? 'player') === 'player')
+  const bothPlayersPresent = activePlayers.length >= 2
+  /**
+   * 对局进行中「重新凑齐两人」的事件：
+   *   - 服务端只在 bye/rejoin 时广播 room，所以 room.state === 'playing' 的两人快照
+   *     就是一次重连回归（初次开局时服务端广播的是 ready，随后下发 start）；
+   *   - 从 playingActive=false -> true 记一次事件，避免同一批重连消息重复触发重建。
+   */
+  const playingNow = room.state === 'playing' && bothPlayersPresent
+  const resumeEvent = playingNow && previous.playingActive !== true
   return {
     ...previous,
     phase: phaseForRoom(room),
@@ -119,13 +139,17 @@ export function applyRoom(previous: LobbyState, room: RoomMessage, invite: Invit
     peerReady: Object.entries(ready).some(([peerId, value]) => peerId !== room.you && value),
     message: undefined,
     target,
-    roles: room.roles ?? {},
-    isSpectator: (room.roles?.[room.you] ?? 'player') === 'spectator',
+    roles,
+    isSpectator: (roles[room.you] ?? 'player') === 'spectator',
     // 受邀方若本机已有同一份 ROM，可直接进大厅
     inviteUrl: inviteLink(room.room, inviteRom, target?.romName ?? invite.romName),
-    // 房间里重新出现两个人 → 掉线/离开状态清零（对方回来了）
-    peerLostAt: room.peers.length >= 2 ? null : previous.peerLostAt,
-    peerLeft: room.peers.length >= 2 ? false : previous.peerLeft,
+    // 房间里重新出现两名玩家 → 掉线/离开状态清零（对方回来了）
+    peerLostAt: bothPlayersPresent ? null : previous.peerLostAt,
+    peerLeft: bothPlayersPresent ? false : previous.peerLeft,
+    playingActive: playingNow,
+    resumeSeq: (previous.resumeSeq ?? 0) + (resumeEvent ? 1 : 0),
+    // 新进已开局房间（此前没有 start）才需要向对端要快照追帧；老成员保留的状态不丢
+    needsCatchUp: resumeEvent ? previous.start === undefined : previous.needsCatchUp === true,
   }
 }
 
@@ -194,6 +218,9 @@ export function resetForLeave(previous: LobbyState): LobbyState {
     peerLeft: false,
     roles: {},
     isSpectator: false,
+    playingActive: false,
+    resumeSeq: 0,
+    needsCatchUp: false,
   }
 }
 

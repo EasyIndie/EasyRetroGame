@@ -54,10 +54,17 @@ export interface Room {
   createdAt: number
   /** 最后一次活动（任何信令/中继/准备/心跳都算）：TTL 必须按它算，否则长局会被误杀 */
   lastActivityAt: number
-  /** 对局是否已开始（开始后不再接受新玩家） */
+  /** 对局是否已开始（开始后不再接受新玩家；原玩家断线可回到原槽位） */
   started: boolean
   /** 当前要玩的游戏（房主可以随时换，换完所有人重新准备） */
   target: RoomTarget
+  /**
+   * 曾加入过本房间的成员身份（角色 + 槽位）。
+   *
+   * 开局后 `peers` 里只剩在线的人；断线重连要回到**原槽位**而不是被当成新人
+   * （否则房主/受邀方角色会互换，快照追帧方向和 ROM 责任都会乱）。
+   */
+  members: Map<string, { role: PeerRole; slot: Slot }>
 }
 
 type PeerId = string
@@ -231,7 +238,8 @@ export function createSignalingServer(
   const cleanup = (): void => {
     const now = Date.now()
     for (const [code, room] of rooms) {
-      const idle = room.peers.size === 0
+      // 未开局的空房间立即回收；已开局的房间保留到 TTL，给断线重连留出回来恢复的窗口。
+      const idle = room.peers.size === 0 && !room.started
       // 用 lastActivityAt 而不是 createdAt：一局超过 1 小时是正常的，
       // 用创建时间回收会在对局中途把房间从表里删掉（中继/信令静默失效）。
       if (idle || now - room.lastActivityAt > ttl) {
@@ -270,22 +278,11 @@ export function createSignalingServer(
         started: false,
         // 房主建房时就带着目标游戏：受邀方一进来就知道要玩什么（不再靠 URL 猜）
         target: message.target ?? { romSha1: message.peer.romSha1 },
+        members: new Map(),
       }
       rooms.set(code, room)
       roomsCreated += 1
       log('room.create', { code })
-    }
-    /**
-     * 开局之后一律不再接受新人（玩家和观众都一样）。
-     *
-     * 观众看起来"只是看"，但我们的观战是**锁步副本**：他必须从第 0 帧开始
-     * 用同一串输入跑到当前帧。中途进场需要"当前状态快照 + 帧号对齐"，
-     * 那是 v0.2 的事；现在硬放进来只会看到一张永远不动的画面，比拒绝更糟。
-     */
-    room.lastActivityAt = Date.now()
-    if (room.started) {
-      reject(socket, 'room', '对局已经开始：中途观战需要快照同步，暂不支持（等这一局结束再进）')
-      return
     }
     /**
      * 同一个 peerId 的重连：**顶掉旧连接**，而不是当成新占位。
@@ -294,6 +291,7 @@ export function createSignalingServer(
      * 不处理的话，一个只有两个人的房间会判"房间已满"，而且旧连接残留的 ready 状态会一直
      * 卡着开局判定 —— 表现是"我什么都没做，界面却说房间满了"。
      */
+    room.lastActivityAt = Date.now()
     const stale = room.peers.get(message.peer.peerId)
     if (stale) {
       // 同一条 socket 重发 hello（客户端换 ROM 后重新声明身份）也必须走这里：
@@ -310,46 +308,108 @@ export function createSignalingServer(
       log('room.reconnect', { code, peerId: message.peer.peerId, sameSocket: stale.socket === socket })
     }
 
-    /**
-     * 玩家位与观众位分别计算：房间坐满两个玩家之后仍然可以进观众位，
-     * 这样"三缺一先观战"不用另开房间。观众位也有上限（单进程不能无限人）。
-     */
+    const wantsSpectator = message.role === 'spectator'
+    const previousMember = room.members.get(message.peer.peerId)
     const players = [...room.peers.values()].filter((peer) => peer.role === 'player')
     const spectators = [...room.peers.values()].filter((peer) => peer.role === 'spectator')
-    // 只按客户端**明确声明**的角色分配：坐满了就把玩家静默降级成观众，
-    // 会让"点了加入却不能玩"变成一个莫名其妙的体验（UI 会提供"以观众身份加入"）。
-    const wantsSpectator = message.role === 'spectator'
-    if (wantsSpectator) {
-      if (spectators.length >= maxSpectators) {
-        reject(socket, 'full', `观众席已满（最多 ${maxSpectators} 人）`)
+
+    /**
+     * 开局之后：
+     *   - 原成员（同 peerId）可以回到原槽位继续中断的对局（重连/刷新）；
+     *   - 缺席一个玩家时，新身份的玩家可以补位（关页重开的新标签页）；
+     *   - 中途新观众、以及满员时的陌生人仍然拒绝（锁步副本需要从 0 帧开始，
+     *     中途观战/加入需要快照同步，不在本任务范围）。
+     */
+    if (room.started) {
+      if (wantsSpectator && !previousMember) {
+        reject(socket, 'room', '对局已经开始：中途观战需要快照同步，暂不支持（等这一局结束再进）')
         return
       }
-    } else if (players.length >= maxPeers) {
-      reject(socket, 'full', `房间已满（最多 ${maxPeers} 人），可以以观众身份加入`)
-      return
+      if (!previousMember && players.length >= maxPeers) {
+        reject(socket, 'room', '对局已经开始：中途加入需要快照同步，请等这一局结束')
+        return
+      }
+      if (previousMember) {
+        // 原成员回到原槽位；如果这个槽位已经被补位的人占着，就不能再挤进来
+        const seatTaken = [...room.peers.values()].some(
+          (peer) => peer.role === previousMember.role && peer.slot === previousMember.slot,
+        )
+        if (seatTaken) {
+          reject(socket, 'full', '这个座位已经有玩家在继续对局')
+          return
+        }
+        if (previousMember.role === 'spectator' && spectators.length >= maxSpectators) {
+          // 观众重连不必补位玩家；原样回到观众席
+          reject(socket, 'full', `观众席已满（最多 ${maxSpectators} 人）`)
+          return
+        }
+      }
+    } else {
+      // 大厅阶段保持原有规则：只按客户端明确声明的角色分配，人数封顶。
+      if (wantsSpectator) {
+        if (spectators.length >= maxSpectators) {
+          reject(socket, 'full', `观众席已满（最多 ${maxSpectators} 人）`)
+          return
+        }
+      } else if (players.length >= maxPeers) {
+        reject(socket, 'full', `房间已满（最多 ${maxPeers} 人），可以以观众身份加入`)
+        return
+      }
     }
 
     const usedSlots = new Set(players.map((peer) => peer.slot))
-    const slot: Slot = usedSlots.has(0) ? 1 : 0
+    const rejoinSeat =
+      room.started && previousMember && wantsSpectator === (previousMember.role === 'spectator')
+        ? previousMember
+        : undefined
+    const role: PeerRole = rejoinSeat
+      ? rejoinSeat.role
+      : room.started && !wantsSpectator
+        ? 'player'
+        : wantsSpectator
+          ? 'spectator'
+          : 'player'
+    const slot: Slot = rejoinSeat ? rejoinSeat.slot : usedSlots.has(0) ? 1 : 0
+
+    /**
+     * 房主断线后由新补位的玩家接管房主身份（同一个 peerId 重连不会走到这里）：
+     * 否则房间里永远指向一个已经不在的 peerId，重开/快照权威都会落空。
+     */
+    const hostPresent = room.peers.has(room.host)
+    const becomesHost = !hostPresent && role === 'player' && slot === 0
+
     room.peers.set(message.peer.peerId, {
       peerId: message.peer.peerId,
       summary: message.peer,
       socket,
-      // 观战者天然是"未准备"，也不参与开局判定
+      // 观战者天然是"未准备"，也不参与开局判定；重连玩家的准备状态无关紧要
       ready: false,
       slot,
-      role: wantsSpectator ? 'spectator' : 'player',
+      role,
     })
+    room.members.set(message.peer.peerId, { role, slot })
+    if (becomesHost) room.host = message.peer.peerId
     sessions.set(socket, { room: code, peerId: message.peer.peerId })
     log('room.join', {
       code,
       peerId: message.peer.peerId,
       slot,
-      role: wantsSpectator ? 'spectator' : 'player',
+      role,
+      rejoin: room.started,
     })
 
-    // 通知房主：有人加入（房主负责决定是否接受/开始）
+    // 通知所有人：有人加入/回到房间
     broadcastRoom(room)
+    // 已开局房间的回归者：补发 start（刷新后的页面大厅状态是空的，但服务端仍记得这一局）
+    if (room.started) {
+      send(socket, {
+        t: 'start',
+        v: PROTOCOL_VERSION,
+        startFrame: 0,
+        inputDelay: 4,
+        players: 2,
+      })
+    }
   }
 
   const handleReady = (socket: WebSocket, ready: boolean): void => {
@@ -374,6 +434,10 @@ export function createSignalingServer(
     if (everyoneReady) {
       room.started = true
       room.state = 'playing'
+      // 只保留真正参与这一局的成员（大厅阶段离开过的人不能凭旧 peerId 再挤进已开局房间）
+      room.members = new Map(
+        [...room.peers.values()].map((item) => [item.peerId, { role: item.role, slot: item.slot }]),
+      )
       const start = {
         t: 'start' as const,
         v: PROTOCOL_VERSION,
@@ -553,7 +617,8 @@ export function createSignalingServer(
           const peer = room.peers.get(session.peerId)
           room.peers.delete(session.peerId)
           for (const other of room.peers.values()) send(other.socket, { ...message, peerId: session.peerId })
-          if (room.peers.size === 0) rooms.delete(room.code)
+          // 已开局的房间即使暂时没人也保留（靠 TTL 回收）：断线重连要能回到中断的对局
+          if (room.peers.size === 0 && !room.started) rooms.delete(room.code)
           else broadcastRoom(room)
           log('room.leave', { code: room.code, peerId: session.peerId, known: Boolean(peer) })
           return
@@ -581,7 +646,7 @@ export function createSignalingServer(
           reason: 'disconnected',
         })
       }
-      if (room.peers.size === 0) rooms.delete(room.code)
+      if (room.peers.size === 0 && !room.started) rooms.delete(room.code)
       else broadcastRoom(room)
     })
   })
